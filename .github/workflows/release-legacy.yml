@@ -1,0 +1,120 @@
+name: Release legacy listing
+
+# Publishes the deprecated dsznajder.es7-react-js-snippets listing.
+# Trigger: push a v4.x.y tag that matches package.json on the old branch.
+
+on:
+  push:
+    tags:
+      - 'v4.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-legacy
+  cancel-in-progress: false
+
+env:
+  VSCE: '@vscode/vsce@4.1.1'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "$TAG" != "v${VERSION}" ]; then
+            echo "::error::Tag $TAG does not match package.json version $VERSION"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/old; then
+            echo "::error::Tag $TAG must point to a commit on the old branch"
+            exit 1
+          fi
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: yarn
+
+      # vscode:prepublish runs `bun run compile`.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Install
+        run: yarn install --frozen-lockfile --ignore-engines
+
+      - name: Verify VS Code Marketplace credentials
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VSCE_PAT" ]; then
+            echo "::error::VSCE_PAT is required for VS Code Marketplace publishing"
+            exit 1
+          fi
+          npx --yes "$VSCE" verify-pat dsznajder
+
+      - name: Lint
+        run: yarn lint
+
+      - name: Typescript
+        run: yarn typescript
+
+      - name: Package vsix
+        id: package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          VSIX_PATH="es7-react-js-snippets-${VERSION}.vsix"
+          npx --yes "$VSCE" package --out "$VSIX_PATH"
+          # lib/helpers requires prettier at load time; 4.4.4 once shipped without it.
+          if ! unzip -l "$VSIX_PATH" | grep -q 'extension/node_modules/prettier/package.json'; then
+            echo "::error::$VSIX_PATH does not bundle prettier"
+            exit 1
+          fi
+          sha256sum "$VSIX_PATH" > "${VSIX_PATH}.sha256"
+          printf 'path=%s\n' "$VSIX_PATH" >> "$GITHUB_OUTPUT"
+          printf 'checksum_path=%s.sha256\n' "$VSIX_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Upload packaged artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: es7-react-js-snippets-${{ steps.version.outputs.version }}
+          path: |
+            ${{ steps.package.outputs.path }}
+            ${{ steps.package.outputs.checksum_path }}
+          if-no-files-found: error
+
+      - name: Publish to VS Code Marketplace
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          VSIX_PATH: ${{ steps.package.outputs.path }}
+        run: npx --yes "$VSCE" publish --packagePath "$VSIX_PATH" --skip-duplicate
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }} (legacy dsznajder.es7-react-js-snippets)
+          make_latest: false
+          body: |
+            Final release of the deprecated `dsznajder.es7-react-js-snippets` listing. Install [`r5n.es-js-snippets`](https://marketplace.visualstudio.com/items?itemName=r5n.es-js-snippets) instead.
+
+            See [CHANGELOG.md](https://github.com/r5n-labs/vscode-react-javascript-snippets/blob/${{ github.ref_name }}/CHANGELOG.md) for details.
+          files: |
+            ${{ steps.package.outputs.path }}
+            ${{ steps.package.outputs.checksum_path }}
