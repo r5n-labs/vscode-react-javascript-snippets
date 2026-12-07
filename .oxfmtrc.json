@@ -15,6 +15,7 @@
     "src/snippets/generated.code-snippets",
     "*.vsix",
     "bun.lock",
-    "yarn.lock"
+    "yarn.lock",
+    ".claude/**"
   ]
 }
