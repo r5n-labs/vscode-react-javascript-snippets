@@ -11,7 +11,8 @@ bun.lock
 bun.lockb
 yarn.lock
 package-lock.json
-node_modules/**
+# node_modules stays included: vsce packs only production dependencies, and
+# lib/helpers requires prettier at load time.
 
 # linter / build configs not needed at runtime
 .eslintrc.js
