@@ -56,10 +56,15 @@ const handleConfigurationChange = async ({
   }
 };
 
+const isDuplicateCommandError = (error: unknown): boolean =>
+  error instanceof Error && error.message.includes('already exists');
+
 const registerSnippetSearch = (): Disposable | undefined => {
   try {
     return commands.registerCommand(SNIPPET_SEARCH_COMMAND, snippetSearch);
   } catch (error) {
+    if (!isDuplicateCommandError(error)) throw error;
+
     // The legacy dsznajder.es7-react-js-snippets extension registers the same
     // command. Keep activating so configured snippets are still generated.
     console.warn(
