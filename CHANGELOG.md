@@ -4,6 +4,12 @@ All notable changes to the **ES7+ React/Redux/React-Native snippets** extension 
 
 ## [Unreleased]
 
+## [5.0.3] - 2026-12-07
+
+### Added
+
+- Published to Open VSX as [`r5n/es-js-snippets`](https://open-vsx.org/extension/r5n/es-js-snippets).
+
 ### Fixed
 
 - Activation no longer fails when the legacy `dsznajder.es7-react-js-snippets` extension already provides `reactSnippets.search`; snippets are still generated from the current settings.
@@ -13,6 +19,7 @@ All notable changes to the **ES7+ React/Redux/React-Native snippets** extension 
 - Updated development dependencies: `@vscode/vsce` 4.1.1, ovsx 1.4.0, oxlint 1.97, oxfmt 0.82, `@types/node` 26.6.11.
 - Raised the `brace-expansion` override to 5.1.4, added a `qs` 6.17.1 override, and removed overrides for packages no longer in the dependency tree. The high-severity dependency audit passes again.
 - Removed the outdated v5.0.1 release-candidate instructions from the README.
+- The README no longer describes the legacy deprecation or Open VSX availability as pending.
 
 ## [5.0.2] - 2026-08-03
 
