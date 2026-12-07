@@ -22,16 +22,6 @@ Quick Open shortcut: `Ctrl+P` (Linux/Windows) · `⌘P` (macOS).
 
 Or install from the Marketplace: [r5n.es-js-snippets](https://marketplace.visualstudio.com/items?itemName=r5n.es-js-snippets). Open VSX availability will follow after the `r5n` namespace is verified.
 
-## v5.0.1 release candidate
-
-Version `5.0.1` is distributed through the Marketplace prerelease channel. Existing stable users stay on `5.0.0` unless they opt in.
-
-1. Open **Extensions** and select **ES JS Snippets** (`r5n.es-js-snippets`).
-2. Use the extension's menu to switch to the prerelease version.
-3. Confirm that version `5.0.1` is installed, then report regressions through [GitHub Issues](https://github.com/r5n-labs/vscode-react-javascript-snippets/issues).
-
-The stable follow-up will use version `5.0.2` because Marketplace versions cannot be reused between prerelease and stable channels.
-
 ## Migrate from the legacy extension
 
 The Marketplace cannot automatically update between different extension IDs. To move from `dsznajder.es7-react-js-snippets`:
@@ -39,6 +29,8 @@ The Marketplace cannot automatically update between different extension IDs. To 
 1. Install `r5n.es-js-snippets`.
 2. Uninstall `dsznajder.es7-react-js-snippets` to prevent duplicate snippets and command keybindings.
 3. Reload VS Code when prompted.
+
+While both extensions are installed, the legacy extension may own the **Snippet search** command and its keybinding; `r5n.es-js-snippets` still activates and generates its snippets. Uninstall the legacy extension to use the new snippet search.
 
 User-level `reactSnippets.settings.*` values use the same keys and carry over. Move any workspace-specific values to User settings because generation settings are now application-scoped. The experimental `reactSnippets.settings.prettierEnabled` option was removed; generated snippets no longer read project Prettier configuration.
 
