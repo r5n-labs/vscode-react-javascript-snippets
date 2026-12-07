@@ -50,6 +50,7 @@
     "lib/",
     "node_modules/",
     "*.vsix",
-    "src/snippets/generated.code-snippets"
+    "src/snippets/generated.code-snippets",
+    ".claude/"
   ]
 }
