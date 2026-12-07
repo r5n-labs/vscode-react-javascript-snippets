@@ -1,9 +1,15 @@
 import { commands, window, workspace } from 'vscode';
-import type { ConfigurationChangeEvent, ExtensionContext } from 'vscode';
+import type {
+  ConfigurationChangeEvent,
+  Disposable,
+  ExtensionContext,
+} from 'vscode';
 
 import generateSnippets from './helpers/generateSnippets';
 import { safeGenerationFailure } from './helpers/safeGenerationFailure';
 import snippetSearch from './helpers/snippetSearch';
+
+const SNIPPET_SEARCH_COMMAND = 'reactSnippets.search';
 
 let reloadPrompt: Promise<void> | undefined;
 
@@ -50,16 +56,28 @@ const handleConfigurationChange = async ({
   }
 };
 
+const registerSnippetSearch = (): Disposable | undefined => {
+  try {
+    return commands.registerCommand(SNIPPET_SEARCH_COMMAND, snippetSearch);
+  } catch (error) {
+    // The legacy dsznajder.es7-react-js-snippets extension registers the same
+    // command. Keep activating so configured snippets are still generated.
+    console.warn(
+      `React Snippets: ${SNIPPET_SEARCH_COMMAND} was not registered because another extension already provides it.`,
+      error,
+    );
+    return undefined;
+  }
+};
+
 export async function activate(context: ExtensionContext): Promise<void> {
   const configurationListener = workspace.onDidChangeConfiguration(
     handleConfigurationChange,
   );
-  const snippetSearchCommand = commands.registerCommand(
-    'reactSnippets.search',
-    snippetSearch,
-  );
+  context.subscriptions.push(configurationListener);
 
-  context.subscriptions.push(configurationListener, snippetSearchCommand);
+  const snippetSearchCommand = registerSnippetSearch();
+  if (snippetSearchCommand) context.subscriptions.push(snippetSearchCommand);
 
   try {
     const changed = await generateSnippets();
