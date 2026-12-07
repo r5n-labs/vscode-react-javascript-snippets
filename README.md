@@ -181,7 +181,7 @@ Releases publish to **VS Code Marketplace** and **Open VSX** via GitHub Actions:
 2. Enable the separate **prerelease** input to publish that numeric version to the prerelease channel. Each prerelease needs a unique, increasing numeric version.
 3. The workflow verifies publisher authorization, audits, lints, tests, verifies generated snippets, packages one VSIX with a SHA-256 checksum, pushes the release commit and tag atomically, then publishes that exact artifact to the selected registries and creates the GitHub Release.
 4. Keep `develop` frozen until publication and GitHub Release creation finish. To recover before another commit lands, start a **new workflow dispatch** with the same explicit version, prerelease value, and target. Do not use GitHub's **Re-run jobs** action. Existing registry versions are skipped while missing destinations are retried. If `develop` has advanced, preserve the existing tag and use the VSIX/checksum artifact from the original run to recover the missing destination manually.
-5. `VSCE_PAT` is required for `vsce` or `both`; `OVSX_PAT` is required for `ovsx` or `both`.
+5. `VSCE_PAT` is required for `vsce` or `both`; `OVSX_PAT` is required for `ovsx` or `both`; the first Open VSX release creates the `r5n` namespace.
 
 ## License
 

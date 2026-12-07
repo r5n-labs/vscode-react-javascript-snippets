@@ -69,6 +69,15 @@ jobs:
             echo "::error::OVSX_PAT is required for Open VSX publishing"
             exit 1
           fi
+          NAMESPACE_STATUS=$(curl -sS -o /dev/null -w '%{http_code}' https://open-vsx.org/api/r5n)
+          case "$NAMESPACE_STATUS" in
+            200) ;;
+            404) bunx ovsx create-namespace r5n ;;
+            *)
+              echo "::error::Open VSX namespace lookup for r5n returned HTTP $NAMESPACE_STATUS"
+              exit 1
+              ;;
+          esac
           bunx ovsx verify-pat r5n
 
       - name: Audit release dependencies
