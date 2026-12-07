@@ -4,7 +4,7 @@ All info about changes
 
 # Released
 
-[4.4.4] - 2026-04-28
+[4.4.4] - 2026-12-07
 
 - **DEPRECATED**: this listing has been migrated to [`r5n.es-js-snippets`](https://marketplace.visualstudio.com/items?itemName=r5n.es-js-snippets) on the VS Code Marketplace and [`r5n/es-js-snippets`](https://open-vsx.org/extension/r5n/es-js-snippets) on Open VSX.
 - Adds a one-time migration notice on activation, with a follow-up reminder after 7 days. Both can be dismissed permanently.
