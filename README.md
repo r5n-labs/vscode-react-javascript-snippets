@@ -8,7 +8,7 @@ Customizable JavaScript and React/Redux snippets for VS Code, with first-class s
 [![CI](https://github.com/r5n-labs/vscode-react-javascript-snippets/actions/workflows/typescript_and_lint.yml/badge.svg?branch=develop)](https://github.com/r5n-labs/vscode-react-javascript-snippets/actions/workflows/typescript_and_lint.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-> Maintained by **[r5n](https://github.com/r5n-labs)**. Continues the work of the original `vscode-es7-javascript-react-snippets` extension. The legacy `dsznajder.es7-react-js-snippets` listing is a separate installation and its formal Marketplace deprecation is still pending. Install `r5n.es-js-snippets` for new updates and uninstall the legacy extension to avoid duplicate commands and snippets.
+> Maintained by **[r5n](https://github.com/r5n-labs)**. Continues the work of the original `vscode-es7-javascript-react-snippets` extension. The legacy `dsznajder.es7-react-js-snippets` listing is a separate installation and no longer receives updates. Install `r5n.es-js-snippets` for new updates and uninstall the legacy extension to avoid duplicate commands and snippets.
 
 ## Install
 
@@ -20,7 +20,7 @@ ext install r5n.es-js-snippets
 
 Quick Open shortcut: `Ctrl+P` (Linux/Windows) · `⌘P` (macOS).
 
-Or install from the Marketplace: [r5n.es-js-snippets](https://marketplace.visualstudio.com/items?itemName=r5n.es-js-snippets). Open VSX availability will follow after the `r5n` namespace is verified.
+Or install from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=r5n.es-js-snippets) or from [Open VSX](https://open-vsx.org/extension/r5n/es-js-snippets) for VSCodium and other editors that use it.
 
 ## Migrate from the legacy extension
 
@@ -131,7 +131,7 @@ Controls whether generated web component content is wrapped in a React fragment 
 
 ### VS Code · Cursor · VSCodium
 
-Install from the VS Code Marketplace where supported. Open VSX availability for VSCodium and other compatible desktop clients will follow after namespace verification. Browser extension hosts are not currently supported.
+Install from the VS Code Marketplace, or from [Open VSX](https://open-vsx.org/extension/r5n/es-js-snippets) in VSCodium and other desktop editors that use it. Browser extension hosts are not currently supported.
 
 ### vim / neovim with [coc.nvim](https://github.com/neoclide/coc.nvim)
 
@@ -181,7 +181,7 @@ Releases publish to **VS Code Marketplace** and **Open VSX** via GitHub Actions:
 2. Enable the separate **prerelease** input to publish that numeric version to the prerelease channel. Each prerelease needs a unique, increasing numeric version.
 3. The workflow verifies publisher authorization, audits, lints, tests, verifies generated snippets, packages one VSIX with a SHA-256 checksum, pushes the release commit and tag atomically, then publishes that exact artifact to the selected registries and creates the GitHub Release.
 4. Keep `develop` frozen until publication and GitHub Release creation finish. To recover before another commit lands, start a **new workflow dispatch** with the same explicit version, prerelease value, and target. Do not use GitHub's **Re-run jobs** action. Existing registry versions are skipped while missing destinations are retried. If `develop` has advanced, preserve the existing tag and use the VSIX/checksum artifact from the original run to recover the missing destination manually.
-5. `VSCE_PAT` is required for `vsce` or `both`; `OVSX_PAT` is required for `ovsx` or `both` after the Open VSX namespace is configured.
+5. `VSCE_PAT` is required for `vsce` or `both`; `OVSX_PAT` is required for `ovsx` or `both`.
 
 ## License
 
