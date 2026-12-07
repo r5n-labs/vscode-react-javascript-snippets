@@ -10,6 +10,7 @@ updates:
       - dependency-name: '@types/vscode'
     groups:
       dev-dependencies:
+        dependency-type: development
         patterns:
           - '*'
 
