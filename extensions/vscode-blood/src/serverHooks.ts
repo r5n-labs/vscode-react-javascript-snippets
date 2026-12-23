@@ -42,6 +42,8 @@ export type ServerHooks = {
     root: string,
     uri: Uri,
     diagnostics: readonly Diagnostic[],
+    /** The version of the document that the server checked. */
+    version: number | undefined,
   ) => Diagnostic[];
 };
 

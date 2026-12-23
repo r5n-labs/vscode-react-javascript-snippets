@@ -440,6 +440,26 @@ export const run = (): Promise<void> =>
       },
     },
     {
+      name: 'replaces the language servers on a restart',
+      run: async () => {
+        const { uri } = await open('second/broken.blood');
+        const shown = (): number => diagnosticsFrom(uri, 'blood').length;
+        await eventually('the error', () => shown() > 0 || undefined);
+
+        // The errors of a server go with it.
+        let hasStopped = false;
+        const listener = languages.onDidChangeDiagnostics(() => {
+          hasStopped ||= shown() === 0;
+        });
+        await commands.executeCommand('bloodTools.restart');
+        await eventually('the end of the old server', () =>
+          hasStopped ? true : undefined,
+        );
+        await eventually('the error again', () => shown() > 0 || undefined);
+        listener.dispose();
+      },
+    },
+    {
       name: 'clears an error that is fixed outside the editor',
       run: async () => {
         const dependency = file('demo/shared.blood');

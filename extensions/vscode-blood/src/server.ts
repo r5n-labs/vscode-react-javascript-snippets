@@ -10,6 +10,8 @@ import {
   DiagnosticSeverity,
   Disposable,
   EventEmitter,
+  FoldingRange,
+  FoldingRangeKind,
   languages,
   LogLevel,
   Position,
@@ -32,17 +34,21 @@ import {
   FoldingRangeRequest,
   HoverRequest,
   LanguageClient,
+  Message,
+  PublishDiagnosticsNotification,
   RevealOutputChannelOn,
   State,
   type ErrorHandler,
   type MessageSignature,
   type Middleware,
+  type PublishDiagnosticsParams,
 } from 'vscode-languageclient/node';
 
 import { createChangeQueue, type ChangeQueue } from './changeQueue';
 import { CONFIGURATION_SECTION } from './config';
 import { hasEditor } from './editors';
 import { bloodEnvironment } from './process';
+import { addRegions } from './regions';
 import { findToolchainPin, readToolchainPin, rootManifest } from './roots';
 import { ERROR_SOURCE } from './serverDiagnostics';
 import type {
@@ -368,6 +374,9 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
    * several clients. All traffic about a document passes these gates, so only
    * the client of its own root ever sends or answers anything about it.
    */
+  /** By document. The client library drops the version of a report. */
+  const checkedVersions = new Map<string, number | undefined>();
+
   const middleware: Middleware = {
     didOpen: async (document, next) => {
       const uri = document.uri.toString();
@@ -447,8 +456,23 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       };
       return host.hooks.definition(document, position, askHover, token);
     },
-    handleDiagnostics: (uri, diagnostics, next) =>
-      next(uri, host.hooks.diagnostics(root, uri, diagnostics)),
+    // With a server, VS Code no longer folds the regions by itself.
+    provideFoldingRanges: async (document, context, token, next) => {
+      const answer = await next(document, context, token);
+      return (
+        answer &&
+        addRegions(
+          document.getText(),
+          answer,
+          ({ start, end }) =>
+            new FoldingRange(start, end, FoldingRangeKind.Region),
+        )
+      );
+    },
+    handleDiagnostics: (uri, diagnostics, next) => {
+      const version = checkedVersions.get(uri.toString());
+      next(uri, host.hooks.diagnostics(root, uri, diagnostics, version));
+    },
   };
 
   // The settings `<id>.trace.server` belong to the first argument.
@@ -472,6 +496,21 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       revealOutputChannelOn: RevealOutputChannelOn.Never,
       errorHandler,
       middleware,
+      connectionOptions: {
+        messageStrategy: {
+          handleMessage: (message, next) => {
+            const isReport =
+              Message.isNotification(message) &&
+              message.method === PublishDiagnosticsNotification.method;
+            if (isReport) {
+              const { uri, version } =
+                message.params as unknown as PublishDiagnosticsParams;
+              checkedVersions.set(Uri.parse(uri).toString(), version);
+            }
+            return next(message);
+          },
+        },
+      },
       initializationFailedHandler: () => {
         // The library leaves the process of a failed start running.
         running?.child.kill();

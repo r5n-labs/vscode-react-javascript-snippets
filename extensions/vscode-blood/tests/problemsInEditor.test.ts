@@ -73,7 +73,12 @@ beforeAll(async () => {
     tasks: { onDidEndTaskProcess: ignore },
     TaskScope: {},
     Uri: { file: fileUri },
-    window: {},
+    TabInputText: class {},
+    TabInputTextDiff: class {},
+    window: {
+      tabGroups: { all: [], onDidChangeTabs: ignore },
+      visibleTextEditors: [],
+    },
     workspace: {
       createFileSystemWatcher: () => ({
         ...disposable,
@@ -82,6 +87,7 @@ beforeAll(async () => {
         onDidDelete: ignore,
       }),
       getConfiguration: () => ({ get: (_: string, value: unknown) => value }),
+      onDidChangeConfiguration: ignore,
       onDidChangeWorkspaceFolders: ignore,
       onDidCloseTextDocument: ignore,
       onDidDeleteFiles: ignore,

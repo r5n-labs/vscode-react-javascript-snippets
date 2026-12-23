@@ -22,7 +22,8 @@ import {
   type TextDocument,
 } from 'vscode';
 
-import { readSettings } from './config';
+import { CONFIGURATION_SECTION, readSettings } from './config';
+import { hasEditor } from './editors';
 import { allowRule, fixesForLint, type FixEdit } from './fixes';
 import {
   createRangeMover,
@@ -143,6 +144,20 @@ const readNow = (file: string): string | undefined => {
   }
 };
 
+/** `Map.groupBy` is missing in the Node of older remote servers. */
+const groupBy = <Item>(
+  items: Iterable<Item>,
+  keyOf: (item: Item) => string,
+): Map<string, Item[]> => {
+  const groups = new Map<string, Item[]>();
+  for (const item of items) {
+    const group = groups.get(keyOf(item));
+    if (group) group.push(item);
+    else groups.set(keyOf(item), [item]);
+  }
+  return groups;
+};
+
 const findDocument = (file: string): TextDocument | undefined =>
   // One side of a diff has the same path, but the text of another commit.
   workspace.textDocuments.find(
@@ -153,7 +168,7 @@ const placeErrors = (
   root: string,
   errors: readonly ProjectError[],
 ): PlacedError[] => {
-  const byFile = Map.groupBy(errors, ({ file }) => resolve(root, file));
+  const byFile = groupBy(errors, ({ file }) => resolve(root, file));
   return [...byFile].flatMap(([file, inFile]) => {
     const lines = (readNow(file) ?? '').split('\n');
     return inFile.map(({ code, message, line, column }) => {
@@ -419,7 +434,7 @@ export const registerLint = (
     placed: readonly PlacedFinding[],
     signal: AbortSignal,
   ): Promise<void> => {
-    const byFile = Map.groupBy(placed, ({ file }) => file);
+    const byFile = groupBy(placed, ({ file }) => file);
     const texts = await readTexts(byFile.keys());
     if (signal.aborted) return;
     forget((file, owner) => owner === root && !byFile.has(file));
@@ -464,13 +479,17 @@ export const registerLint = (
    */
   const showErrors = (): void => {
     const { serverEnabled } = readSettings();
-    const visible = Map.groupBy(
+    // The server gets only documents that the user has open in an editor.
+    const isServed = (file: string): boolean => {
+      const document = serverEnabled ? findDocument(file) : undefined;
+      return document !== undefined && hasEditor(document);
+    };
+    const visible = groupBy(
       [...errors.values()]
         .flat()
         .filter(
           (error) =>
-            error.isInManifest ||
-            !((serverEnabled && findDocument(error.file)) || isReported(error)),
+            error.isInManifest || !(isServed(error.file) || isReported(error)),
         ),
       ({ file }) => file,
     );
@@ -527,6 +546,12 @@ export const registerLint = (
         ...(inManifest ? [inManifest] : []),
         ...parseCheckErrors(report.errors),
       ]);
+      return undefined;
+    }
+    // The server shows a refused version of blood in the manifest already.
+    const refusal = /^blood: (.+)$/m.exec(result.stderr)?.[1];
+    if (refusal !== undefined && result.stdout.trim() === '') {
+      output.info(`blood lint skipped ${root}: ${refusal}`);
       return undefined;
     }
     output.warn(
@@ -785,6 +810,7 @@ export const registerLint = (
       void startProject(document);
     }),
     workspace.onDidCloseTextDocument(showErrors),
+    window.tabGroups.onDidChangeTabs(showErrors),
     watcher.onDidCreate(followDisk),
     watcher.onDidChange(followDisk),
     watcher.onDidDelete((uri) => {
@@ -796,6 +822,10 @@ export const registerLint = (
     workspace.onDidRenameFiles(({ files }) =>
       files.forEach(({ oldUri }) => forgetPath(oldUri)),
     ),
+    workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration(`${CONFIGURATION_SECTION}.server.enabled`))
+        showErrors();
+    }),
     workspace.onDidChangeWorkspaceFolders(({ removed }) =>
       removed.forEach(({ uri }) => forgetPath(uri)),
     ),
