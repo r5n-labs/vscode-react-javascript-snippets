@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
 
+import { MINIMUM_VERSION, type BinaryLookup } from './binary';
+
 export type ServerExit = {
   readonly code: number | null;
   readonly signal: string | null;
@@ -20,6 +22,7 @@ export type ServerFailure =
 
 export type ServerState =
   | { readonly _tag: 'NoProject' }
+  | { readonly _tag: 'TurnedOff' }
   | { readonly _tag: 'Starting' }
   | {
       readonly _tag: 'Running';
@@ -142,6 +145,36 @@ export const parseServerWarning = (line: string): string | undefined => {
     : `Diagnostics are out of date: ${message}`;
 };
 
+/** The status while there is no compiler to work with. */
+export const describeRejected = (
+  lookup: Exclude<BinaryLookup, { _tag: 'Found' }>,
+): ServerStatus => {
+  const status = { busy: false, action: 'lookAgain' } as const;
+  switch (lookup._tag) {
+    case 'NotFound':
+      return {
+        ...status,
+        text: 'Blood not found',
+        detail: 'Install Blood or set bloodTools.path',
+        severity: 'warning',
+      };
+    case 'Outdated':
+      return {
+        ...status,
+        text: `Blood ${lookup.version}`,
+        detail: `Needs Blood ${MINIMUM_VERSION} or newer: run blood update`,
+        severity: 'error',
+      };
+    case 'Unusable':
+      return {
+        ...status,
+        text: 'Blood does not start',
+        detail: `${lookup.path}: ${lookup.reason}`,
+        severity: 'error',
+      };
+  }
+};
+
 export const describeState = (
   installedVersion: string,
   state: ServerState,
@@ -159,6 +192,12 @@ export const describeState = (
       return {
         ...status,
         detail: 'No project: language features need a package.blood',
+        action: undefined,
+      };
+    case 'TurnedOff':
+      return {
+        ...status,
+        detail: 'Language server is turned off in the settings',
         action: undefined,
       };
     case 'Starting':

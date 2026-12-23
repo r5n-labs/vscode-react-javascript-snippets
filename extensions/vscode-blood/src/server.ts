@@ -91,6 +91,8 @@ const UNUSED_SERVER_DELAY_MS = 60_000;
 
 export type ServerRegistration = {
   readonly offers: ServerOffers;
+  /** Whether a project has no server because its last one failed. */
+  readonly hasFailed: () => boolean;
   /** Resolves when every server process has ended. It never rejects. */
   readonly dispose: () => Promise<void>;
 };
@@ -859,6 +861,8 @@ export const registerServers = (
       const root = routes.get(document.uri.toString());
       return root !== undefined && servers.get(root)?.has(capability) === true;
     },
+    hasFailed: () =>
+      [...servers.values()].some((server) => server.state()._tag === 'Failed'),
     dispose: async () => {
       disposed = true;
       clearTimeout(diskTimer);

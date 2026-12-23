@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
 
+import { MINIMUM_VERSION } from '../src/binary';
 import {
   createRestartBudget,
   databaseFolder,
+  describeRejected,
   describeState,
   explainExit,
   isProjectSource,
@@ -88,6 +90,16 @@ test('the status shows the compiler that a pinned project really runs', () => {
   expect(
     describeState('0.0.20', { _tag: 'Running', version: '0.0.21' }).text,
   ).toBe('Blood 0.0.21');
+});
+
+test('the status of an old compiler says what is there and what is needed', () => {
+  const { text, detail } = describeRejected({
+    _tag: 'Outdated',
+    path: '/opt/blood',
+    version: '0.0.19',
+  });
+  expect(text).toBe('Blood 0.0.19');
+  expect(detail).toContain(MINIMUM_VERSION);
 });
 
 test("blood's own folder is not project source", () => {
