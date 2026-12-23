@@ -1,28 +1,43 @@
 import { readFile } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 import {
   Disposable,
+  EventEmitter,
+  languages,
+  LanguageStatusSeverity,
   workspace,
   type CancellationToken,
+  type Event,
+  type LanguageStatusItem,
   type Position,
   type TextDocument,
   type Uri,
 } from 'vscode';
 
-import { createMirror, type Mirror, type MirroredFile } from './mirror';
+import {
+  createCompilerQuestions,
+  newBudget,
+  type CompilerQuestions,
+} from './askCompiler';
+import { askInCopies, type UnitTypes } from './holeCopies';
+import {
+  createMirror,
+  isSourcePath,
+  projectPath,
+  removeOldCopies,
+  type Mirror,
+  type MirroredFile,
+} from './mirror';
 import { databaseFolder } from './serverMessages';
 import type { BloodSession } from './session';
 import type { CodeUnit } from './statements';
 import {
-  askAboutBinders,
   askAboutCursor,
   askAboutExpected,
   askAboutExpression,
   askAboutName,
-  findBinders,
   findTypes,
-  matchBinders,
   readExpected,
   readHole,
   readSource,
@@ -33,12 +48,18 @@ import {
   type Source,
   type VisibleLocal,
 } from './typedHoles';
+import { bindsName } from './typeText';
 
+export type { UnitTypes } from './holeCopies';
 export type { VisibleLocal } from './typedHoles';
 
 const TIMEOUT_MS = 20_000;
-/** Each run answers one hole in a function, so a long function needs many. */
+/**
+ * Members of an `impl` cannot be copied, so each run answers one hole in them.
+ */
 const MAX_ROUNDS = 16;
+/** A branch switch changes many files at once. */
+const DISK_PAUSE_MS = 300;
 
 /**
  * Asks the compiler for types with typed holes, in a private copy of the
@@ -75,31 +96,41 @@ export type TypeProbe = {
     token: CancellationToken,
   ) => Promise<string | undefined>;
   /**
-   * The types of variables without an annotation, by their offset in the
-   * document. Any other question interrupts this one, because somebody waits
-   * for its answer.
+   * The types of variables without an annotation. Any other question interrupts
+   * this one, because somebody waits for its answer; the functions that are
+   * missing then have to be asked about again.
    */
   readonly binderTypes: (
     document: TextDocument,
     units: readonly CodeUnit[],
     signal: AbortSignal,
-  ) => Promise<ReadonlyMap<number, string> | 'Interrupted' | undefined>;
+  ) => Promise<ReadonlyMap<CodeUnit, UnitTypes> | undefined>;
   readonly sourceOf: (document: TextDocument) => Source;
-  readonly dispose: () => void;
+  /** Files changed on disk, so types in all documents can be others now. */
+  readonly onDidChangeFiles: Event<void>;
+  readonly dispose: () => Promise<void>;
 };
 
 type Project = {
   readonly root: string;
   readonly mirror: Mirror;
+  readonly questions: CompilerQuestions;
   readonly database: string;
   readonly types: Map<
     string,
-    { readonly file: MirroredFile; readonly found: readonly NamedType[] }
+    { readonly file: MirroredFile; readonly found: NamedType[] }
   >;
   last: Promise<unknown>;
   readonly background: Set<AbortController>;
   isTooBig: boolean;
 };
+
+/** Asks about the texts that all documents have at one moment. */
+type Asker = (
+  question: Question,
+  budget: { runs: number },
+  signal: AbortSignal,
+) => Promise<string | undefined>;
 
 const signalOf = (
   token: CancellationToken,
@@ -110,21 +141,32 @@ const signalOf = (
   return { signal: controller.signal, dispose: () => listener.dispose() };
 };
 
-const unsavedTexts = (root: string): Map<string, string> =>
+/** The texts of open documents, which can differ from the files. */
+const openTextsIn = (root: string): Map<string, string> =>
   new Map(
     workspace.textDocuments
       .filter(
-        ({ isDirty, languageId, uri }) =>
-          isDirty &&
-          languageId === 'blood' &&
-          uri.scheme === 'file' &&
-          uri.fsPath.startsWith(`${root}${sep}`),
+        ({ languageId, uri }) =>
+          languageId === 'blood' && uri.scheme === 'file',
       )
-      .map((document) => [
-        relative(root, document.uri.fsPath),
-        document.getText(),
-      ]),
+      .map(
+        (document) =>
+          [projectPath(root, document.uri.fsPath), document.getText()] as const,
+      )
+      .filter(([path]) => isSourcePath(path)),
   );
+
+/** Finds the folder of the package that a file belongs to. */
+const packageFinder = (
+  paths: Iterable<string>,
+): ((file: string) => string | undefined) => {
+  const folders = [...paths]
+    .filter((path) => basename(path) === 'package.blood')
+    .map((path) => dirname(path))
+    .toSorted((a, b) => b.length - a.length);
+  return (file) =>
+    folders.find((folder) => folder === '.' || file.startsWith(`${folder}/`));
+};
 
 export const createTypeProbe = (
   session: BloodSession,
@@ -136,14 +178,50 @@ export const createTypeProbe = (
   const sources = new WeakMap<TextDocument, [number, Source]>();
   /** Answers for the present text of all documents. */
   const answers = new Map<string, unknown>();
+  const changedFiles = new EventEmitter<void>();
+  let diskTimer: NodeJS.Timeout | undefined;
+  let tooBig: LanguageStatusItem | undefined;
 
-  const listener = workspace.onDidChangeTextDocument(({ document }) => {
-    if (document.languageId === 'blood') answers.clear();
-  });
+  removeOldCopies(dirname(databaseFolder(storage.fsPath, '', 'types'))).catch(
+    (error: unknown) =>
+      output.warn(`Cannot remove old copies of projects: ${String(error)}`),
+  );
+
+  const reportSize = (): void => {
+    const isTooBig = [...projects.values()].some((project) => project.isTooBig);
+    if (!isTooBig) {
+      tooBig?.dispose();
+      tooBig = undefined;
+      return;
+    }
+    if (tooBig) return;
+    tooBig = languages.createLanguageStatusItem('bloodTools.types', {
+      language: 'blood',
+    });
+    tooBig.name = 'Blood Lang Tools: Types';
+    tooBig.text = 'No types';
+    tooBig.detail =
+      'The project has too many Blood files to ask the compiler for types';
+    tooBig.severity = LanguageStatusSeverity.Warning;
+  };
+
+  const forget = (uri: Uri): void => {
+    // blood changes its own folder, which has the name `.blood`, all the time.
+    if (basename(uri.fsPath) === '.blood') return;
+    answers.clear();
+    for (const project of projects.values()) {
+      project.questions.forget();
+      project.isTooBig = false;
+    }
+    clearTimeout(diskTimer);
+    diskTimer = setTimeout(() => changedFiles.fire(), DISK_PAUSE_MS);
+  };
   const watcher = workspace.createFileSystemWatcher('**/*.blood');
-  const forget = (): void => answers.clear();
   const subscriptions = Disposable.from(
-    listener,
+    changedFiles,
+    workspace.onDidChangeTextDocument(({ document }) => {
+      if (document.languageId === 'blood') answers.clear();
+    }),
     watcher,
     watcher.onDidChange(forget),
     watcher.onDidCreate(forget),
@@ -168,7 +246,10 @@ export const createTypeProbe = (
     const folder = databaseFolder(storage.fsPath, root, 'types');
     const project: Project = {
       root,
-      mirror: createMirror(root, join(folder, 'project')),
+      mirror: createMirror(root, join(folder, 'copy')),
+      questions: createCompilerQuestions((path) =>
+        readFile(join(root, path), 'utf8').catch(() => undefined),
+      ),
       database: join(folder, 'store'),
       types: new Map(),
       last: Promise.resolve(),
@@ -179,64 +260,76 @@ export const createTypeProbe = (
     return project;
   };
 
-  const typesIn = async (
+  /**
+   * The names of types for a question in a file. blood refuses names that the
+   * file cannot see, such as those of a package that is no dependency.
+   */
+  const typeNames = async (
     { mirror, types }: Project,
     files: ReadonlyMap<string, MirroredFile>,
     asked: string,
-  ): Promise<NamedType[]> => {
+    source: Source,
+  ): Promise<string[][]> => {
+    for (const path of types.keys()) if (!files.has(path)) types.delete(path);
     for (const [path, file] of files) {
-      // The text of the asked file has a hole; its types come from the caller.
-      if (!path.endsWith('.blood') || path === asked) continue;
-      if (types.get(path)?.file === file) continue;
+      if (!path.endsWith('.blood') || types.get(path)?.file === file) continue;
       const text =
         typeof file === 'string'
           ? file
           : await readFile(join(mirror.folder, path), 'utf8').catch(() => '');
       types.set(path, { file, found: findTypes(readSource(text)) });
     }
-    return [...types]
-      .filter(([path]) => files.has(path) && path !== asked)
-      .flatMap(([, { found }]) => found);
+    const packageOf = packageFinder(files.keys());
+    const own = packageOf(asked);
+    const all = [...types];
+    const ofPackage = all.filter(([path]) => packageOf(path) === own);
+    return [all, ofPackage, []].map((list) =>
+      typeNamesFor(
+        source,
+        list.flatMap(([, { found }]) => found),
+      ),
+    );
   };
 
-  const run = async (
+  /** Brings the copy of a project up to date with what the user sees. */
+  const prepare = async (
     project: Project,
     document: TextDocument,
     source: Source,
-    { textWith, symbol }: Question,
-    signal: AbortSignal,
-  ): Promise<string | undefined> => {
-    const { root, mirror, database } = project;
-    const file = relative(root, document.uri.fsPath);
-    const check = async (types: readonly string[]): Promise<string> => {
-      texts.set(file, textWith(types));
-      await mirror.update(texts);
-      const result = await session.run(
-        mirror.folder,
-        ['check', '--json', '--db', database, symbol ?? file],
-        { signal, timeoutMs: TIMEOUT_MS },
-      );
-      return result._tag === 'Exited' ? result.stdout : '';
-    };
-
-    const texts = unsavedTexts(root);
-    texts.set(file, source.text);
-    const files = await mirror.update(texts);
+  ): Promise<Asker | undefined> => {
+    const { root, mirror, database, questions } = project;
+    const path = projectPath(root, document.uri.fsPath);
+    if (!isSourcePath(path)) return undefined;
+    const openTexts = openTextsIn(root).set(path, source.text);
+    const files = await mirror.update(openTexts);
+    project.isTooBig = files === undefined;
+    reportSize();
     if (!files) {
-      project.isTooBig = true;
-      output.info(`${root} is too big to ask the compiler for types.`);
+      output.warn(`${root} is too big to ask the compiler for types.`);
       return undefined;
     }
-    const known = [
-      ...(await typesIn(project, files, file)),
-      ...findTypes(source),
-    ];
-    if (signal.aborted) return undefined;
-    const names = typeNamesFor(source, known);
-    const report = await check(names);
-    // A name that this file cannot use would hide the answer.
-    const isRefused = /"stage":\s*"load"/.test(report) && names.length > 0;
-    return isRefused && !signal.aborted ? check([]) : report;
+    const names = await typeNames(project, files, path, source);
+    return (question, budget, signal) =>
+      questions.ask(
+        {
+          path,
+          question,
+          typeNames: names,
+          openTexts,
+          check: async (texts, target) => {
+            if (signal.aborted) return undefined;
+            await mirror.write(texts);
+            const result = await session.run(
+              mirror.folder,
+              ['check', '--json', '--db', database, target],
+              { signal, timeoutMs: TIMEOUT_MS },
+            );
+            if (result._tag === 'Cancelled') return undefined;
+            return result._tag === 'Exited' ? result.stdout : '';
+          },
+        },
+        budget,
+      );
   };
 
   /** Runs one task after another: they share the copy of the project. */
@@ -266,15 +359,21 @@ export const createTypeProbe = (
       return undefined;
     }
     const source = sourceOf(document);
+    const asked = questions(source);
+    if (asked.length === 0) return undefined;
     const { version } = document;
     const cancellation = signalOf(token);
     const signal = AbortSignal.any([cancellation.signal, lifetime.signal]);
     for (const controller of project.background) controller.abort();
     try {
       return await inTurn(project, async () => {
-        for (const question of questions(source)) {
-          if (signal.aborted) return undefined;
-          const report = await run(project, document, source, question, signal);
+        if (signal.aborted) return undefined;
+        const askCompiler = await prepare(project, document, source);
+        if (!askCompiler) return undefined;
+        const budget = newBudget();
+        for (const question of asked) {
+          if (signal.aborted || budget.runs <= 0) break;
+          const report = await askCompiler(question, budget, signal);
           const answer = report === undefined ? undefined : read(report);
           if (answer === undefined) continue;
           if (document.version === version) answers.set(id, answer);
@@ -296,7 +395,15 @@ export const createTypeProbe = (
       ask(
         document,
         `name ${offset}`,
-        (source) => askAboutName(source, offset, name),
+        (source) => {
+          const unit = source.units.find(
+            ({ start, end }) => start <= offset && offset < end,
+          );
+          const code = unit && source.code.slice(unit.start, unit.end);
+          return code !== undefined && bindsName(code, name)
+            ? askAboutName(source, offset, name)
+            : [];
+        },
         (report) =>
           readHole(report)?.findLast(
             (local) => local.name === name && !local.type.startsWith('?'),
@@ -350,37 +457,29 @@ export const createTypeProbe = (
       ]);
       project.background.add(controller);
       const types = await inTurn(project, async () => {
-        const found = new Map<number, string>();
-        const groups = units.map((unit) => findBinders(source.code, unit));
-        const rounds = Math.max(0, ...groups.map(({ length }) => length));
-        for (let round = 0; round < Math.min(rounds, MAX_ROUNDS); round += 1) {
-          const asked = groups.flatMap((group) => group[round] ?? []);
-          const question = askAboutBinders(
-            source,
-            asked.flatMap(({ edits }, index) => edits(`h_${index}`)),
-          );
-          const report = await run(project, document, source, question, stop);
-          if (stop.aborted || report === undefined) return undefined;
-          for (const [index, { binders }] of asked.entries()) {
-            const locals = readHole(report, `h_${index}`);
-            if (!locals) continue;
-            for (const [at, type] of matchBinders(binders, locals).entries()) {
-              const offset = binders[at]?.offset;
-              if (offset === undefined || !type || type.includes('?')) continue;
-              found.set(offset, type);
-            }
-          }
-        }
-        return found;
+        const askCompiler = await prepare(project, document, source);
+        return askCompiler
+          ? askInCopies(source, units, MAX_ROUNDS, (question) =>
+              askCompiler(question, newBudget(), stop),
+            )
+          : undefined;
       });
       project.background.delete(controller);
-      const isInterrupted = controller.signal.aborted && !signal.aborted;
-      return isInterrupted ? 'Interrupted' : types;
+      return signal.aborted ? undefined : types;
     },
-    dispose: () => {
+    onDidChangeFiles: changedFiles.event,
+    dispose: async () => {
       lifetime.abort();
+      clearTimeout(diskTimer);
+      tooBig?.dispose();
       subscriptions.dispose();
       answers.clear();
+      await Promise.all(
+        [...projects.values()].map(async ({ last, mirror }) => {
+          await last;
+          await mirror.remove();
+        }),
+      );
     },
   };
 };

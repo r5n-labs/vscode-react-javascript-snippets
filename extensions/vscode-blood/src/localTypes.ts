@@ -10,10 +10,10 @@ import {
   type TextDocument,
 } from 'vscode';
 
+import { createHintCache } from './hintCache';
 import type { ServerHooks, ServerOffers } from './serverHooks';
 import type { BloodSession } from './session';
 import type { CodeUnit } from './statements';
-import { findBinders } from './typedHoles';
 import type { TypeProbe, VisibleLocal } from './typeProbe';
 import { namespaceAt, shortType } from './typeText';
 
@@ -43,23 +43,6 @@ const isObvious = (code: string, offset: number, type: string): boolean => {
   return constructed !== undefined && type.split('.').at(-1) === constructed;
 };
 
-/** The types of the variables in a unit, by order and name. */
-type UnitTypes = readonly { readonly name: string; readonly type?: string }[];
-
-const documentKey = ({ uri }: TextDocument): string => `${uri} `;
-
-const unitText = (document: TextDocument, unit: CodeUnit): string =>
-  `${documentKey(document)}${document.getText().slice(unit.start, unit.end)}`;
-const unitName = (document: TextDocument, { symbol }: CodeUnit): string =>
-  `${documentKey(document)}${symbol}`;
-const bindersOf = (
-  code: string,
-  unit: CodeUnit,
-): { readonly name: string; readonly offset: number }[] =>
-  findBinders(code, unit)
-    .flatMap(({ binders }) => binders)
-    .toSorted((a, b) => a.offset - b.offset);
-
 /** Types of variables: on hover, and as inlay hints. */
 export const registerLocalTypes = (
   { output }: BloodSession,
@@ -68,14 +51,13 @@ export const registerLocalTypes = (
   { inlayHints }: { readonly inlayHints: boolean },
 ): LocalTypes => {
   const changed = new EventEmitter<void>();
-  /** Types by the text of a unit, so that other edits keep them. */
-  const known = new Map<string, UnitTypes>();
-  /** The last types of a unit while its text changes. */
-  const previous = new Map<string, UnitTypes>();
+  const cache = createHintCache();
   const timers = new Map<string, NodeJS.Timeout>();
   const runs = new Map<string, AbortController>();
   /** What is being loaded, because the editor asks again while it waits. */
   const loading = new Map<string, string>();
+  let retry: NodeJS.Timeout | undefined;
+  let isRetryWanted = false;
 
   const cancel = (uri: string): void => {
     clearTimeout(timers.get(uri));
@@ -92,38 +74,19 @@ export const registerLocalTypes = (
     const uri = document.uri.toString();
     const run = new AbortController();
     runs.set(uri, run);
-    const { code } = probe.sourceOf(document);
-    const keys = units.map((unit) => unitText(document, unit));
-    const types = await probe
+    const source = probe.sourceOf(document);
+    const answers = await probe
       .binderTypes(document, units, run.signal)
       .finally(() => {
         if (runs.get(uri) === run) loading.delete(uri);
       });
     if (runs.get(uri) !== run) return;
     runs.delete(uri);
-    if (types === 'Interrupted') loadLater(document, units);
-    if (types === undefined || types === 'Interrupted') return;
-
-    const current = new Set(
-      probe.sourceOf(document).units.map((unit) => unitText(document, unit)),
-    );
-    for (const key of known.keys()) {
-      if (key.startsWith(documentKey(document)) && !current.has(key)) {
-        known.delete(key);
-      }
-    }
-    for (const [index, unit] of units.entries()) {
-      const found = bindersOf(code, unit).map(({ name, offset }) => {
-        const type = types.get(offset);
-        return type === undefined ? { name } : { name, type };
-      });
-      const name = unitName(document, unit);
-      const hasTypes = found.some(({ type }) => type !== undefined);
-      if (hasTypes) previous.set(name, found);
-      // An error in the unit hides all of its types for the moment.
-      known.set(keys[index] ?? '', previous.get(name) ?? []);
-    }
-    changed.fire();
+    if (!answers) return;
+    cache.store(uri, source, answers);
+    const interrupted = units.filter((unit) => !answers.has(unit));
+    if (interrupted.length > 0) loadLater(document, interrupted);
+    if (answers.size > 0) changed.fire();
   };
 
   const loadLater = (
@@ -150,16 +113,13 @@ export const registerLocalTypes = (
   };
 
   const hintsFor = (document: TextDocument, unit: CodeUnit): InlayHint[] => {
-    const { code } = probe.sourceOf(document);
-    const types =
-      known.get(unitText(document, unit)) ??
-      previous.get(unitName(document, unit)) ??
-      [];
+    const source = probe.sourceOf(document);
+    const { code } = source;
     const namespace = namespaceAt(code, unit.start);
-    return bindersOf(code, unit).flatMap(({ name, offset }, index) => {
-      const entry = types[index];
-      if (entry?.type === undefined || entry.name !== name) return [];
-      const type = shortType(entry.type, namespace);
+    const variables = cache.typesOf(document.uri.toString(), source, unit);
+    return variables.flatMap(({ name, offset, type: fullType }) => {
+      if (fullType === undefined) return [];
+      const type = shortType(fullType, namespace);
       if (isObvious(code, offset, type)) return [];
       const label =
         type.length > MAX_HINT_LENGTH
@@ -170,29 +130,38 @@ export const registerLocalTypes = (
         `: ${label}`,
         InlayHintKind.Type,
       );
-      if (label !== type || type !== entry.type) hint.tooltip = entry.type;
+      if (label !== type || type !== fullType) hint.tooltip = fullType;
       return [hint];
     });
   };
 
   const forget = (): void => {
-    known.clear();
+    cache.forget();
     changed.fire();
   };
 
   const subscriptions = Disposable.from(
     changed,
     // Another file can change what a function here returns.
+    probe.onDidChangeFiles(forget),
     workspace.onDidSaveTextDocument(({ languageId }) => {
       if (languageId === 'blood') forget();
     }),
+    workspace.onDidChangeTextDocument(({ document }) => {
+      if (document.languageId !== 'blood') return;
+      // The editor asks again for this document, but not for the others.
+      if (cache.retryRefused()) isRetryWanted = true;
+      if (!isRetryWanted) return;
+      clearTimeout(retry);
+      retry = setTimeout(() => {
+        isRetryWanted = false;
+        changed.fire();
+      }, PAUSE_MS);
+    }),
     workspace.onDidCloseTextDocument((document) => {
-      cancel(document.uri.toString());
-      for (const types of [known, previous]) {
-        for (const key of types.keys()) {
-          if (key.startsWith(documentKey(document))) types.delete(key);
-        }
-      }
+      const uri = document.uri.toString();
+      cancel(uri);
+      cache.close(uri);
     }),
     ...(inlayHints
       ? [
@@ -204,11 +173,14 @@ export const registerLocalTypes = (
                 if (offers(document, 'inlayHintProvider')) return [];
                 const start = document.offsetAt(range.start);
                 const end = document.offsetAt(range.end);
-                const units = probe
-                  .sourceOf(document)
-                  .units.filter((unit) => unit.start < end && start < unit.end);
-                const missing = units.filter(
-                  (unit) => !known.has(unitText(document, unit)),
+                const source = probe.sourceOf(document);
+                const units = source.units.filter(
+                  (unit) => unit.start < end && start < unit.end,
+                );
+                const missing = cache.missing(
+                  document.uri.toString(),
+                  source,
+                  units,
                 );
                 if (missing.length > 0) loadLater(document, missing);
                 return units.flatMap((unit) => hintsFor(document, unit));
@@ -240,6 +212,7 @@ export const registerLocalTypes = (
       return new Hover(text, range);
     },
     dispose: () => {
+      clearTimeout(retry);
       for (const uri of [...timers.keys(), ...runs.keys()]) cancel(uri);
       subscriptions.dispose();
     },
