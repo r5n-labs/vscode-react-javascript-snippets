@@ -1,0 +1,683 @@
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import {
+  access,
+  constants,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+} from 'node:fs/promises';
+import { homedir } from 'node:os';
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from 'node:path';
+
+import {
+  CancellationError,
+  commands,
+  debug,
+  DebugAdapterExecutable,
+  DebugConfigurationProviderTriggerKind,
+  Disposable,
+  extensions,
+  languages,
+  ProgressLocation,
+  window,
+  workspace,
+  type DebugConfiguration,
+  type Memento,
+  type TextDocument,
+  type Uri,
+  type WorkspaceFolder,
+} from 'vscode';
+
+import { runProcess } from './process';
+import { findProjectRoot } from './roots';
+import { maskSkipped, scanDeclarations } from './scan';
+import type { BloodSession } from './session';
+import { isOwnSource, listBloodFiles } from './sources';
+
+export const DEBUG_TYPE = 'blood';
+
+const CODELLDB = { extension: 'vadimcn.vscode-lldb', type: 'lldb' } as const;
+const PACKAGE_MANIFEST = 'package.blood';
+const VARIABLES_EXPLAINED = 'debugVariablesExplained';
+const NO_VARIABLES =
+  'Blood does not describe variables to debuggers yet (0.0.20), so their values cannot be shown. Breakpoints, stepping and the call stack work.';
+const XCODE_SELECT_TIMEOUT_MS = 10_000;
+
+/** One `main` function, and the package folder in which it is built. */
+export type Program = {
+  readonly directory: string;
+  readonly entry: string;
+};
+
+type Choice =
+  | ({ readonly _tag: 'Program' } & Program)
+  | { readonly _tag: 'Refused'; readonly reason: string }
+  | { readonly _tag: 'Cancelled' };
+
+/** What a launch configuration of launch.json asks for. */
+export type LaunchRequest = {
+  readonly entry: string | undefined;
+  readonly root: string | undefined;
+  readonly cwd: string | undefined;
+  readonly args: readonly string[];
+  readonly env: Readonly<Record<string, string>>;
+};
+
+type Adapter =
+  | { readonly _tag: 'LldbDap'; readonly path: string }
+  | { readonly _tag: 'CodeLldb' }
+  | { readonly _tag: 'Missing' };
+
+type Build =
+  | { readonly _tag: 'Built' }
+  | { readonly _tag: 'Failed'; readonly reason: string }
+  | { readonly _tag: 'Cancelled' };
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+
+/** Reads `entry: "app.main"` of a package manifest. */
+export const readEntry = (manifest: string): string | undefined =>
+  /\bentry\s*:\s*"([^"\\]+)"/.exec(
+    // A comment can hold an old entry, and a string can hold `//`.
+    manifest.replaceAll(/("(?:[^"\\\n]|\\.)*")|\/\/.*/g, '$1'),
+  )?.[1];
+
+/** The full name of the `main` that a source declares. */
+export const mainOf = (text: string): string | undefined => {
+  const namespace = /^[ \t]*namespace[ \t]+([\w.#]+)/m.exec(
+    maskSkipped(text),
+  )?.[1];
+  const hasMain = scanDeclarations(text).some(
+    ({ kind, name }) => kind === 'fn' && name === 'main',
+  );
+  return hasMain && namespace !== undefined ? `${namespace}.main` : undefined;
+};
+
+/** Returns the reason as text when a configuration has a wrong value. */
+export const readLaunch = (
+  configuration: Readonly<Record<string, unknown>>,
+): LaunchRequest | string => {
+  const { entry, root, cwd, args = [], env = {} } = configuration;
+  if (configuration['request'] !== 'launch') {
+    return 'Blood programs can only be debugged with "request": "launch"';
+  }
+  if (!Array.isArray(args) || !args.every(isText)) {
+    return '"args" must be a list of strings';
+  }
+  if (!isObject(env) || !Object.values(env).every(isText)) {
+    return '"env" must be an object with strings';
+  }
+  if (root !== undefined && !isText(root)) return '"root" must be a string';
+  if (cwd !== undefined && !isText(cwd)) return '"cwd" must be a string';
+  if (entry === undefined) {
+    return { entry, root, cwd, args, env: env as Record<string, string> };
+  }
+  // The name also becomes a file name and an argument of blood.
+  if (!isText(entry) || !/^[A-Za-z_][\w.#]*$/.test(entry)) {
+    return '"entry" must be the full name of a function, such as app.main';
+  }
+  return { entry, root, cwd, args, env: env as Record<string, string> };
+};
+
+/**
+ * Selects lldb-dap in a folder. Debian and Ubuntu add the version of LLVM to
+ * the name.
+ */
+export const pickLldbDap = (names: readonly string[]): string | undefined => {
+  if (names.includes('lldb-dap')) return 'lldb-dap';
+  return names
+    .flatMap((name) => {
+      const version = /^lldb-dap-(\d+)$/.exec(name)?.[1];
+      return version === undefined ? [] : [{ name, version: Number(version) }];
+    })
+    .toSorted((a, b) => b.version - a.version)[0]?.name;
+};
+
+const findLldbDap = async (): Promise<string | undefined> => {
+  const folders = (process.env['PATH'] ?? '')
+    .split(delimiter)
+    // A relative entry would resolve inside the opened project.
+    .filter((folder) => isAbsolute(folder));
+  if (process.platform === 'darwin') {
+    // Without the developer tools `xcrun` opens a dialog to install them, and
+    // `xcode-select -p` only fails.
+    const selected = await runProcess('/usr/bin/xcode-select', ['-p'], {
+      cwd: homedir(),
+      timeoutMs: XCODE_SELECT_TIMEOUT_MS,
+    });
+    if (selected._tag === 'Exited' && selected.code === 0) {
+      folders.unshift(join(selected.stdout.trim(), 'usr', 'bin'));
+    }
+  }
+  for (const folder of folders) {
+    const name = pickLldbDap(await readdir(folder).catch(() => []));
+    if (name === undefined) continue;
+    const path = join(folder, name);
+    const isUsable = await access(path, constants.X_OK).then(
+      () => true,
+      () => false,
+    );
+    if (isUsable) return path;
+  }
+  return undefined;
+};
+
+const findAdapter = async (): Promise<Adapter> => {
+  const path = await findLldbDap();
+  if (path !== undefined) return { _tag: 'LldbDap', path };
+  return extensions.getExtension(CODELLDB.extension)
+    ? { _tag: 'CodeLldb' }
+    : { _tag: 'Missing' };
+};
+
+const MISSING_ADAPTER =
+  process.platform === 'darwin'
+    ? 'Debugging Blood needs lldb-dap, which comes with Xcode and its Command Line Tools. Run `xcode-select --install` in a terminal, or install the extension CodeLLDB.'
+    : 'Debugging Blood needs lldb-dap 18 or newer on PATH. It comes with the package `lldb` of most Linux distributions. The extension CodeLLDB works too.';
+
+const reportMissingAdapter = async (): Promise<void> => {
+  const action = await window.showErrorMessage(
+    MISSING_ADAPTER,
+    'Show CodeLLDB',
+  );
+  if (!action) return;
+  await commands.executeCommand(
+    'workbench.extensions.search',
+    `@id:${CODELLDB.extension}`,
+  );
+};
+
+const refuse = async (reason: string): Promise<undefined> => {
+  const action = await window.showErrorMessage(
+    `Cannot debug: ${reason}.`,
+    'Show Output',
+  );
+  if (action) await commands.executeCommand('bloodTools.showOutput');
+  return undefined;
+};
+
+/** lldb commands that make a stop useful in a Blood program. */
+export const lldbCommands = (program: string): string[] => [
+  // Every trap goes through a function such as `__blood_trap_bounds`, so the
+  // program stops with its stack and the call stack names the reason.
+  `breakpoint set --shlib "${basename(program)}" --func-regex ^__blood_trap_`,
+  // The code after a call to a trap often has no line. lldb-dap would then show
+  // machine code for the very line that failed, although lldb knows it.
+  'settings set stop-disassembly-display never',
+  // The compiler contains the standard library, but not as files to show.
+  String.raw`settings set target.process.thread.step-avoid-regexp ^std\.`,
+];
+
+/**
+ * Corrects a message of the debugger before VS Code sees it.
+ *
+ * VS Code hands the message itself to a tracker, so a change reaches the
+ * editor. Without that, only the comfort described here would be lost.
+ */
+export const correctMessage = (
+  message: unknown,
+  fileExists: (path: string) => boolean = existsSync,
+): void => {
+  if (!isObject(message) || !isObject(message['body'])) return;
+  const { body } = message;
+
+  const capabilities =
+    message['event'] === 'capabilities' ? body['capabilities'] : body;
+  if (isObject(capabilities) && 'supportsRestartRequest' in capabilities) {
+    // The debugger would restart the old program. VS Code then starts a new
+    // session instead, and that builds the present source.
+    capabilities['supportsRestartRequest'] = false;
+  }
+
+  const { output, stackFrames } = body;
+  if (isText(output) && output.includes('no plugin for the language')) {
+    // lldb names another language here, and VS Code can show it as a message.
+    body['category'] = 'console';
+    body['output'] = `${NO_VARIABLES}\n`;
+  }
+
+  if (message['command'] !== 'stackTrace' || !Array.isArray(stackFrames)) {
+    return;
+  }
+  for (const frame of stackFrames.filter(isObject)) {
+    const { source } = frame;
+    if (!isObject(source) || !isText(source['path'])) continue;
+    if (source['sourceReference'] || fileExists(source['path'])) continue;
+    // Functions of the standard library name a file in the project that does
+    // not exist. VS Code would try to open it.
+    delete frame['source'];
+    frame['presentationHint'] = 'subtle';
+  }
+};
+
+const readProgram = async (directory: string): Promise<Program[]> => {
+  const entry = await readFile(join(directory, PACKAGE_MANIFEST), 'utf8').then(
+    readEntry,
+    () => undefined,
+  );
+  return entry === undefined ? [] : [{ directory, entry }];
+};
+
+const listPrograms = async (folder: string): Promise<Program[]> => {
+  const files = await listBloodFiles(folder, isOwnSource);
+  const programs = await Promise.all(
+    files
+      .filter((file) => basename(file) === PACKAGE_MANIFEST)
+      .map((file) => readProgram(dirname(file))),
+  );
+  return programs
+    .flat()
+    .toSorted((a, b) => (a.directory < b.directory ? -1 : 1));
+};
+
+/** The nearest folder with a package manifest, not above the project root. */
+const packageFolder = (file: string, root: string): string => {
+  let folder = dirname(file);
+  while (folder !== root && !existsSync(join(folder, PACKAGE_MANIFEST))) {
+    const parent = dirname(folder);
+    if (parent === folder) return root;
+    folder = parent;
+  }
+  return folder;
+};
+
+const askProgram = async (base: string): Promise<Choice> => {
+  const programs = await listPrograms(base);
+  const [first, ...others] = programs;
+  if (!first) {
+    return {
+      _tag: 'Refused',
+      reason: `No package in ${base} has an "entry". Open the file with the main function, or name it as "entry" in launch.json`,
+    };
+  }
+  if (others.length === 0) return { _tag: 'Program', ...first };
+  const picked = await window.showQuickPick(
+    programs.map((program) => ({
+      label: program.entry,
+      description: relative(base, program.directory),
+      program,
+    })),
+    { placeHolder: 'Which program do you want to debug?' },
+  );
+  return picked
+    ? { _tag: 'Program', ...picked.program }
+    : { _tag: 'Cancelled' };
+};
+
+const chooseProgram = async (
+  session: BloodSession,
+  folder: string | undefined,
+  document: TextDocument | undefined,
+): Promise<Choice> => {
+  const isBlood =
+    document?.languageId === 'blood' && document.uri.scheme === 'file';
+  if (!isBlood) {
+    return folder === undefined
+      ? { _tag: 'Refused', reason: 'Open a Blood file or a folder first' }
+      : askProgram(folder);
+  }
+  const root = await session.rootFor(document.uri);
+  if (root === undefined) {
+    return {
+      _tag: 'Refused',
+      reason: `${basename(document.uri.fsPath)} is not in a package. Blood compiles such a script under another name, so breakpoints would not work. Add a ${PACKAGE_MANIFEST} to debug it`,
+    };
+  }
+  const directory = packageFolder(document.uri.fsPath, root);
+  const entry = mainOf(document.getText());
+  if (entry !== undefined) return { _tag: 'Program', directory, entry };
+  const [program] = await readProgram(directory);
+  return program ? { _tag: 'Program', ...program } : askProgram(root);
+};
+
+const locateProgram = async (
+  session: BloodSession,
+  { entry, root }: LaunchRequest,
+  folder: string | undefined,
+): Promise<Choice> => {
+  if (entry === undefined && root === undefined) {
+    return chooseProgram(session, folder, window.activeTextEditor?.document);
+  }
+  if (folder === undefined && !isAbsolute(root ?? '')) {
+    return {
+      _tag: 'Refused',
+      reason: '"root" must be an absolute path when no folder is open',
+    };
+  }
+  const base = resolve(folder ?? sep, root ?? '.');
+  if (entry !== undefined) {
+    const directory =
+      root === undefined ? ((await findProjectRoot(base)) ?? base) : base;
+    return { _tag: 'Program', directory, entry };
+  }
+  const [program] = await readProgram(base);
+  return program
+    ? { _tag: 'Program', ...program }
+    : {
+        _tag: 'Refused',
+        reason: `${join(base, PACKAGE_MANIFEST)} has no "entry". Name the main function as "entry" in launch.json`,
+      };
+};
+
+/**
+ * The debug information holds real paths. When the project was opened through
+ * a symbolic link, no breakpoint would match without this.
+ */
+const mapSources = async (
+  directory: string,
+): Promise<(readonly [string, string])[]> => {
+  const root = (await findProjectRoot(directory)) ?? directory;
+  const real = await realpath(root).catch(() => root);
+  return real === root ? [] : [[real, root]];
+};
+
+/** Debugging in lldb with what `blood build --symbols` writes: line tables. */
+export const registerDebugging = (
+  session: BloodSession,
+  storage: Uri,
+  state: Memento,
+): Disposable & { readonly dispose: () => Promise<void> } => {
+  const { output } = session;
+  const lifetime = new AbortController();
+  /** The program of each debug session, by the id of the session. */
+  const running = new Map<string, string>();
+  const folders = new Set<string>();
+  /** Programs that CodeLLDB starts again without asking this extension. */
+  const lent = new Set<string>();
+  let work: Promise<unknown> = Promise.resolve();
+
+  /** A build and the removal of an older program must not overlap. */
+  const enqueue = <Result>(step: () => Promise<Result>): Promise<Result> => {
+    const result = work.then(step);
+    work = result.catch((error: unknown) => {
+      output.warn(`Cannot prepare a debug session: ${String(error)}`);
+    });
+    return result;
+  };
+
+  const folderOf = (directory: string): string =>
+    join(
+      storage.fsPath,
+      'debug',
+      createHash('sha256').update(directory).digest('hex').slice(0, 16),
+    );
+  const programPath = ({ directory, entry }: Program): string =>
+    join(folderOf(directory), entry, entry);
+
+  const build = (program: Program): Promise<Build> =>
+    enqueue(async () => {
+      const { directory, entry } = program;
+      const folder = folderOf(directory);
+      folders.add(folder);
+      const result = await window.withProgress(
+        {
+          location: ProgressLocation.Notification,
+          title: `Building ${entry} for the debugger`,
+          cancellable: true,
+        },
+        async (_progress, token) => {
+          const abort = new AbortController();
+          token.onCancellationRequested(() => abort.abort());
+          return session.run(
+            directory,
+            [
+              'build',
+              entry,
+              '--dev',
+              '--symbols',
+              '-o',
+              programPath(program),
+              // The store of the project stays free for the user's own builds.
+              '--db',
+              join(folder, 'store'),
+            ],
+            { signal: AbortSignal.any([abort.signal, lifetime.signal]) },
+          );
+        },
+      );
+      if (result._tag === 'Cancelled') return { _tag: 'Cancelled' };
+      if (result._tag !== 'Exited') {
+        return {
+          _tag: 'Failed',
+          reason:
+            result._tag === 'SpawnFailed' ? result.message : 'it took too long',
+        };
+      }
+      const text = result.stderr.trim();
+      if (result.code === 0) {
+        // For example that `dsymutil` is missing.
+        if (text !== '') output.warn(`blood build ${entry}: ${text}`);
+        return { _tag: 'Built' };
+      }
+      output.error(`blood build ${entry} failed in ${directory}:\n${text}`);
+      return {
+        _tag: 'Failed',
+        reason: text.split('\n', 1)[0] || `exit status ${result.code}`,
+      };
+    });
+
+  const release = (id: string): Promise<void> => {
+    const program = running.get(id);
+    running.delete(id);
+    if (program === undefined || lent.has(program)) return Promise.resolve();
+    return enqueue(async () => {
+      if ([...running.values()].includes(program)) return;
+      await rm(dirname(program), { recursive: true, force: true });
+    });
+  };
+
+  const startCodeLldb = async (
+    folder: WorkspaceFolder | undefined,
+    configuration: DebugConfiguration,
+    program: Program,
+  ): Promise<void> => {
+    const built = await build(program);
+    if (built._tag === 'Cancelled') return;
+    if (built._tag === 'Failed') {
+      await refuse(`blood cannot build ${program.entry}: ${built.reason}`);
+      return;
+    }
+    lent.add(programPath(program));
+    // A new start lets CodeLLDB complete the configuration in its own way.
+    await debug.startDebugging(folder, configuration, {
+      noDebug: configuration['noDebug'] === true,
+    });
+  };
+
+  const resolveLaunch = async (
+    workspaceFolder: WorkspaceFolder | undefined,
+    configuration: DebugConfiguration,
+  ): Promise<DebugConfiguration | undefined> => {
+    const request = readLaunch(configuration);
+    if (isText(request)) return refuse(request);
+
+    const document = window.activeTextEditor?.document;
+    const folder =
+      workspaceFolder ??
+      (document && workspace.getWorkspaceFolder(document.uri)) ??
+      workspace.workspaceFolders?.[0];
+    const base = folder?.uri.fsPath;
+    const choice = await locateProgram(session, request, base);
+    if (choice._tag === 'Cancelled') return undefined;
+    if (choice._tag === 'Refused') return refuse(choice.reason);
+
+    const adapter = await findAdapter();
+    if (adapter._tag === 'Missing') {
+      void reportMissingAdapter();
+      return undefined;
+    }
+
+    const { directory, entry } = choice;
+    const program = programPath(choice);
+    const sources = await mapSources(directory);
+    const lldb = configuration['noDebug'] === true ? [] : lldbCommands(program);
+    const launch = {
+      ...configuration,
+      entry,
+      root: directory,
+      program,
+      args: request.args,
+      // As with `blood run`, which the tasks start in the package.
+      cwd: resolve(base ?? directory, request.cwd ?? directory),
+    };
+    if (adapter._tag === 'LldbDap') {
+      return {
+        ...launch,
+        // Older versions of lldb-dap know only this form.
+        env: Object.entries(request.env).map(([name, value]) =>
+          [name, value].join('='),
+        ),
+        sourceMap: sources,
+        // The question mark keeps the commands out of the debug console.
+        preRunCommands: lldb.map((command) => `?${command}`),
+      };
+    }
+    void startCodeLldb(
+      folder,
+      {
+        ...launch,
+        type: CODELLDB.type,
+        env: request.env,
+        sourceMap: Object.fromEntries(sources),
+        preRunCommands: lldb,
+      },
+      choice,
+    ).catch((error: unknown) => output.error(String(error)));
+    return undefined;
+  };
+
+  const provide = async (
+    folder: WorkspaceFolder | undefined,
+  ): Promise<DebugConfiguration[]> => {
+    const programs = folder ? await listPrograms(folder.uri.fsPath) : [];
+    const shared = { type: DEBUG_TYPE, request: 'launch' };
+    if (!folder || programs.length === 0) {
+      return [{ ...shared, name: 'Debug Blood program' }];
+    }
+    return programs.map(({ directory, entry }) => ({
+      ...shared,
+      name: `Debug ${entry}`,
+      entry,
+      root: [
+        '${workspaceFolder}',
+        ...relative(folder.uri.fsPath, directory).split(sep).filter(Boolean),
+      ].join('/'),
+    }));
+  };
+
+  const isOurs = (configuration: DebugConfiguration): boolean => {
+    const program: unknown = configuration['program'];
+    return (
+      configuration.type === DEBUG_TYPE ||
+      (isText(program) && lent.has(program))
+    );
+  };
+
+  /** Runs at each start, also after Restart, which does not resolve again. */
+  const createAdapter = async (
+    id: string,
+    { root, entry, program }: DebugConfiguration,
+  ): Promise<DebugAdapterExecutable> => {
+    running.set(id, program);
+    const built = await build({ directory: root, entry });
+    const adapter = built._tag === 'Built' ? await findAdapter() : undefined;
+    if (adapter?._tag === 'LldbDap') {
+      return new DebugAdapterExecutable(adapter.path);
+    }
+    await release(id);
+    if (built._tag === 'Cancelled') throw new CancellationError();
+    // VS Code shows the text of this error.
+    throw new Error(
+      built._tag === 'Failed'
+        ? `Blood cannot build ${entry}: ${built.reason}`
+        : MISSING_ADAPTER,
+    );
+  };
+
+  const explainVariables = async (): Promise<void> => {
+    if (state.get<boolean>(VARIABLES_EXPLAINED)) return;
+    await state.update(VARIABLES_EXPLAINED, true);
+    await window.showInformationMessage(NO_VARIABLES);
+  };
+
+  const trackerFactory = {
+    createDebugAdapterTracker: ({
+      configuration,
+    }: {
+      readonly configuration: DebugConfiguration;
+    }) =>
+      isOurs(configuration)
+        ? { onDidSendMessage: (message: unknown) => correctMessage(message) }
+        : undefined,
+  };
+
+  const subscriptions = Disposable.from(
+    debug.registerDebugConfigurationProvider(DEBUG_TYPE, {
+      provideDebugConfigurations: provide,
+      resolveDebugConfiguration: (_folder, configuration) =>
+        // F5 without a launch.json sends an empty configuration.
+        configuration.type
+          ? configuration
+          : {
+              ...configuration,
+              type: DEBUG_TYPE,
+              request: 'launch',
+              name: 'Debug Blood program',
+            },
+      resolveDebugConfigurationWithSubstitutedVariables: resolveLaunch,
+    }),
+    debug.registerDebugConfigurationProvider(
+      DEBUG_TYPE,
+      { provideDebugConfigurations: provide },
+      DebugConfigurationProviderTriggerKind.Dynamic,
+    ),
+    debug.registerDebugAdapterDescriptorFactory(DEBUG_TYPE, {
+      createDebugAdapterDescriptor: ({ id, configuration }) =>
+        createAdapter(id, configuration),
+    }),
+    debug.registerDebugAdapterTrackerFactory(DEBUG_TYPE, trackerFactory),
+    debug.registerDebugAdapterTrackerFactory(CODELLDB.type, trackerFactory),
+    debug.onDidStartDebugSession(({ configuration }) => {
+      if (!isOurs(configuration) || configuration['noDebug'] === true) return;
+      void explainVariables();
+    }),
+    debug.onDidTerminateDebugSession(({ id }) => {
+      void release(id);
+    }),
+    // Without this VS Code asks lldb for the value of the word under the
+    // mouse. lldb knows no variables of Blood, but it can know a C symbol of
+    // the same name. An empty answer also keeps the normal hover.
+    languages.registerEvaluatableExpressionProvider(
+      { language: 'blood' },
+      { provideEvaluatableExpression: () => undefined },
+    ),
+  );
+
+  return {
+    dispose: async () => {
+      subscriptions.dispose();
+      lifetime.abort();
+      await enqueue(async () => {
+        await Promise.all(
+          [...folders].map((folder) =>
+            rm(folder, { recursive: true, force: true }),
+          ),
+        );
+      });
+    },
+  };
+};
