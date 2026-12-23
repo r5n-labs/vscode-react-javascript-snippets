@@ -2,12 +2,18 @@
 
 All notable changes to Blood Lang Tools are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-23
+
+### Changed
+
+- The repository is now [`r5n-labs/vscode-snippets`](https://github.com/r5n-labs/vscode-snippets).
+- The settings for the colours in the README are folded.
+
 ## [0.1.1] - 2026-12-23
 
 ### Changed
 
 - The extension is now called Blood Lang Tools. Its name in 0.1.0 was R5N Blood Tools. The identifier `r5n.blood-tools` and all settings stay the same.
-- The repository is now [`r5n-labs/vscode-snippets`](https://github.com/r5n-labs/vscode-snippets).
 
 ## [0.1.0] - 2026-12-23
 
