@@ -114,7 +114,7 @@ jobs:
           body: |
             Final release of the deprecated `dsznajder.es7-react-js-snippets` listing. Install [`r5n.es-js-snippets`](https://marketplace.visualstudio.com/items?itemName=r5n.es-js-snippets) instead.
 
-            See [CHANGELOG.md](https://github.com/r5n-labs/vscode-react-javascript-snippets/blob/${{ github.ref_name }}/CHANGELOG.md) for details.
+            See [CHANGELOG.md](https://github.com/r5n-labs/vscode-snippets/blob/${{ github.ref_name }}/CHANGELOG.md) for details.
           files: |
             ${{ steps.package.outputs.path }}
             ${{ steps.package.outputs.checksum_path }}
