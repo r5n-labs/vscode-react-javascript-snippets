@@ -6,6 +6,8 @@
  * All offsets belong to text from `maskLiterals`.
  */
 
+import { unescapeName } from './scan';
+
 export type Range = { readonly start: number; readonly end: number };
 
 /** A function, test or operation. `body` starts after `{` and ends at `}`. */
@@ -15,7 +17,11 @@ export type CodeUnit = Range & {
   readonly symbol: string | undefined;
 };
 
+/** The word that decides what a block is, such as the `if` before its body. */
+export type Heading = { readonly word: string; readonly offset: number };
+
 export type Block = Range & {
+  readonly heading: Heading | undefined;
   /** Parameters of a closure or the pattern of a match arm. */
   readonly header: Range | undefined;
   /** An arm such as `.Some(x) => x + 1`, which has no braces of its own. */
@@ -63,8 +69,37 @@ export const openingBracket = (
 const UNIT =
   /^[ \t]*(?:@[\w.]+(?:\([^()\n]*\))?[ \t]+)*(?:(?:pub|priv|suspend|default)[ \t]+)*(fn[ \t]+(?:r#)?([A-Za-z_][\w.]*)|test\b|prop\b)/gm;
 const NAMESPACE = /^[ \t]*namespace[ \t]+([\w.]+)/gm;
+const TYPE = /\b(?:struct|enum|trait|service|type)[ \t]+(\w+)(?![\w.])/g;
+const TEST_NAME = /[ \t]+"((?:\\.|[^"\\\n])*)"/y;
 /** Lists in a signature that have braces too. */
-const CLAUSE = /\b(?:needs|fails|from|requires|ensures|where)\s*$/;
+const CLAUSE = /\b(?:needs|fails|from|requires|ensures|where|provide)\s*$/;
+
+/**
+ * What `blood check` calls the functions and tests of a file: each by its name
+ * and the end of `fn name` or `test`. Undefined where only the file is certain.
+ * A test needs the plain `text`, because its name is a string.
+ */
+export const symbolsIn = (
+  code: string,
+  text: string,
+): ((name: string | undefined, end: number) => string | undefined) => {
+  const namespaces = Array.from(code.matchAll(NAMESPACE));
+  const types = new Set(Array.from(code.matchAll(TYPE), ([, name]) => name));
+  return (name, end) => {
+    const namespace = namespaces.findLast(({ index }) => index < end)?.[1];
+    if (namespace === undefined) return undefined;
+    if (name === undefined) {
+      TEST_NAME.lastIndex = end;
+      const test = TEST_NAME.exec(text)?.[1];
+      return test?.trim() ? `${namespace}.${unescapeName(test)}` : undefined;
+    }
+    const [owner = '', ...members] = name.split('.');
+    // `fn str.shout` belongs to the other type, not to this namespace.
+    const isElsewhere =
+      members.length > 0 && /^[a-z_]/.test(owner) && !types.has(owner);
+    return isElsewhere ? name : `${namespace}.${name}`;
+  };
+};
 
 export const bodyAfter = (code: string, start: number): Range | undefined => {
   for (let offset = start; offset < code.length; offset += 1) {
@@ -81,44 +116,90 @@ export const bodyAfter = (code: string, start: number): Range | undefined => {
   return undefined;
 };
 
-/** Every piece of code with a body of its own, in the order of the file. */
-export const findUnits = (code: string): CodeUnit[] => {
-  const namespaces = Array.from(code.matchAll(NAMESPACE), (match) => ({
-    offset: match.index,
-    name: match[1] ?? '',
-  }));
+/**
+ * Every piece of code with a body of its own, in the order of the file. Tests
+ * get their symbol only with the plain `text`.
+ */
+export const findUnits = (code: string, text = code): CodeUnit[] => {
+  const symbol = symbolsIn(code, text);
   const units: CodeUnit[] = [];
   for (const match of code.matchAll(UNIT)) {
     const start = match.index + match[0].search(/\S/);
     const previous = units.at(-1);
     if (previous && start < previous.end) continue;
-    const body = bodyAfter(code, match.index + match[0].length);
+    const end = match.index + match[0].length;
+    const body = bodyAfter(code, end);
     if (!body) continue;
-    const name = match[2];
-    const namespace = namespaces.findLast(({ offset }) => offset < start)?.name;
     // Members of an `impl` or a `layer` are indented and have other names.
     const isTopLevel = !/^[ \t]/.test(match[0]);
     units.push({
       start,
       end: body.end + 1,
       body,
-      symbol:
-        name !== undefined && namespace !== undefined && isTopLevel
-          ? `${namespace}.${name}`
-          : undefined,
+      symbol: isTopLevel ? symbol(match[2], end) : undefined,
     });
   }
   return units;
 };
 
 const CONTINUES_LINE =
-  /^(?:\.[a-z_0-9]|[)\]},:?]|(?:[-+*/%&|^=<>!]|\?\?|&&|\|\|)=?\s|else\b|is\b|=>|->)/;
-const EXPECTS_MORE = /(?:[-+*/%&^|=<>,:([{]|\?\?|\b(?:else|in|is|return|let))$/;
+  /^(?:\.(?![A-Z{.])|[,:?]|(?:[-+*/%&|^=<>!]|\?\?|&&|\|\|)=?\s|else\b|is\b|=>|->)/;
+/** A `>` directly after a word closes a type: `lines: Vec<Line>`. */
+const EXPECTS_MORE =
+  /(?:[-+*/%&^|=<,:([{]|\s>{1,2}|[-=]>|\?\?|\b(?:else|in|is|return|let))$/;
+
+/** Where the code before `offset` ends, without the space in between. */
+const codeBefore = (code: string, offset: number): number => {
+  let end = offset;
+  while (end > 0 && /\s/.test(code[end - 1] ?? '')) end -= 1;
+  return end;
+};
+
+const codeAfter = (code: string, offset: number): number => {
+  let start = offset;
+  while (/\s/.test(code[start] ?? '')) start += 1;
+  return start;
+};
+
+/** Whether the code that ends at `end` is unfinished, as in `let sum = a +`. */
+const expectsMore = (code: string, end: number): boolean =>
+  EXPECTS_MORE.test(code.slice(Math.max(0, end - 12), end));
 
 const isStatementEnd = (code: string, newline: number): boolean => {
-  const before = code.slice(code.lastIndexOf('\n', newline - 1) + 1, newline);
-  if (EXPECTS_MORE.test(before.trimEnd())) return false;
-  return !CONTINUES_LINE.test(code.slice(newline, newline + 200).trimStart());
+  if (expectsMore(code, codeBefore(code, newline))) return false;
+  const next = codeAfter(code, newline);
+  if (code[next] === '{') return headingOf(code, next) === undefined;
+  return !CONTINUES_LINE.test(code.slice(next, next + 12));
+};
+
+/** Whether a line end between two offsets ends the statement before it. */
+export const isFinished = (code: string, { start, end }: Range): boolean => {
+  const newline = code.indexOf('\n', start);
+  return newline >= 0 && newline < end && isStatementEnd(code, newline);
+};
+
+/** Whether the code before an offset is finished, so that a statement starts. */
+export const startsStatement = (code: string, offset: number): boolean =>
+  !expectsMore(code, codeBefore(code, offset));
+
+const TYPE_LIST = /[\w\s.,;<>()[\]?:&-]/;
+
+/**
+ * The other end of the types in `Map<str, u64>`, from one of the two angles.
+ * A comparison has none: its angles have space around them.
+ */
+const otherAngle = (code: string, angle: number): number | undefined => {
+  const step = code[angle] === '<' ? 1 : -1;
+  let depth = 0;
+  for (let at = angle; TYPE_LIST.test(code[at] ?? ''); at += step) {
+    const character = code[at];
+    const before = code[at - 1] ?? '';
+    if (character !== '<' && (character !== '>' || before === '-')) continue;
+    if (/\s/.test(before)) return undefined;
+    depth += character === '<' ? step : -step;
+    if (depth === 0) return at;
+  }
+  return undefined;
 };
 
 /** Splits at `;`, at line ends and, for match arms, at commas. */
@@ -145,6 +226,7 @@ export const splitStatements = (
       offset = closingBracket(code, offset) ?? end;
       continue;
     }
+    if (character === '<') offset = otherAngle(code, offset) ?? offset;
     if (separators.includes(character)) push(offset);
     if (character !== '\n' || code.slice(first, offset).trim() === '') continue;
     if (isStatementEnd(code, offset)) push(offset);
@@ -153,46 +235,117 @@ export const splitStatements = (
   return statements;
 };
 
-const HEADER_KEYWORD = /\b(if|while|for|match|loop|else|try|catch|provide)\b/g;
+/** Words with a body of their own directly after them. */
+const TAKES_BODY = /\b(?:else|try|catch|loop)$/;
+
+/**
+ * Whether braces after a name belong to a pattern or a value in a heading, as
+ * in `if line is .Item { count } && count > 1 {`, and are not its body.
+ */
+const isInHeading = (code: string, open: number, close: number): boolean => {
+  const last = codeBefore(code, open);
+  const before = code.slice(Math.max(0, last - 12), last);
+  return (
+    /[\w>]$/.test(before) &&
+    !TAKES_BODY.test(before) &&
+    /^(?:[ \t]*\{|\s*(?:&&|\|\|?|[=!]=|is\b|in\b))/.test(
+      code.slice(close + 1, close + 200),
+    )
+  );
+};
+
+/**
+ * The heading of the braces at `open`. It goes back over the whole statement,
+ * because a condition or a list of arguments can have several lines.
+ */
+const headingOf = (code: string, open: number): Heading | undefined => {
+  const last = codeBefore(code, open);
+  let offset = last;
+  let hasIn = false;
+  while (offset > 0) {
+    const character = code[offset - 1] ?? '';
+    if (CLOSERS.includes(character)) {
+      const start = openingBracket(code, offset - 1);
+      if (start === undefined) return undefined;
+      if (character === '}' && offset === last) {
+        const provide = /\bprovide\s*$/.exec(
+          code.slice(Math.max(0, start - 20), start),
+        );
+        if (provide) {
+          return { word: 'provide', offset: start - provide[0].length };
+        }
+        // On a line of their own after a body they are a new block.
+        if (code.slice(last, open).includes('\n')) return undefined;
+      }
+      offset = start;
+      continue;
+    }
+    if (/[([{;,]/.test(character)) return undefined;
+    if (character === '>' && code[offset - 2] === '=') return undefined;
+    if (character === '>') offset = otherAngle(code, offset - 1) ?? offset;
+    if (character === '\n' && isStatementEnd(code, offset - 1)) {
+      return undefined;
+    }
+    const end = offset;
+    offset -= 1;
+    if (!/\w/.test(character)) continue;
+    while (/\w/.test(code[offset - 1] ?? '')) offset -= 1;
+    if (/[.#]/.test(code[offset - 1] ?? '')) continue;
+    const word = code.slice(offset, end);
+    if (word === 'in') hasIn = true;
+    const isHeading =
+      end === last
+        ? TAKES_BODY.test(word)
+        : /^(?:if|while|match|loop)$/.test(word) || (word === 'for' && hasIn);
+    if (isHeading) return { word, offset };
+  }
+  return undefined;
+};
+
+/** Where a value can start, `{` opens a block; after a name it lists fields. */
+const STARTS_VALUE =
+  /(?:^|[^\w\s.>"[]|=>|\s>{1,2}|\b(?:scope|fork|defer|errdefer|return|break))$/;
+
+/** `|item: u64| -> u64`, a closure that writes the type of its value. */
+const TYPED_CLOSURE = /\|\s*->\s*[\w\s.,;<>()[\]?&]+$/;
+
+type BlockKind = {
+  readonly kind: 'statements' | 'closure' | 'arms' | 'other';
+  readonly heading?: Heading;
+};
 
 /** What the braces at `open` contain, judged by what stands before them. */
-const braceKind = (
-  code: string,
-  open: number,
-  close: number,
-): 'statements' | 'closure' | 'arms' | 'other' => {
-  const content = code.slice(open + 1, close);
-  const before = code.slice(Math.max(0, open - 400), open).trimEnd();
-  const statement = before.slice(before.lastIndexOf('\n') + 1);
-  const keyword = Array.from(statement.matchAll(HEADER_KEYWORD)).at(-1);
-  if (keyword) {
-    const header = statement.slice(keyword.index);
-    // The brackets of the header must be closed; `f(if` would not be a header.
-    const isHeader =
-      header.replaceAll(/[^([{]/g, '').length ===
-      header.replaceAll(/[^)\]}]/g, '').length;
-    if (isHeader && (keyword[1] === 'match' || keyword[1] === 'catch')) {
-      return 'arms';
-    }
-    if (isHeader && keyword[1] !== 'provide') return 'statements';
-    if (isHeader) {
-      return header.trimEnd().endsWith('provide') ? 'other' : 'statements';
-    }
+const blockKind = (code: string, open: number, close: number): BlockKind => {
+  const heading = headingOf(code, open);
+  if (heading) {
+    if (isInHeading(code, open, close)) return { kind: 'other' };
+    const hasArms = heading.word === 'match' || heading.word === 'catch';
+    return { kind: hasArms ? 'arms' : 'statements', heading };
   }
-  if (/^\s*[^{}\n]*?=>/.test(content)) return 'closure';
-  if (/(?:^|[=(,;{]|=>|\b(?:scope|fork|defer|errdefer|return))$/.test(before)) {
-    return 'statements';
+  if (/^\s*[^{}\n]*?=>/.test(code.slice(open + 1, close))) {
+    return { kind: 'closure' };
   }
-  return /[)\]]$/.test(before) ? 'statements' : 'other';
+  const last = codeBefore(code, open);
+  const line = lineBefore(code, last);
+  const isOwnLine = code.slice(last, open).includes('\n');
+  const isBlock =
+    STARTS_VALUE.test(code.slice(Math.max(0, last - 12), last)) ||
+    (TYPED_CLOSURE.test(line) && !CLAUSE.test(line)) ||
+    (isOwnLine && !expectsMore(code, last));
+  return { kind: isBlock ? 'statements' : 'other' };
 };
 
 /** The blocks with statements inside a unit. An inner one follows its outer. */
 export const findBlocks = (code: string, { body }: CodeUnit): Block[] => {
   const blocks: Block[] = [];
-  const add = (range: Range, header?: Range, isBare = false): void => {
+  const add = (
+    range: Range,
+    { header, heading, isBare = false }: Partial<Block> = {},
+  ): void => {
     blocks.push({
       ...range,
       header,
+      heading,
       isBare,
       statements: isBare ? [range] : splitStatements(code, range, ';'),
     });
@@ -204,9 +357,9 @@ export const findBlocks = (code: string, { body }: CodeUnit): Block[] => {
       const start = arrow + 2 + code.slice(arrow + 2, arm.end).search(/\S/);
       const header = { start: arm.start, end: arrow };
       if (code[start] !== '{') {
-        add({ start, end: arm.end }, header, true);
+        add({ start, end: arm.end }, { header, isBare: true });
       } else if (closingBracket(code, start) === arm.end - 1) {
-        add({ start: start + 1, end: arm.end - 1 }, header);
+        add({ start: start + 1, end: arm.end - 1 }, { header });
       }
     }
   };
@@ -217,12 +370,12 @@ export const findBlocks = (code: string, { body }: CodeUnit): Block[] => {
     if (end === undefined) break;
     const start = offset + 1;
     if (blocks.some((block) => block.start === start)) continue;
-    const kind = braceKind(code, offset, end);
+    const { kind, heading } = blockKind(code, offset, end);
     if (kind === 'arms') addArms({ start, end });
-    if (kind === 'statements') add({ start, end });
+    if (kind === 'statements') add({ start, end }, { heading });
     if (kind === 'closure') {
       const arrow = code.indexOf('=>', offset);
-      add({ start: arrow + 2, end }, { start, end: arrow });
+      add({ start: arrow + 2, end }, { header: { start, end: arrow } });
     }
   }
   return blocks.toSorted((a, b) => a.start - b.start || b.end - a.end);
@@ -233,6 +386,11 @@ export type OpenBracket = {
   readonly offset: number;
   /** Whether statements stand inside. */
   readonly isBlock: boolean;
+  /** Whether the arms of a `match` or a `catch` stand inside. */
+  readonly hasArms: boolean;
+  readonly heading: Heading | undefined;
+  /** Where the code inside starts, after the parameters of a closure. */
+  readonly start: number;
 };
 
 /**
@@ -244,34 +402,76 @@ export const openBrackets = (
   start: number,
   end: number,
 ): OpenBracket[] => {
-  const open: OpenBracket[] = [];
-  const bodyDepth = /^[^{(\n]*\b(?:impl|layer)\b/.test(code.slice(start, end))
-    ? 1
-    : 0;
+  const open: number[] = [];
   for (let offset = start; offset < end; offset += 1) {
     const bracket = code[offset] ?? '';
     if (CLOSERS.includes(bracket)) open.pop();
-    if (!OPENERS.includes(bracket)) continue;
-    const before = code.slice(start, offset);
-    const isBody = open.length === bodyDepth && !CLAUSE.test(before);
-    const kind = bracket === '{' ? braceKind(code, offset, end) : 'other';
-    const isBlock = isBody || kind === 'statements' || kind === 'closure';
-    open.push({ bracket, isBlock, offset });
+    if (OPENERS.includes(bracket)) open.push(offset);
   }
-  return open.toReversed();
+  const bodyDepth = /^[^{(\n]*\b(?:impl|layer)\b/.test(code.slice(start, end))
+    ? 1
+    : 0;
+  return open
+    .map((offset, depth): OpenBracket => {
+      const bracket = code[offset] ?? '';
+      const isBody =
+        depth === bodyDepth && !CLAUSE.test(code.slice(start, offset));
+      const { kind, heading }: BlockKind =
+        bracket === '{' && depth >= bodyDepth
+          ? blockKind(code, offset, closingBracket(code, offset) ?? end)
+          : { kind: 'other' };
+      return {
+        bracket,
+        offset,
+        heading,
+        isBlock: isBody || kind === 'statements' || kind === 'closure',
+        hasArms: kind === 'arms',
+        start: kind === 'closure' ? code.indexOf('=>', offset) + 2 : offset + 1,
+      };
+    })
+    .toReversed();
+};
+
+/** The innermost bracket between two offsets that is open at the second. */
+export const bracketAround = (
+  code: string,
+  start: number,
+  offset: number,
+): number | undefined => {
+  let depth = 0;
+  for (let at = offset - 1; at >= start; at -= 1) {
+    const character = code[at] ?? '';
+    if (CLOSERS.includes(character)) depth += 1;
+    if (!OPENERS.includes(character)) continue;
+    if (depth === 0) return at;
+    depth -= 1;
+  }
+  return undefined;
 };
 
 const lineBefore = (code: string, offset: number): string =>
   code.slice(code.lastIndexOf('\n', offset - 1) + 1, offset);
 
+const indentAt = (code: string, offset: number): number =>
+  /^\s*/.exec(lineBefore(code, offset))?.[0].length ?? 0;
+
 /**
- * The start of the expression that ends at `end`: names, calls, indexes and
- * `?` joined by dots, such as `shop.find(id)?.lines[0]`.
+ * Where the literal starts that ends at `end`. The code of a `${...}` in it is
+ * not blank and can have literals too. Blanks between two quotes then belong to
+ * the outer one, because two literals never stand side by side.
  */
-export const expressionStart = (
-  code: string,
-  end: number,
-): number | undefined => {
+const literalStart = (code: string, end: number): number | undefined => {
+  let isPair = true;
+  let start = code.lastIndexOf('"', end - 2);
+  while (start > 0) {
+    if (isPair && !/"[ \t]*$/.test(lineBefore(code, start))) return start;
+    isPair = !isPair;
+    start = code.lastIndexOf('"', start - 1);
+  }
+  return undefined;
+};
+
+const valueStart = (code: string, end: number): number | undefined => {
   let offset = end;
   while (offset > 0) {
     const character = code[offset - 1] ?? '';
@@ -279,33 +479,85 @@ export const expressionStart = (
       offset -= 1;
       continue;
     }
+    if (character === '"') {
+      const start = literalStart(code, offset);
+      if (start === undefined) return undefined;
+      offset = start;
+      // A tag such as the `sql` of `sql"..."`.
+      if (/\w/.test(code[offset - 1] ?? '')) continue;
+      return offset;
+    }
     if (CLOSERS.includes(character)) {
       const open = openingBracket(code, offset - 1);
       if (open === undefined) return undefined;
       // A call, an index, or a closure after a call: `lines.filter { ... }`.
-      const callee = code.slice(0, open).trimEnd();
-      const isAttached = character === '}' || callee.length === open;
-      if (isAttached && /[\w\])>?]$/.test(callee.slice(-1))) {
-        offset = callee.length;
+      const callee = codeBefore(code, open);
+      const isAttached =
+        character === '}'
+          ? !code.slice(callee, open).includes('\n') && !headingOf(code, open)
+          : callee === open;
+      if (isAttached && /[\w\])>?]/.test(code[callee - 1] ?? '')) {
+        offset = callee;
         continue;
       }
       if (character === '}') return undefined;
       offset = open;
     } else if (character === '>') {
-      const types = /<[\w\s.,<>()[\]]*>$/.exec(lineBefore(code, offset))?.[0];
-      if (types === undefined) return undefined;
-      offset -= types.length;
+      const angle = otherAngle(code, offset - 1);
+      if (angle === undefined) return undefined;
+      offset = angle;
       continue;
     } else {
       const word = /[A-Za-z0-9_#]+$/.exec(lineBefore(code, offset))?.[0];
       if (word === undefined) return undefined;
       offset -= word.length;
     }
-    const joined = /(?<!\.)\.\s*$/.exec(
-      code.slice(Math.max(0, offset - 200), offset),
-    );
-    if (!joined) return offset;
-    offset = code.slice(0, offset - joined[0].length).trimEnd().length;
+    const dot = codeBefore(code, offset) - 1;
+    if (code[dot] !== '.' || code[dot - 1] === '.') return offset;
+    // `.Some(x)` at the start of a line is a value of its own.
+    if (startsVariant(code, dot)) return dot;
+    offset = codeBefore(code, dot);
   }
   return offset < end ? offset : undefined;
+};
+
+const startsLine = (code: string, offset: number): boolean =>
+  lineBefore(code, offset).trim() === '';
+
+const startsVariant = (code: string, dot: number): boolean =>
+  startsLine(code, dot) && /[A-Z{]/.test(code[dot + 1] ?? '');
+
+/**
+ * Whether a lone dot at the start of a line goes on with the value above. It
+ * could also start a variant, such as the `.None` that ends a function.
+ */
+const continuesValue = (code: string, dot: number, value: number): boolean => {
+  if (/\w/.test(code[dot + 1] ?? '')) return true;
+  if (indentAt(code, value) < indentAt(code, dot)) return true;
+  const next = code[codeAfter(code, dot + 1)];
+  if (next === undefined || next === '}') return false;
+  const around = bracketAround(code, 0, dot);
+  return (
+    around !== undefined &&
+    code[around] === '{' &&
+    !/^(?:match|catch)$/.test(headingOf(code, around)?.word ?? '')
+  );
+};
+
+/**
+ * The start of the expression that ends at `end`: names, calls, indexes and
+ * `?` joined by dots, such as `shop.find(id)?.lines[0]`. Before a dot at the
+ * start of a line it is the expression above.
+ */
+export const expressionStart = (
+  code: string,
+  end: number,
+): number | undefined => {
+  if (code[end] !== '.' || !startsLine(code, end)) return valueStart(code, end);
+  const above = codeBefore(code, end);
+  if (startsVariant(code, end) || expectsMore(code, above)) return undefined;
+  const start = valueStart(code, above);
+  return start !== undefined && continuesValue(code, end, start)
+    ? start
+    : undefined;
 };
