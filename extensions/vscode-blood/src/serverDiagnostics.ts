@@ -20,6 +20,21 @@ import { readSource, type Source } from './typedHoles';
 /** The source name of errors, whether they come from the server or not. */
 export const ERROR_SOURCE = 'blood';
 
+/** The ranges of blood itself, and the version of the text they belong to. */
+const originals = new WeakMap<
+  Diagnostic,
+  { readonly range: Range; readonly version: number }
+>();
+
+/** What blood marked, before it was made more exact, unless the text changed. */
+export const originalRange = (
+  diagnostic: Diagnostic,
+  { version }: TextDocument,
+): Range | undefined => {
+  const original = originals.get(diagnostic);
+  return original?.version === version ? original.range : undefined;
+};
+
 const openDocument = (uri: Uri): TextDocument | undefined =>
   workspace.textDocuments.find(
     (document) => document.uri.toString() === uri.toString(),
@@ -61,6 +76,10 @@ const improve = (
       return new DiagnosticRelatedInformation(new Location(uri, start), text);
     }),
   ];
+  if (document) {
+    const { version } = document;
+    originals.set(improved, { range: diagnostic.range, version });
+  }
   return improved;
 };
 

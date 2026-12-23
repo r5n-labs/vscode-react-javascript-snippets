@@ -4,8 +4,24 @@
  */
 
 import type { LintFinding } from './lintFindings';
-import { closingBracket, type Range } from './statements';
-import { findDeclarations, type DeclarationSite } from './symbols';
+import {
+  bodyAfter,
+  closingBracket,
+  expressionStart,
+  findBlocks,
+  openBrackets,
+  openingBracket,
+  splitStatements,
+  type Block,
+  type CodeUnit,
+  type Range,
+} from './statements';
+import {
+  findDeclarations,
+  fullNames,
+  lastPart,
+  type DeclarationSite,
+} from './symbols';
 import type { Source } from './typedHoles';
 
 export type FixEdit = {
@@ -26,23 +42,45 @@ const insert = (offset: number, text: string): FixEdit => ({
   text,
 });
 
-const PATH_BEFORE = /(?:[A-Za-z_]\w*\.)*$/;
+/** Adds names at the end of a list in brackets. `list` is what they contain. */
+const addToList = (
+  { text, code }: Source,
+  list: Range,
+  names: string,
+): FixEdit => {
+  const written = code.slice(list.start, list.end).trimEnd();
+  const end = list.start + written.length;
+  if (written === '') {
+    return insert(list.end, code[list.end] === '}' ? `${names} ` : names);
+  }
+  if (!written.endsWith(',')) return insert(end, `, ${names}`);
+  if (!code.slice(end, list.end).includes('\n')) {
+    return insert(end, ` ${names}`);
+  }
+  // Below the last entry, and below a comment behind it.
+  const [rest = ''] = text.slice(end, list.end).split(/\r?\n/, 1);
+  const line = text.slice(text.lastIndexOf('\n', end - 1) + 1, end);
+  const indentation = /^\s*/.exec(line)?.[0] ?? '';
+  return insert(end + rest.length, `\n${indentation}${names},`);
+};
 
-/** Adds a trait to the derived ones. Blood takes only one `@derive` line. */
+const AFTER_DERIVE =
+  /^\)(?:\s|@[\w.]+(?:\([^()]*\))?|\b(?:pub|priv|linear|shareable|extern|default|struct|enum)\b)*$/;
+
+/** Adds a trait to the derived ones. Blood takes only one `@derive`. */
 export const addDerive = (
-  { code }: Source,
-  { start }: DeclarationSite,
+  source: Source,
+  { start, name }: DeclarationSite,
   trait: string,
 ): FixEdit => {
-  const above = code.slice(0, start);
-  const derive =
-    /@derive\(([^()]*)\)[^\S\n]*(?:\n(?:[^\S\n]*(?:@[^\n]*)?\n?)*)?$/.exec(
-      above.slice(-1000),
-    );
-  if (!derive) return insert(start, `@derive(${trait})\n`);
-  const open = above.length - Math.min(1000, above.length) + derive.index;
-  const end = open + '@derive('.length + (derive[1]?.trimEnd().length ?? 0);
-  return insert(end, derive[1]?.trim() === '' ? trait : `, ${trait}`);
+  const { code } = source;
+  const derive = code.lastIndexOf('@derive(', name.start);
+  const open = derive + '@derive('.length;
+  const close = code.indexOf(')', open);
+  // Another declaration can stand between the attribute and this one.
+  return derive >= 0 && AFTER_DERIVE.test(code.slice(close, name.start))
+    ? addToList(source, { start: open, end: close }, trait)
+    : insert(start, `@derive(${trait})\n`);
 };
 
 const removeFromList = (code: string, { start, end }: Range): FixEdit => {
@@ -52,34 +90,90 @@ const removeFromList = (code: string, { start, end }: Range): FixEdit => {
   return { start: start - (before?.[0].length ?? 0), end, text: '' };
 };
 
-/** Adds a name to the `needs` or `fails` list of the function around. */
+const unitAt = ({ units }: Source, offset: number): CodeUnit | undefined =>
+  units.find(({ start, end }) => start <= offset && offset < end);
+
+const BLOCK =
+  /^(?:@[\w.]+(?:\([^()\n]*\))?[ \t]+)*(?:(?:pub|priv|shareable|extern)[ \t]+)*(impl|trait|service|layer)\b/gm;
+
+/** The block around an operation or a method that belongs to a contract. */
+const blockAround = (
+  code: string,
+  offset: number,
+): { readonly kind: string; readonly header: Range } | undefined => {
+  const match = Array.from(code.matchAll(BLOCK)).findLast(
+    ({ index }) => index <= offset,
+  );
+  const body = match && bodyAfter(code, match.index + match[0].length);
+  return body && body.start <= offset && offset < body.end
+    ? {
+        kind: match[1] ?? '',
+        header: { start: match.index, end: body.start - 1 },
+      }
+    : undefined;
+};
+
+/**
+ * Adds full names to the `needs` or `fails` list for the code at an offset.
+ * There is no edit when the list has them, and undefined where none can stand.
+ */
 const addToClause = (
-  { code, units }: Source,
+  source: Source,
   offset: number,
   clause: 'needs' | 'fails',
-  name: string,
-): FixEdit | undefined => {
-  const unit = units.find(({ start, end }) => start <= offset && offset < end);
-  if (!unit || !/^[^\n(]*\bfn\b/.test(code.slice(unit.start))) return undefined;
-  const open = unit.body.start - 1;
-  const header = code.slice(unit.start, open);
-  const list = new RegExp(`\\b${clause}\\s*\\{([^{}]*)\\}`).exec(header);
+  names: readonly string[],
+  namespace: string | undefined,
+): FixEdit[] | undefined => {
+  const { code } = source;
+  const unit = unitAt(source, offset);
+  const block = blockAround(code, offset);
+  // A layer states once, in its header, what all its operations need.
+  const isLayer = block?.kind === 'layer' && clause === 'needs';
+  const isFunction = unit && /^[^\n(]*\bfn\b/.test(code.slice(unit.start));
+  if (!isLayer && !isFunction) return undefined;
+  const header =
+    isLayer || !unit
+      ? block?.header
+      : { start: unit.start, end: unit.body.start - 1 };
+  if (!header) return undefined;
+
+  // The type of a parameter can have such a list as well.
+  const parameters = code.indexOf('(', header.start);
+  const start =
+    parameters < 0 || parameters > header.end
+      ? header.start
+      : (closingBracket(code, parameters) ?? header.start);
+  const rest = code.slice(start, header.end);
+  const list = new RegExp(`\\b${clause}\\s*\\{([^{}]*)\\}`).exec(rest);
+  // `fails E` hands on what the caller chooses.
+  if (!list && new RegExp(`\\b${clause}\\b`).test(rest)) return undefined;
+
+  const listed = new Set(
+    (list?.[1] ?? '')
+      .split(/[,\n]/)
+      .flatMap((entry) => fullNames(entry.trim(), namespace)),
+  );
+  const missing = names.filter((name) => !listed.has(name));
+  if (missing.length === 0) return [];
+  // The trait or the service would have to change as well.
+  if (block && !isLayer) return undefined;
+
+  const added = missing.map((name) => shortName(name, namespace)).join(', ');
   if (list) {
-    const [whole, names = ''] = list;
-    const known = names.split(',').map((item) => item.trim());
-    if (known.includes(name)) return undefined;
-    const close = unit.start + list.index + whole.length - 1;
-    const end = close - (names.length - names.trimEnd().length);
-    return insert(end, names.trim() === '' ? ` ${name} ` : `, ${name}`);
+    const end = start + list.index + list[0].length - 1;
+    const entries = { start: end - (list[1] ?? '').length, end };
+    return [addToList(source, entries, added)];
   }
   const later =
     clause === 'needs'
       ? /\b(?:fails|requires|ensures)\b/
       : /\b(?:requires|ensures)\b/;
-  const next = later.exec(header);
-  return next
-    ? insert(unit.start + next.index, `${clause} { ${name} } `)
-    : insert(unit.start + header.trimEnd().length, ` ${clause} { ${name} }`);
+  const next = later.exec(rest);
+  return [
+    next
+      ? insert(start + next.index, `${clause} { ${added} } `)
+      : insert(start + rest.trimEnd().length, ` ${clause} { ${added} }`),
+  ];
 };
 
 const shortName = (name: string, namespace: string | undefined): string =>
@@ -87,9 +181,110 @@ const shortName = (name: string, namespace: string | undefined): string =>
     ? name.slice(namespace.length + 1)
     : name;
 
-const isInTest = ({ code, units }: Source, offset: number): boolean => {
-  const unit = units.find(({ start, end }) => start <= offset && offset < end);
-  return unit !== undefined && /^[^\n(]*\btest\b/.test(code.slice(unit.start));
+const isInTest = (source: Source, offset: number): boolean => {
+  const unit = unitAt(source, offset);
+  return (
+    unit !== undefined &&
+    /^[^\n(]*\b(?:test|prop)\b/.test(source.code.slice(unit.start))
+  );
+};
+
+/** Whether the code at an offset may belong to `|x| ...` or `{ x => ... }`. */
+const isInClosure = (source: Source, offset: number): boolean => {
+  const { code } = source;
+  const unit = unitAt(source, offset);
+  if (!unit) return false;
+  return openBrackets(code, unit.start, offset).some((open) => {
+    const inside = code.slice(open.offset + 1, offset);
+    return open.bracket === '{'
+      ? open.isBlock && /^[^{}\n]*=>/.test(inside)
+      : /(?:^|,)\s*(?:move\s+)?\|/.test(inside);
+  });
+};
+
+/** The name that an error is about, as the code at an offset writes it. */
+const writtenName = (
+  code: string,
+  offset: number,
+  name: string,
+): Range | undefined => {
+  const pattern = name
+    .split('.')
+    .map((part) => `(?:r#)?${part}`)
+    .join('\\s*\\.\\s*');
+  const found = new RegExp(`^${pattern}(?!\\w)`).exec(code.slice(offset));
+  return found ? { start: offset, end: offset + found[0].length } : undefined;
+};
+
+/** Changes a name to one that the compiler knows. */
+const renameFixes = (
+  { code, text }: Source,
+  message: string,
+  offset: number,
+): Fix[] => {
+  const [, name = '', guesses = ''] =
+    /^([\w.]+) is not bound; did you mean ([\w.]+(?: or [\w.]+)*)\?/.exec(
+      message,
+    ) ?? [];
+  // `$name` in a string takes no path, so it becomes `${path.name}`.
+  const isInString = text[offset] === '$';
+  const written = writtenName(code, isInString ? offset + 1 : offset, name);
+  if (name === '' || !written) return [];
+  const isCalled = /^[(<]/.test(code.slice(written.end));
+  const isType = /^[A-Z]/.test(lastPart(name));
+  // For a misspelt variable, blood guesses functions of the library.
+  const isLikely = (guess: string): boolean =>
+    isCalled ||
+    (isType
+      ? /^[A-Z]/.test(lastPart(guess))
+      : name.startsWith('std.') || !guess.startsWith('std.'));
+  return guesses
+    .split(' or ')
+    .filter(isLikely)
+    .map((guess) => ({
+      title: `Change to \`${guess}\``,
+      edits: [
+        {
+          start: offset,
+          end: written.end,
+          text: isInString ? `\${${guess}}` : guess,
+        },
+      ],
+    }));
+};
+
+/** Copies a variable, or one of its fields, where it is moved. */
+const cloneAt = (
+  source: Source,
+  offset: number,
+  name: string,
+): FixEdit | undefined => {
+  const { code } = source;
+  const written = writtenName(code, offset, name);
+  const unit = unitAt(source, offset);
+  if (!written || !unit) return undefined;
+  const value = code.slice(written.start, written.end);
+  const before = code.slice(0, offset).trimEnd();
+  const after = code.slice(written.end);
+  const isEntry =
+    /[{,]$/.test(before) ||
+    (/\n\s*$/.test(code.slice(before.length, offset)) &&
+      !/[=>:(+\-*/&|]$/.test(before));
+  const [around] = openBrackets(code, unit.start, offset);
+  const isField =
+    around?.bracket === '{' &&
+    !around.isBlock &&
+    isEntry &&
+    /^[^\S\n]*(?:[,}\r\n]|$)/.test(after);
+  if (!isField) return insert(written.end, '.clone()');
+  // Only after the name of a type do braces hold fields for certain.
+  const owner = code.slice(0, around.offset);
+  const isLiteral =
+    /(?:^|[^\w.])(?:[\w#]*\.)*[A-Z]\w*(?:<[^{}\n]*>)?\s*$/.test(owner) &&
+    !/->[^{}\n]*$/.test(owner);
+  return isLiteral && /^[\w#]+$/.test(value)
+    ? { ...written, text: `${value}: ${value}.clone()` }
+    : undefined;
 };
 
 export type ErrorContext = {
@@ -109,63 +304,58 @@ export const fixesForError = (
   const { code: text } = source;
   const marked = text.slice(range.start, range.end);
 
-  const guesses = /did you mean ([\w.]+(?: or [\w.]+)*)\?/.exec(message)?.[1];
-  if (guesses !== undefined) {
-    const path = PATH_BEFORE.exec(text.slice(0, range.start).slice(-300));
-    const start = range.start - (path?.[0].length ?? 0);
-    return guesses.split(' or ').map((guess) => ({
-      title: `Change to \`${guess}\``,
-      edits: [{ start, end: range.end, text: guess }],
-    }));
-  }
-
   switch (code) {
+    case 'unbound_name':
+      return renameFixes(source, message, range.start);
     case 'service_wiring': {
-      const name = /`needs \{ ([\w.]+) \}`/.exec(message)?.[1];
-      const edit =
-        name === undefined
+      // Only a root can hold the whole machine.
+      if (message.includes('only a program root grants it')) return [];
+      const names = /\badd `needs \{ ([\w., ]+) \}`/.exec(message)?.[1];
+      const edits =
+        names === undefined
           ? undefined
           : addToClause(
               source,
               range.start,
               'needs',
-              shortName(name, namespace),
+              names.split(', '),
+              namespace,
             );
-      return edit && name !== undefined
-        ? [{ title: `Add \`${name}\` to \`needs\``, edits: [edit] }]
+      return edits?.length
+        ? [{ title: `Add \`${names}\` to \`needs\``, edits }]
         : [];
     }
     case 'unhandled_failure': {
-      const raised = /^`[^`]+` raises `([\w.]+)`/.exec(message)?.[1];
-      const name = raised ?? /^`([\w.]+)` is not handled/.exec(message)?.[1];
-      if (name === undefined) return [];
+      const [, raised] =
+        /^`[^`]+` raises (`[\w.]+`(?:, `[\w.]+`)*)/.exec(message) ?? [];
+      const listed = raised ?? /^(`[\w.]+`) is not handled/.exec(message)?.[1];
+      if (listed === undefined) return [];
+      const propagate = insert(range.end, '?');
+      const isPreferred = !isInClosure(source, range.start);
+      if (message.includes('`try { ... }` only catches')) {
+        const title = 'Add `?` so that `try` catches it';
+        return [{ title, edits: [propagate], isPreferred }];
+      }
+      if (raised !== undefined && isInTest(source, range.start)) {
+        const title = 'Fail the test with `?`';
+        return [{ title, edits: [propagate], isPreferred }];
+      }
+      const names = listed.replaceAll('`', '').split(', ');
       const clause = addToClause(
         source,
         range.start,
         'fails',
-        shortName(name, namespace),
+        names,
+        namespace,
       );
-      const propagate = raised === undefined ? [] : [insert(range.end, '?')];
-      if (propagate.length === 0 && !clause) return [];
-      if (isInTest(source, range.start) && propagate.length > 0) {
-        return [
-          {
-            title: 'Fail the test with `?`',
-            edits: propagate,
-            isPreferred: true,
-          },
-        ];
+      if (!clause) return [];
+      if (raised !== undefined) {
+        const title = `Pass ${listed} on with \`?\``;
+        return [{ title, edits: [propagate, ...clause], isPreferred }];
       }
-      return [
-        {
-          title:
-            propagate.length > 0
-              ? `Pass \`${name}\` on with \`?\``
-              : `Add \`${name}\` to \`fails\``,
-          edits: [...propagate, ...(clause ? [clause] : [])],
-          isPreferred: true,
-        },
-      ];
+      return clause.length > 0
+        ? [{ title: `Add ${listed} to \`fails\``, edits: clause, isPreferred }]
+        : [];
     }
     case 'trait_impl': {
       const [, trait, type] =
@@ -185,80 +375,95 @@ export const fixesForError = (
     }
     case 'derive_attr': {
       const name = /^remove (\w+)/.exec(message)?.[1];
-      if (name === undefined || marked !== name) return [];
-      const line = /@derive\(\s*(\w+)\s*\)\s*$/.exec(
-        text.slice(0, range.end + 1).slice(-100),
-      );
+      if (name === undefined || lastPart(marked) !== name) return [];
+      const title = `Remove \`${name}\``;
+      const attribute = /@derive\(\s*$/.exec(text.slice(0, range.start));
+      const close = /^\s*,?\s*\)/.exec(text.slice(range.end));
+      if (!attribute || !close) {
+        const edits = [removeFromList(text, range)];
+        return [{ title, edits, isPreferred: true }];
+      }
+      const { index: start } = attribute;
+      const end = range.end + close[0].length;
+      const isLineStart = start === 0 || text[start - 1] === '\n';
+      const rest = isLineStart
+        ? /^[^\S\n]*\n?/.exec(source.text.slice(end))?.[0]
+        : undefined;
+      const edits = [{ start, end: end + (rest?.length ?? 0), text: '' }];
+      return [{ title, edits, isPreferred: true }];
+    }
+    case 'convention_mismatch': {
+      if (!message.includes('write `mut` at the call')) return [];
+      // What the callee writes into a value without a place is lost.
+      const [, move = '', variable] =
+        /^(move\s+)?((?:r#)?[a-z_]\w*)(?:\.[\w#]+|\[[^[\]\n]*\])*$/.exec(
+          marked,
+        ) ?? [];
+      if (variable === undefined) return [];
+      const before = /\bmove\s+$/.exec(text.slice(0, range.start))?.[0] ?? '';
+      const unit = unitAt(source, range.start);
+      const isOwned = new RegExp(
+        `\\b(?:let|mut|move)\\s+${variable}(?!\\w)`,
+      ).test(text.slice(unit?.start ?? 0, range.start - before.length));
       return [
         {
-          title: `Remove \`${name}\``,
+          title: 'Pass it with `mut`',
           edits: [
-            line
-              ? {
-                  start: range.end + 1 - line[0].length,
-                  end: range.end + 1 + (text[range.end + 1] === '\n' ? 1 : 0),
-                  text: '',
-                }
-              : removeFromList(text, range),
+            {
+              start: range.start - before.length,
+              end: range.start + move.length,
+              text: 'mut ',
+            },
           ],
-          isPreferred: true,
+          isPreferred: isOwned,
         },
       ];
     }
-    case 'convention_mismatch':
-      return message.includes('write `mut` at the call')
-        ? [
-            {
-              title: 'Pass it with `mut`',
-              edits: [insert(range.start, 'mut ')],
-              isPreferred: true,
-            },
-          ]
-        : [];
     case 'use_after_move': {
       const [moved] = related;
-      const name = /use of moved value `(\w+)`/.exec(message)?.[1];
+      const [, name, field] =
+        /use of moved value `(\w+)`(?:: its field `(\w+)` was moved)?/.exec(
+          message,
+        ) ?? [];
       if (moved === undefined || name === undefined) return [];
-      const start = text.startsWith('move ', moved) ? moved + 5 : moved;
-      if (!text.startsWith(name, start)) return [];
-      const move = /\bmove\s+$/.exec(text.slice(0, start).slice(-20));
-      return [
-        {
-          title: `Clone \`${name}\` where it is moved`,
-          edits: [
-            {
-              start: start - (move?.[0].length ?? 0),
-              end: start + name.length,
-              text: `${name}.clone()`,
-            },
-          ],
-        },
-      ];
-    }
-    case 'moved_read_param':
-      return /^\w+$/.test(marked)
+      const move = /^move\s+/.exec(text.slice(moved))?.[0] ?? '';
+      const path = field === undefined ? name : `${name}.${field}`;
+      const clone = cloneAt(source, moved + move.length, path);
+      return clone
         ? [
             {
-              title: `Clone \`${marked}\``,
-              edits: [insert(range.end, '.clone()')],
+              title: `Clone \`${path}\` where it is moved`,
+              edits: [clone],
             },
           ]
         : [];
+    }
+    case 'moved_read_param': {
+      const clone = /^\w+$/.test(marked)
+        ? cloneAt(source, range.start, marked)
+        : undefined;
+      return clone ? [{ title: `Clone \`${marked}\``, edits: [clone] }] : [];
+    }
     case 'syntax_error': {
       const cast = /no `as` cast operator; use `\.(to_\w+)\(\)`/.exec(
         message,
       )?.[1];
       const type = /^as\s+\w+/.exec(text.slice(range.start, range.start + 50));
       if (cast === undefined || !type) return [];
-      const space = /\s*$/.exec(text.slice(0, range.start))?.[0].length ?? 0;
-      const start = range.start - space;
-      return /[\w)\]]$/.test(text.slice(0, start))
+      const end = text.slice(0, range.start).trimEnd().length;
+      const start = expressionStart(text, end);
+      // `-x as i32` converts the result, and a number takes its type itself.
+      const isWhole =
+        start !== undefined &&
+        !/^\d/.test(text.slice(start)) &&
+        !/(?:[^\w)\]}"'\s]|\breturn)\s*[-!~]\s*$/.test(text.slice(0, start));
+      return isWhole
         ? [
             {
               title: `Change to \`.${cast}()\``,
               edits: [
                 {
-                  start,
+                  start: end,
                   end: range.start + type[0].length,
                   text: `.${cast}()`,
                 },
@@ -273,50 +478,124 @@ export const fixesForError = (
   }
 };
 
+const isBlank = (text: string): boolean => text.trim() === '';
+
+/** The block that has a range as one of its statements. */
+const blockWith = (
+  { code }: Source,
+  unit: CodeUnit,
+  { start, end }: Range,
+): Block | undefined =>
+  findBlocks(code, unit).find(
+    ({ isBare, statements }) =>
+      !isBare &&
+      statements.some((item) => item.start === start && item.end === end),
+  );
+
+/**
+ * What stands for `provide { Arena } { ... }` when nothing in it needs the
+ * arena. The braces stay wherever they can matter: they end the life of a
+ * variable, run a `defer`, and hold an expression together.
+ */
+const withoutProvide = (
+  source: Source,
+  { start, end }: Range,
+): string | undefined => {
+  const { text, code } = source;
+  const unit = unitAt(source, start);
+  const list = code.indexOf('{', start);
+  const listEnd = closingBracket(code, list) ?? end;
+  const open = code.indexOf('{', listEnd);
+  const close = open < 0 ? undefined : closingBracket(code, open);
+  // Another service in the list can still be of use.
+  const isArena = /^\s*(?:std\.mem\.)?Arena\s*$/.test(
+    code.slice(list + 1, listEnd),
+  );
+  if (!unit || !isArena || close === undefined || close >= end) {
+    return undefined;
+  }
+
+  const inside = { start: open + 1, end: close };
+  const content = text.slice(inside.start, inside.end);
+  const braces = text.slice(open, close + 1);
+  const block = blockWith(source, unit, { start, end });
+  if (block?.statements.length === 1) {
+    // A comment at the end would hide what follows on the line.
+    const endsInComment = isBlank(code[open + content.trimEnd().length] ?? '');
+    const isLineEnd = /^\s*?(?:\n|$)/.test(code.slice(end));
+    return endsInComment && !isLineEnd ? braces : content.trim();
+  }
+
+  const [statement, ...others] = splitStatements(code, inside, ';');
+  const only =
+    statement !== undefined &&
+    others.length === 0 &&
+    isBlank(text.slice(inside.start, statement.start)) &&
+    isBlank(text.slice(statement.end, inside.end))
+      ? text.slice(statement.start, statement.end)
+      : '';
+  if (block) {
+    return /^(?!(?:let|defer|errdefer)\b)\w/.test(only) ? only : braces;
+  }
+  const value =
+    /^(?!(?:let|defer|errdefer|return|break|continue|fail|for|while|loop)\b)./.test(
+      only,
+    )
+      ? only
+      : braces;
+  const isAlone =
+    /(?:[([{,;:]|=>|[^=!<>]=)$/.test(text.slice(0, start).trimEnd()) &&
+    (/^[)\]},;]/.test(text.slice(end).trimStart()) ||
+      findBlocks(code, unit).some(({ statements }) =>
+        statements.some((item) => item.end === end),
+      ));
+  return isAlone ? value : `(${value})`;
+};
+
 /** `range` is all that blood marked, or the name of a whole definition. */
 export const fixesForLint = (
   source: Source,
-  { rule, message, isFixable }: LintFinding,
+  { rule, definition, isFixable }: LintFinding,
   range: Range,
   focused: Range,
 ): Fix[] => {
   const { code, text } = source;
   const marked = code.slice(range.start, range.end);
-  const replace = (
-    title: string,
-    replacement: string,
-    preferred = true,
-  ): Fix[] => [
-    { title, edits: [{ ...range, text: replacement }], isPreferred: preferred },
+  const replace = (title: string, replacement: string): Fix[] => [
+    { title, edits: [{ ...range, text: replacement }], isPreferred: true },
   ];
 
   switch (rule) {
     case 'redundant_self_copy':
     case 'needless_clone': {
-      const copied = /\.(?:clone|copy|to_owned)\(\)$/.exec(marked);
-      return isFixable && copied
+      const copied = /\.(?:clone|to_owned)\(\)$/.exec(marked);
+      // Without the copy, the callee would write into the original.
+      const isWritten = /\bmut\s+$/.test(code.slice(0, range.start));
+      return isFixable && copied && !isWritten
         ? replace(
             'Remove the copy',
             text.slice(range.start, range.end - copied[0].length),
           )
         : [];
     }
-    case 'needless_get_cloned':
-      return isFixable && marked.includes('get_cloned')
-        ? replace(
-            'Use `get_view`',
-            text
-              .slice(range.start, range.end)
-              .replace('get_cloned', 'get_view'),
-          )
+    case 'needless_get_cloned': {
+      const open = openingBracket(code, range.end - 1) ?? 0;
+      const name = 'get_cloned';
+      return isFixable && code.slice(0, open).endsWith(`.${name}`)
+        ? [
+            {
+              title: 'Use `get_view`',
+              edits: [
+                { start: open - name.length, end: open, text: 'get_view' },
+              ],
+              isPreferred: true,
+            },
+          ]
         : [];
+    }
     case 'dead_provide_arena': {
-      const list = closingBracket(code, code.indexOf('{', range.start));
-      const open = list === undefined ? -1 : code.indexOf('{', list);
-      const close = open < 0 ? undefined : closingBracket(code, open);
-      return isFixable && close !== undefined && close < range.end
-        ? replace('Remove `provide`', text.slice(open + 1, close).trim())
-        : [];
+      const body = isFixable ? withoutProvide(source, range) : undefined;
+      return body === undefined ? [] : replace('Remove `provide`', body);
     }
     case 'unmarked_copy': {
       const declaration = findDeclarations(source).find(
@@ -371,6 +650,11 @@ export const fixesForLint = (
       const name = code.slice(focused.start, focused.end);
       if (focused.start === range.start) return [];
       const clause = rule === 'unused_needs' ? 'needs' : 'fails';
+      // Callers with `?` or `catch` would have to change as well.
+      const uses = code.match(
+        new RegExp(`(?<!\\w)${lastPart(definition)}(?!\\w)`, 'g'),
+      );
+      if (clause === 'fails' && uses?.length !== 1) return [];
       const alone = new RegExp(`\\s*\\b${clause}\\s*\\{\\s*$`).exec(
         code.slice(0, focused.start).slice(-60),
       );
@@ -390,8 +674,9 @@ export const fixesForLint = (
         },
       ];
     }
-    case 'unused_pure_result':
-      return message.startsWith('discarded')
+    case 'unused_pure_result': {
+      const unit = unitAt(source, range.start);
+      return unit && blockWith(source, unit, range)
         ? [
             {
               title: 'Discard it with `let _ =`',
@@ -399,6 +684,7 @@ export const fixesForLint = (
             },
           ]
         : [];
+    }
     default:
       return [];
   }

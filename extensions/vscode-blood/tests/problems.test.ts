@@ -17,7 +17,7 @@ import {
 import { findDeclarations } from '../src/symbols';
 import { readSource } from '../src/typedHoles';
 
-/** `«...»` marks what blood 0.0.19 reported for the code. */
+/** `«...»` marks what blood 0.0.20 reported for the code. */
 const marked = (
   code: string,
 ): { text: string; range: { start: number; end: number } } => ({
@@ -159,7 +159,7 @@ test.each([
   ],
   [
     'service_wiring',
-    'write `needs { std.sys.Clock }` on it',
+    'hint: add `needs { std.sys.Clock }` after the return type',
     'fn f() -> u64 fails { E } { «g()» }',
     'fn f() -> u64 needs { std.sys.Clock } fails { E } { g() }',
   ],
@@ -193,6 +193,78 @@ test.each([
     'fn f(x: u64) -> u32 { x «as» u32 }',
     'fn f(x: u64) -> u32 { x.to_u32() }',
   ],
+  [
+    'unbound_name',
+    'aera is not bound; did you mean p.area?',
+    'fn f() -> u64 { «aera(3, 4)» }',
+    'fn f() -> u64 { p.area(3, 4) }',
+  ],
+  [
+    'unbound_name',
+    'LIMTI is not bound; did you mean p.LIMIT?',
+    'fn f() -> str { "to «$LIMTI» rows" }',
+    'fn f() -> str { "to ${p.LIMIT} rows" }',
+  ],
+  [
+    'unhandled_failure',
+    '`p.g` raises `p.E`, which is not handled here',
+    'fn f() -> u64 {\n    «g(\n        1,\n    )»\n}',
+    'fn f() -> u64 fails { E } {\n    g(\n        1,\n    )?\n}',
+  ],
+  [
+    'unhandled_failure',
+    '`p.g` raises `p.E`, which is not handled here',
+    'fn f() -> u64 fails { p.E } { «g()» }',
+    'fn f() -> u64 fails { p.E } { g()? }',
+  ],
+  [
+    'unhandled_failure',
+    '`std.Map.get` raises `std.NotFound`, which is not handled here',
+    'fn f(m: Map<u64, u64>) -> u64 fails { NotFound } { «m.get(1)» }',
+    'fn f(m: Map<u64, u64>) -> u64 fails { NotFound } { m.get(1)? }',
+  ],
+  [
+    'unhandled_failure',
+    '`p.g` raises `p.E`, `p.G`, which is not handled here',
+    'fn f() -> u64\n    fails {\n        D, // rare\n    }\n{\n    «g()»\n}',
+    'fn f() -> u64\n    fails {\n        D, // rare\n        E, G,\n    }\n{\n    g()?\n}',
+  ],
+  [
+    'unhandled_failure',
+    '`p.g` raises `p.E`, which is not handled here — `try { ... }` only catches what `?` hands on',
+    'fn f() -> u64 { try { «g()» } catch { E { .. } => 3 } }',
+    'fn f() -> u64 { try { g()? } catch { E { .. } => 3 } }',
+  ],
+  [
+    'unhandled_failure',
+    '`p.g` raises `p.E`, which is not handled here',
+    'prop "a" (x: u64) { assert «g()» == x }',
+    'prop "a" (x: u64) { assert g()? == x }',
+  ],
+  [
+    'service_wiring',
+    'hint: add `needs { std.sys.Clock }` after the return type',
+    'layer L: A needs { std.sys.Fs, } {\n    fn a() -> u64 { «now()» }\n}',
+    'layer L: A needs { std.sys.Fs, std.sys.Clock } {\n    fn a() -> u64 { now() }\n}',
+  ],
+  [
+    'trait_impl',
+    'hint: add `@derive(std.Show)` on `p.P`',
+    '@derive(Copy,) struct P { x: u64 }\nfn f(p: P) { «show(p)» }',
+    '@derive(Copy, std.Show) struct P { x: u64 }\nfn f(p: P) { show(p) }',
+  ],
+  [
+    'convention_mismatch',
+    'the callee writes it: write `mut` at the call',
+    'fn f(mut v: V) { g(«move v») }',
+    'fn f(mut v: V) { g(mut v) }',
+  ],
+  [
+    'moved_read_param',
+    'a read parameter cannot be moved',
+    'fn f(s: str) -> P { P { «s» } }',
+    'fn f(s: str) -> P { P { s: s.clone() } }',
+  ],
 ])('%s has a fix: %s', (code, message, source, expected) => {
   const { text, range } = marked(`namespace p\n${source}`);
   const [fix] = fixesForError(readSource(text), {
@@ -205,19 +277,71 @@ test.each([
   expect(apply(text, fix?.edits ?? [])).toBe(`namespace p\n${expected}`);
 });
 
-test('a moved value is cloned where it was moved', () => {
-  const text = 'fn f() { let n = eat(move s); n + s.len() }';
-  const start = text.indexOf('s.len');
+// Each fix that comes to mind here is refused by blood, or changes the result.
+test.each([
+  [
+    'unbound_name',
+    'cout is not bound; did you mean std.Flags.count?',
+    'fn f(count: u64) -> u64 { «cout» }',
+  ],
+  [
+    'unhandled_failure',
+    '`p.g` raises `p.E`, which is not handled here',
+    'impl A for P {\n    fn a(p: P) -> u64 { «g()» }\n}',
+  ],
+  [
+    'service_wiring',
+    'hint: add `needs { std.sys.Clock }` after the return type',
+    'impl A for P {\n    fn a(p: P) -> u64 { «now()» }\n}',
+  ],
+  [
+    'convention_mismatch',
+    'the callee writes it: write `mut` at the call',
+    'fn f() { g(«make()») }',
+  ],
+  [
+    'syntax_error',
+    'Blood has no `as` cast operator; use `.to_i32()` instead',
+    'fn f(x: i64) -> i32 { -x «as» i32 }',
+  ],
+])('%s has no fix where it would be wrong: %s', (code, message, source) => {
+  const { text, range } = marked(`namespace p\n${source}`);
+  expect(
+    fixesForError(readSource(text), {
+      code,
+      message,
+      range,
+      namespace: 'p',
+      related: [],
+    }),
+  ).toEqual([]);
+});
+
+test.each([
+  [
+    's',
+    'let n = eat(move «s»); n + s.len()',
+    'let n = eat(move s.clone()); n + s.len()',
+  ],
+  ['s', 'let u = P { «s» }; s.len()', 'let u = P { s: s.clone() }; s.len()'],
+  ['s', 'let u = P { a: «s» }; s.len()', 'let u = P { a: s.clone() }; s.len()'],
+  [
+    'u`: its field `name',
+    'let n = eat(«u.name»); u.name.len()',
+    'let n = eat(u.name.clone()); u.name.len()',
+  ],
+])('the moved value `%s` is cloned in %s', (name, source, expected) => {
+  const { text, range } = marked(`fn f() { ${source} }`);
+  const message = `use of moved value \`${name}\`${name.includes(' ') ? ' was moved' : ' (moved at expr 5)'}`;
+  const start = text.lastIndexOf('len') - 2;
   const [fix] = fixesForError(readSource(text), {
     code: 'use_after_move',
-    message: 'use of moved value `s` (moved at expr 5)',
+    message,
     range: { start, end: start + 1 },
     namespace: undefined,
-    related: [text.indexOf('move s')],
+    related: [range.start],
   });
-  expect(apply(text, fix?.edits ?? [])).toBe(
-    'fn f() { let n = eat(s.clone()); n + s.len() }',
-  );
+  expect(apply(text, fix?.edits ?? [])).toBe(`fn f() { ${expected} }`);
 });
 
 const fixed = (
@@ -231,7 +355,7 @@ const fixed = (
     rule,
     message,
     severity: 'warning',
-    definition: '',
+    definition: 'p.f',
     isFixable: true,
     span: isWhole
       ? undefined
@@ -262,6 +386,24 @@ describe('a lint finding', () => {
       '',
       'fn f() { «provide { std.mem.Arena } { x + 1 }» }',
       'fn f() { x + 1 }',
+    ],
+    [
+      'dead_provide_arena',
+      '',
+      'fn f(x: u64) -> u64 { 10 - «provide { Arena } { x + 1 }» }',
+      'fn f(x: u64) -> u64 { 10 - (x + 1) }',
+    ],
+    [
+      'dead_provide_arena',
+      '',
+      'fn f(x: u64) -> u64 {\n    «provide { Arena } { let x = 5; g(x) }»\n    x\n}',
+      'fn f(x: u64) -> u64 {\n    { let x = 5; g(x) }\n    x\n}',
+    ],
+    [
+      'dead_provide_arena',
+      '',
+      'fn f(mut v: V) {\n    «provide { Arena } { defer v.push(2) }»\n    v.push(1)\n}',
+      'fn f(mut v: V) {\n    { defer v.push(2) }\n    v.push(1)\n}',
     ],
     [
       'irrefutable_let_assert',
@@ -305,13 +447,33 @@ describe('a lint finding', () => {
     ).toBe('fn f() needs { A } { 1 }');
   });
 
-  test('about a local that is written later has no simple fix', () => {
+  test.each([
+    [
+      'unused_local',
+      'local binding `a` is never read',
+      'fn f() {\n    «let a = 0\n    a = 5\n»}',
+    ],
+    // The callee would write into `n` itself.
+    ['needless_clone', '', 'fn f(mut n: V) { bump(mut «n.clone()») }'],
+    // The other service can still be of use.
+    [
+      'dead_provide_arena',
+      '',
+      'fn f() -> u64 { «provide { Arena, L } { g() }» }',
+    ],
+    ['unused_pure_result', '', 'fn f(a: A) { match a { .B => «g()», } }'],
+  ])('about %s has no fix where it would be wrong', (rule, message, source) => {
+    expect(fixed(rule, message, source)).toBeUndefined();
+  });
+
+  test('leaves a failure in the header that a caller handles', () => {
+    const message = '`fails { E }` is never used';
+    const source = 'fn «f»() -> u64 fails { E } { 1 }';
+    expect(fixed('unused_fails', message, source, true)).toBe(
+      'fn f() -> u64 { 1 }',
+    );
     expect(
-      fixed(
-        'unused_local',
-        'local binding `a` is never read',
-        'fn f() {\n    «let a = 0\n    a = 5\n»}',
-      ),
+      fixed('unused_fails', message, `${source}\nfn g() { f()? }`, true),
     ).toBeUndefined();
   });
 
