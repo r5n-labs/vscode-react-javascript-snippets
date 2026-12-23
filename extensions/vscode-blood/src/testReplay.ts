@@ -68,7 +68,7 @@ export const testModes = ({
   { label: 'Run with UndefinedBehaviorSanitizer', args: ['--ubsan'] },
 ];
 
-/** Longer than any name of an attribute with the space around it. */
+/** Longer than any name of an attribute with the space after it. */
 const MAX_ATTRIBUTE_NAME = 500;
 
 const readParameters = (
@@ -89,16 +89,21 @@ const readParameters = (
   );
 };
 
+/** Comments are blank in `code`, so the space can be of any length. */
+const skipSpaceBefore = (code: string, offset: number): number => {
+  let end = offset;
+  while (end > 0 && /\s/.test(code[end - 1] ?? '')) end -= 1;
+  return end;
+};
+
 /** Walks up through the attributes that end at `end`, over comments too. */
 const readTags = (text: string, code: string, end: number): string[] => {
   const tags: string[] = [];
-  let offset = end;
+  let offset = skipSpaceBefore(code, end);
   while (offset > 0) {
-    const start = Math.max(0, offset - MAX_ATTRIBUTE_NAME);
-    const before = code.slice(start, offset).trimEnd();
-    const close = start + before.length - 1;
-    const open = before.endsWith(')') ? openingBracket(code, close) : undefined;
-    const nameEnd = open ?? close + 1;
+    const close = offset - 1;
+    const open = code[close] === ')' ? openingBracket(code, close) : undefined;
+    const nameEnd = open ?? offset;
     const name = /@([\w.]+)\s*$/.exec(
       code.slice(Math.max(0, nameEnd - MAX_ATTRIBUTE_NAME), nameEnd),
     );
@@ -109,7 +114,7 @@ const readTags = (text: string, code: string, end: number): string[] => {
         tags.push(text.slice(first, first + literal[0].length - 2));
       }
     }
-    offset = nameEnd - name[0].length;
+    offset = skipSpaceBefore(code, nameEnd - name[0].length);
   }
   return tags;
 };

@@ -64,6 +64,7 @@ describe('the inputs of a test', () => {
     ['@tag("slow", "net")\n// why\n@tag("x")\ntest "a" {}', 'net slow x'],
     ['@tag("slow") test "a" {}', 'slow'],
     ['@tag(\n    "slow",\n)\n@timeout(5)\ntest "a" {}', 'slow'],
+    [`@tag("slow")\n${'// a long comment\n'.repeat(50)}test "a" {}`, 'slow'],
     ['// @tag("off")\ntest "a" {}', ''],
     ['@tag("other") fn f() {}\ntest "a" {}', ''],
   ])('come with the tags in %j', (source, tags) => {
