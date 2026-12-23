@@ -4,6 +4,7 @@ import {
   canBeLocal,
   labelPlace,
   matchedValue,
+  pathStart,
   variantEnd,
 } from '../src/nameText';
 import { readSource } from '../src/typedHoles';
@@ -71,7 +72,17 @@ test('an arm on its own line needs no comma before it', () => {
   expect(valueOf('match mood {\n        .Calm => 1,\n        ‸.\n    }')).toBe(
     'mood',
   );
+  // A variant can stand without its dot, and on a deeper line.
+  expect(
+    valueOf('match mood {\n        Calm => 1\n        ‸Angry\n    }'),
+  ).toBe('mood');
+  expect(
+    valueOf('match mood {\n        .Calm => 1\n            ‸.Angry\n    }'),
+  ).toBe('mood');
   // Here the dot continues the value of the arm.
+  expect(
+    valueOf('match mood {\n        .Calm => l.next()\n            ‸.\n    }'),
+  ).toBe(undefined);
   expect(valueOf('match mood {\n        .Calm => n ‸.\n    }')).toBe(undefined);
 });
 
@@ -99,6 +110,15 @@ const ownerIn = (text: string): string | undefined => {
     : place?._tag;
 };
 
+test.each([
+  ['item.r#type', 'type', 'item.r#type'],
+  ['app.half', 'half', 'app.half'],
+  ['r#type', 'type', 'r#type'],
+])('a path has its raw names: %s', (code, name, path) => {
+  const start = code.length - name.length;
+  expect(code.slice(pathStart(code, start))).toBe(path);
+});
+
 describe('the owner of the names before a colon', () => {
   test.each([
     ['a literal', inFunction('app.Line { ‸count: 1 }'), 'app.Line'],
@@ -109,6 +129,12 @@ describe('the owner of the names before a colon', () => {
     ],
     ['a variant', inFunction('let a: Shape = .Rect { ‸w: 1 }'), '.Rect'],
     ['a type with arguments', inFunction('Pair<u64, str> { ‸a: 1 }'), 'Pair'],
+    [
+      'a type with nested arguments',
+      inFunction('Pair<Vec<u64>> { ‸a: 1 }'),
+      'Pair',
+    ],
+    ['a literal without a type', inFunction('take(.{ ‸a: 1 })'), '.'],
     ['named arguments', inFunction('open(1, ‸mode: 2)'), 'Call'],
   ])('is known in %s', (_, text, owner) => {
     expect(ownerIn(text)).toBe(owner);

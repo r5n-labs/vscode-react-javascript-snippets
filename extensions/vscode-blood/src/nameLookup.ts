@@ -16,6 +16,7 @@ import {
   isBoundInLine,
   labelPlace,
   matchedValue,
+  nameStart,
   pathStart,
   variantEnd,
   wordAt,
@@ -425,8 +426,9 @@ export const createNameLookup = (
       const { dot, end } = place;
       const type = await typeBeforeDot(context, dot, end, token);
       const [owner] = type === undefined ? [] : ownersOf(type);
-      const path = `${owner}.${code.slice(dot + 1, end)}`;
-      return owner === undefined
+      const variant = code.slice(dot + 1, end);
+      const path = variant === '' ? owner : `${owner}.${variant}`;
+      return path === undefined
         ? undefined
         : ownerNamed(path, undefined, table);
     }
@@ -507,7 +509,7 @@ export const createNameLookup = (
     }
 
     const start = pathStart(code, word.start);
-    const path = code.slice(start, word.end);
+    const path = code.slice(start, word.end).replaceAll('r#', '');
     const isAfterDot = code[start - 1] === '.' && code[start - 2] !== '.';
     if (!isAfterDot) {
       const [head = ''] = path.split('.');
@@ -515,12 +517,21 @@ export const createNameLookup = (
       if (target && !(await isLocal(context, start, head, token))) {
         return open(context, target);
       }
-      if (path === name) return undefined;
     }
 
-    const dot = word.start - 1;
-    if (isAfterDot && expressionStart(code, dot) === undefined) {
-      const type = await typeBeforeDot(context, dot, word.end, token);
+    const dot = nameStart(code, word.start) - 1;
+    // `Paid(at) =>` is the same pattern as `.Paid(at) =>`.
+    const isVariant = isAfterDot
+      ? expressionStart(code, dot) === undefined
+      : path === name && /^[A-Z]/.test(name) && !!matchedValue(source, start);
+    if (!isAfterDot && path === name && !isVariant) return undefined;
+    if (isVariant) {
+      const type = await typeBeforeDot(
+        context,
+        isAfterDot ? dot : start,
+        word.end,
+        token,
+      );
       const [owner] = type === undefined ? [] : ownersOf(type);
       const symbol = owner === undefined ? undefined : table.get(owner);
       return (
@@ -551,7 +562,7 @@ export const createNameLookup = (
     }
     const start = pathStart(code, word.start);
     const target = resolvePath(
-      code.slice(start, word.end),
+      code.slice(start, word.end).replaceAll('r#', ''),
       namespaceAt(code, word.start),
       context.table,
     );

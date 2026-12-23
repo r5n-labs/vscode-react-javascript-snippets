@@ -19,10 +19,19 @@ export const wordAt = (code: string, offset: number): Range | undefined => {
   return { start, end: start + word[0].length };
 };
 
+/** Where the word at `start` begins with its `r#`, as in `r#type`. */
+export const nameStart = (code: string, start: number): number =>
+  /(?:^|\W)r#$/.test(code.slice(Math.max(0, start - 3), start))
+    ? start - 2
+    : start;
+
 /** The names and dots that end with the word at `start`. */
 export const pathStart = (code: string, start: number): number => {
-  const path = /(?:[A-Za-z_]\w*\.)*$/.exec(code.slice(0, start).slice(-300));
-  return start - (path?.[0].length ?? 0);
+  const from = nameStart(code, start);
+  const path = /(?:(?:r#)?[A-Za-z_]\w*\.)*$/.exec(
+    code.slice(0, from).slice(-300),
+  );
+  return from - (path?.[0].length ?? 0);
 };
 
 /**
@@ -83,32 +92,49 @@ export const isBoundInLine = (
 };
 
 /**
- * Where the value ends that a pattern with a leading dot is compared with, or
- * the type itself where the code already tells it.
+ * Whether an arm can start here without a comma before it. A name with a
+ * capital always starts one. Before that is typed, a dot that is deeper than
+ * the first arm continues the value of the last one.
+ */
+const startsArm = (code: string, open: number, start: number): boolean => {
+  const columnOf = (offset: number): number =>
+    offset - (code.lastIndexOf('\n', offset - 1) + 1);
+  if (/^\.?[A-Z]/.test(code.slice(start, start + 2))) return true;
+  const first = open + 1 + code.slice(open + 1).search(/\S/);
+  return columnOf(start) <= columnOf(first);
+};
+
+/**
+ * Where the value ends that the pattern at `start` is compared with, or the
+ * type itself where the code already tells it. The dot before the name of a
+ * variant can be left out.
  */
 export const matchedValue = (
   { code, units }: Source,
-  dot: number,
+  start: number,
 ): { readonly end: number } | { readonly type: string } | undefined => {
-  const before = code.slice(0, dot).trimEnd();
-  const asked = /\s+is(?:\s+\.[^&{};]*\|)?$/.exec(before.slice(-300));
+  const before = code.slice(0, start).trimEnd();
+  const asked = /\s+is(?:\s+\.?[^&{};]*\|)?$/.exec(before.slice(-300));
   if (asked) return { end: before.length - asked[0].length };
 
   if (/\blet$/.test(before)) {
     const [, value = ''] =
-      /^\.[^=]*=\s*([\s\S]*?)\s*\belse\s*\{/.exec(
-        code.slice(dot, dot + 2000),
+      /^\.?[^=]*=\s*([\s\S]*?)\s*\belse\s*\{/.exec(
+        code.slice(start, start + 2000),
       ) ?? [];
     if (/^try\b/.test(value)) return { type: 'std.Result' };
-    const start = value === '' ? -1 : code.indexOf(value, dot);
-    return start < 0 ? undefined : { end: start + value.length };
+    const from = value === '' ? -1 : code.indexOf(value, start);
+    return from < 0 ? undefined : { end: from + value.length };
   }
 
-  const unit = units.find(({ start, end }) => start <= dot && dot < end);
-  const [inner] = unit ? openBrackets(code, unit.start, dot) : [];
-  // An arm needs no comma after it when the next one has its own line.
-  const isArm = /[{},|]$/.test(before) || /\n[ \t]*$/.test(code.slice(0, dot));
-  if (inner?.bracket !== '{' || !isArm) return undefined;
+  const unit = units.find((item) => item.start <= start && start < item.end);
+  const [inner] = unit ? openBrackets(code, unit.start, start) : [];
+  if (inner?.bracket !== '{') return undefined;
+  const isNewLine = /\n[ \t]*$/.test(code.slice(0, start));
+  const isArm =
+    /[{,|]$/.test(before) ||
+    (isNewLine ? startsArm(code, inner.offset, start) : before.endsWith('}'));
+  if (!isArm) return undefined;
   const head = code.slice(0, inner.offset).trimEnd();
   const value = /\bmatch\s+([^{};\n]*)$/.exec(head)?.[1];
   if (value === undefined) return undefined;
@@ -126,10 +152,24 @@ export const variantEnd = (code: string, dot: number, end: number): number => {
   return close === undefined ? end : close + 1;
 };
 
+/** The text without the types at its end, as in `Pair<Vec<u64>>`. */
+const withoutTypes = (code: string): string => {
+  const last = code.length - 1;
+  if (!/[^-=]>$/.test(code)) return code;
+  let depth = 0;
+  for (let offset = last; offset > last - 300; offset -= 1) {
+    const character = code[offset];
+    if (character === '>' && code[offset - 1] !== '-') depth += 1;
+    if (character === '<') depth -= 1;
+    if (depth === 0) return code.slice(0, offset);
+  }
+  return code;
+};
+
 /** What the names before a colon belong to, as in `Line { count: 1 }`. */
 export type LabelPlace =
   | { readonly _tag: 'Type'; readonly path: string }
-  /** `.Rect { w: 1 }`, where only the compiler knows the type. */
+  /** `.Rect { w: 1 }` or `.{ w: 1 }`: only the compiler knows the type. */
   | { readonly _tag: 'Variant'; readonly dot: number; readonly end: number }
   | { readonly _tag: 'Call'; readonly bracket: number };
 
@@ -150,7 +190,10 @@ export const labelPlace = (
     ? inner.offset === unit.body.start - 1
     : /->[^{}()]*$/.test(head);
   if (isBody) return undefined;
-  const named = head.replace(/<[^<>]*>$/, '');
+  if (/(?:^|[^\w.)\]?])\s*\.$/.test(head.slice(-200))) {
+    return { _tag: 'Variant', dot: head.length - 1, end: head.length };
+  }
+  const named = withoutTypes(head);
   const path = /[A-Za-z_][\w.]*$/.exec(named)?.[0];
   if (path === undefined) return undefined;
   const dot = named.length - path.length - 1;
