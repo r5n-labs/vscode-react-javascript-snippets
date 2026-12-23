@@ -11,6 +11,10 @@ export type ServerExit = {
 export type ServerFailure =
   | { readonly _tag: 'NotStarted'; readonly message: string }
   | { readonly _tag: 'ToolchainMissing'; readonly version: string }
+  /** The project asks for a version that blood no longer accepts. */
+  | { readonly _tag: 'PinTooOld'; readonly message: string }
+  /** The project asks for something that is no version. */
+  | { readonly _tag: 'PinInvalid'; readonly message: string }
   | { readonly _tag: 'Refused'; readonly message: string }
   | { readonly _tag: 'Stopped'; readonly message: string };
 
@@ -30,14 +34,19 @@ export type ServerStatus = {
   readonly detail: string;
   readonly severity: 'information' | 'warning' | 'error';
   readonly busy: boolean;
-  readonly action: 'restart' | 'showOutput' | undefined;
+  readonly action:
+    | 'restart'
+    | 'lookAgain'
+    | 'changePin'
+    | 'showOutput'
+    | undefined;
 };
 
 /**
  * `blood lsp` reads the project's own store when it finds one, and then a
  * `blood check` or `blood test` at the same moment leaves it without
  * diagnostics. With another `--db` folder it keeps a temporary store instead.
- * blood 0.0.19 neither creates this folder nor writes to it.
+ * blood neither creates this folder nor writes to it.
  */
 export const databaseFolder = (
   storage: string,
@@ -89,7 +98,13 @@ export const explainExit = (
       ?.slice('blood: '.length);
     // What follows the semicolon is advice for the command line.
     if (reason !== undefined) {
-      return { _tag: 'Refused', message: reason.split('; ')[0] ?? reason };
+      const message = (reason.split('; ')[0] ?? reason).replace(/^\.\//, '');
+      const _tag = / pins Blood \S+, which is older than /.test(message)
+        ? 'PinTooOld'
+        : message.includes("'toolchain' wants a version")
+          ? 'PinInvalid'
+          : 'Refused';
+      return { _tag, message };
     }
   }
   const how = signal === null ? `with status ${code}` : `by ${signal}`;
@@ -167,6 +182,8 @@ export const describeState = (
         ...status,
         detail: describeFailure(state.failure),
         severity: 'error',
+        // The next start would fail in the same way.
+        action: state.failure._tag === 'PinTooOld' ? 'changePin' : 'restart',
       };
   }
 };
@@ -199,5 +216,10 @@ export const isProjectSource = (path: string): boolean =>
 export const isSourceFolder = (path: string): boolean =>
   !/(?:^|[\\/])(?:\.|(?:target|node_modules)(?:[\\/]|$))/.test(path);
 
+export const MANIFESTS: readonly string[] = [
+  'package.blood',
+  'workspace.blood',
+];
+
 export const isManifest = (path: string): boolean =>
-  ['package.blood', 'workspace.blood'].includes(basename(path));
+  MANIFESTS.includes(basename(path));

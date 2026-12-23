@@ -1,29 +1,25 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { once } from 'node:events';
-import { stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { basename, dirname } from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 import {
+  commands,
+  Diagnostic,
+  DiagnosticSeverity,
   Disposable,
   EventEmitter,
   languages,
-  LanguageStatusSeverity,
   LogLevel,
-  ProcessExecution,
-  Task,
-  TaskRevealKind,
-  tasks,
-  TaskScope,
+  Position,
+  Range,
   Uri,
   window,
   workspace,
   type CancellationToken,
-  type Command,
   type Hover,
   type LogOutputChannel,
-  type Position,
   type TextDocument,
 } from 'vscode';
 import {
@@ -47,7 +43,8 @@ import { createChangeQueue, type ChangeQueue } from './changeQueue';
 import { CONFIGURATION_SECTION } from './config';
 import { hasEditor } from './editors';
 import { bloodEnvironment } from './process';
-import { readToolchainPin } from './roots';
+import { findToolchainPin, readToolchainPin, rootManifest } from './roots';
+import { ERROR_SOURCE } from './serverDiagnostics';
 import type {
   ServerCapability,
   ServerHooks,
@@ -63,15 +60,17 @@ import {
   isManifest,
   isProjectSource,
   isSourceFolder,
+  MANIFESTS,
   messageDocument,
   parseServerWarning,
   type ServerExit,
   type ServerFailure,
   type ServerState,
-  type ServerStatus,
 } from './serverMessages';
 import type { BloodSession } from './session';
 import { createSourceFolders, isOwnSource, listBloodFiles } from './sources';
+import { createStatusItem } from './statusItem';
+import { runInTerminal } from './terminal';
 
 const LANGUAGE = 'blood';
 const TRACE_SETTING = `${CONFIGURATION_SECTION}.trace.server`;
@@ -85,23 +84,10 @@ const EXIT_GRACE_MS = 1000;
 const DISK_CHANGE_DELAY_MS = 300;
 /** The pause in typing after which the server checks the text. */
 const TYPING_PAUSE_MS = 250;
+const CHANGE_PIN_TIMEOUT_MS = 30_000;
 // One server takes hundreds of megabytes, so it does not outlive its documents
 // for long.
 const UNUSED_SERVER_DELAY_MS = 60_000;
-
-const SEVERITIES: Readonly<
-  Record<ServerStatus['severity'], LanguageStatusSeverity>
-> = {
-  information: LanguageStatusSeverity.Information,
-  warning: LanguageStatusSeverity.Warning,
-  error: LanguageStatusSeverity.Error,
-};
-
-const ACTIONS: Readonly<Record<NonNullable<ServerStatus['action']>, Command>> =
-  {
-    restart: { title: 'Restart', command: 'bloodTools.restart' },
-    showOutput: { title: 'Show Output', command: 'bloodTools.showOutput' },
-  };
 
 export type ServerRegistration = {
   readonly offers: ServerOffers;
@@ -166,6 +152,11 @@ const canBeFolder = (uri: Uri): boolean =>
 
 const isBlood = (document: TextDocument): boolean =>
   !document.isClosed && document.languageId === LANGUAGE;
+
+const positionIn = (text: string, offset: number): Position => {
+  const lines = text.slice(0, offset).split('\n');
+  return new Position(lines.length - 1, lines.at(-1)?.length ?? 0);
+};
 
 const traceLevel = (): LogLevel =>
   workspace
@@ -541,31 +532,6 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
   };
 };
 
-/** Installs a compiler in a visible terminal. Resolves to whether it worked. */
-const installToolchain = async (
-  binaryPath: string,
-  version: string,
-): Promise<boolean> => {
-  const task = new Task(
-    { type: 'blood', command: 'toolchain' },
-    TaskScope.Workspace,
-    `Install Blood ${version}`,
-    'Blood Lang Tools',
-    new ProcessExecution(binaryPath, ['toolchain', 'install', version], {
-      cwd: homedir(),
-    }),
-  );
-  task.presentationOptions = { reveal: TaskRevealKind.Always };
-  const execution = await tasks.executeTask(task);
-  return new Promise((resolve) => {
-    const listener = tasks.onDidEndTaskProcess((event) => {
-      if (event.execution !== execution) return;
-      listener.dispose();
-      resolve(event.exitCode === 0);
-    });
-  });
-};
-
 /**
  * Runs one `blood lsp` for every project root with an open Blood document.
  * Create it only in a trusted workspace; dispose it to stop or restart.
@@ -581,13 +547,13 @@ export const registerServers = (
   const routes = new Map<string, string | undefined>();
   const placing = new Map<string, Promise<void>>();
   const stops = new Set<Promise<void>>();
-  const offeredToolchains = new Set<string>();
+  const offered = new Set<string>();
   const changedOnDisk = new Map<string, Uri>();
   const trace = createTraceChannel(output);
-  const status = languages.createLanguageStatusItem('bloodTools.server', {
-    language: LANGUAGE,
-  });
-  status.name = 'Blood Lang Tools';
+  const status = createStatusItem('bloodTools.server');
+  const pinProblems = languages.createDiagnosticCollection(
+    `${CONFIGURATION_SECTION}.pin`,
+  );
   const folders = createSourceFolders();
   let disposed = false;
   let diskTimer: NodeJS.Timeout | undefined;
@@ -603,19 +569,14 @@ export const registerServers = (
       routes.has(uri) && root === undefined
         ? { _tag: 'NoProject' }
         : (server?.state() ?? { _tag: 'Starting' });
-    const { text, detail, severity, busy, action } = describeState(
-      binary.version,
-      state,
-    );
-    status.text = text;
-    status.detail = detail;
-    status.severity = SEVERITIES[severity];
-    status.busy = busy;
-    status.command = action && ACTIONS[action];
+    status.show(describeState(binary.version, state));
   };
 
   const retire = (root: string, server: ProjectServer): void => {
     servers.delete(root);
+    for (const manifest of MANIFESTS) {
+      pinProblems.delete(Uri.file(join(root, manifest)));
+    }
     const stop = server.stop().finally(() => stops.delete(stop));
     stops.add(stop);
   };
@@ -632,15 +593,93 @@ export const registerServers = (
   };
 
   const offerToolchain = async (version: string): Promise<void> => {
-    if (offeredToolchains.has(version)) return;
-    offeredToolchains.add(version);
+    if (offered.has(version)) return;
+    offered.add(version);
     const install = `Install Blood ${version}`;
     const choice = await window.showWarningMessage(
       `This project needs Blood ${version}, which is not installed. Language features stay off until it is. Installing it downloads over 100 MB.`,
       install,
     );
     if (choice !== install) return;
-    if (await installToolchain(binary.path, version)) await replaceStale();
+    const args = ['toolchain', 'install', version];
+    if (await runInTerminal(binary.path, args, install)) {
+      // Tests and lint could not run without it either.
+      await commands.executeCommand('bloodTools.restart');
+    }
+  };
+
+  /** Lets blood write its own version into the manifest of a project. */
+  const changePin = async (root: string): Promise<void> => {
+    const manifest = await rootManifest(root);
+    const isDirty = workspace.textDocuments.some(
+      (document) => document.isDirty && document.uri.fsPath === manifest,
+    );
+    if (isDirty) {
+      void window.showWarningMessage(
+        `Save ${basename(manifest)} first: blood writes the new version into it.`,
+      );
+      return;
+    }
+    const result = await session.run(
+      root,
+      ['toolchain', 'use', binary.version],
+      { timeoutMs: CHANGE_PIN_TIMEOUT_MS },
+    );
+    if (result._tag !== 'Exited' || result.code !== 0) {
+      const reason = result._tag === 'Exited' ? result.stderr : result._tag;
+      void window.showErrorMessage(
+        `Blood could not change the version in ${manifest}: ${reason.trim()}`,
+      );
+      return;
+    }
+    output.info(`${manifest} now asks for Blood ${binary.version}`);
+    await replaceStale();
+  };
+
+  const showPinProblem = async (
+    root: string,
+    message: string,
+  ): Promise<void> => {
+    const manifest = await rootManifest(root);
+    const text = await readFile(manifest, 'utf8').catch(() => '');
+    const pin = findToolchainPin(text);
+    if (!pin || servers.get(root)?.state()._tag !== 'Failed') return;
+    const problem = new Diagnostic(
+      new Range(positionIn(text, pin.start), positionIn(text, pin.end)),
+      message,
+      DiagnosticSeverity.Error,
+    );
+    problem.source = ERROR_SOURCE;
+    pinProblems.set(Uri.file(manifest), [problem]);
+  };
+
+  const offerPin = async (root: string, message: string): Promise<void> => {
+    const key = `${root} ${message}`;
+    if (offered.has(key)) return;
+    offered.add(key);
+    const use = `Use Blood ${binary.version} in This Project`;
+    const choice = await window.showErrorMessage(
+      `${message}. Language features, tests and lint stay off in ${basename(root)} until it names a newer version.`,
+      use,
+    );
+    if (choice === use) await changePin(root);
+  };
+
+  const handleFailure = async (
+    root: string,
+    failure: ServerFailure,
+  ): Promise<void> => {
+    switch (failure._tag) {
+      case 'ToolchainMissing':
+        return offerToolchain(failure.version);
+      case 'PinInvalid':
+        return showPinProblem(root, failure.message);
+      case 'PinTooOld':
+        await showPinProblem(root, failure.message);
+        return offerPin(root, failure.message);
+      default:
+        return undefined;
+    }
   };
 
   const serverFor = (root: string): ProjectServer => {
@@ -655,9 +694,8 @@ export const registerServers = (
       placed: (uri) => placing.get(uri),
       onStateChange: updateStatus,
       onFailure: (failure) => {
-        if (failure._tag !== 'ToolchainMissing') return;
-        offerToolchain(failure.version).catch((error: unknown) =>
-          output.error(`Cannot install the toolchain: ${messageOf(error)}`),
+        handleFailure(root, failure).catch((error: unknown) =>
+          output.error(`Cannot change the toolchain: ${messageOf(error)}`),
         );
       },
     });
@@ -785,7 +823,13 @@ export const registerServers = (
   const folderWatcher = workspace.createFileSystemWatcher('**', false, true);
   const subscriptions = Disposable.from(
     status,
+    pinProblems,
     trace,
+    commands.registerCommand('bloodTools.changePin', async () => {
+      const uri = window.activeTextEditor?.document.uri.toString();
+      const root = uri === undefined ? undefined : routes.get(uri);
+      if (root !== undefined) await changePin(root);
+    }),
     watcher,
     watcher.onDidCreate((uri) => {
       folders.add([uri.fsPath]);
