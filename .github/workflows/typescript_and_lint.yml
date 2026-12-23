@@ -24,7 +24,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           # The same version as in release.yml, because bundler output differs.
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Install
         run: bun install --frozen-lockfile
@@ -69,7 +69,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           # The same version as in release.yml, because bundler output differs.
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Install
         run: bun install --frozen-lockfile

@@ -23,16 +23,16 @@
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@vscode/test-electron": "4.0.0",
     "@vscode/vsce": "4.1.1",
-    "ovsx": "1.4.0",
-    "oxfmt": "^0.82.0",
-    "oxlint": "^1.97.0",
-    "typescript": "7.0.2"
+    "ovsx": "1.5.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "typescript": "7.1.2"
   },
   "overrides": {
-    "brace-expansion": "5.1.4",
-    "qs": "6.17.1"
+    "brace-expansion": "5.1.6",
+    "qs": "6.17.2"
   }
 }
