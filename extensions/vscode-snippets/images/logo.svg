@@ -1,11 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <title>ES JS Snippets</title>
-  <rect width="256" height="256" fill="#f5c63c"/>
-  <rect x="28" y="52" width="200" height="168" rx="30" fill="#1d1a12"/>
-  <rect x="28" y="36" width="200" height="160" rx="30" fill="#fff8e3"/>
-  <g fill="none" stroke="#1d1a12" stroke-width="20" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M66 116H160"/>
-    <path d="M126 80L162 116L126 152"/>
-    <path d="M192 76V156"/>
-  </g>
+  <rect width="256" height="256" fill="#0f1720"/>
+  <rect x="18" y="48" width="190" height="152" rx="30" fill="#2b8fb0"/><rect x="18" y="26" width="190" height="152" rx="30" fill="#61dafb"/><g fill="none" stroke="#0f1720" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M58 86H127.0"/><path d="M99.9 57.5L127.0 86L99.9 114.5"/><path d="M150 56.1V115.9"/></g><rect x="130" y="126" width="118" height="118" rx="28" fill="#0f1720"/><rect x="140" y="136" width="98" height="98" rx="20" fill="#f5c63c"/><g transform="translate(157.5 163) scale(0.7)"><g fill="none" stroke="#0f1720" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"><path d="M29 0V44Q29 62 14 62Q3 62 0 51"/><path d="M89 9Q82 -1 69 0Q54 1 54 15Q54 27 71 30Q90 34 90 47Q90 62 72 62Q57 62 51 51"/></g></g>
 </svg>

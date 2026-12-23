@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const extensionRoot = fileURLToPath(new URL('..', import.meta.url));
-const repositoryRoot = join(extensionRoot, '..', '..');
 const outputDirectory = join(extensionRoot, 'lib');
 const outputSnippetsDirectory = join(outputDirectory, 'snippets');
 const snippetsArtifact = 'generated.code-snippets';
@@ -35,18 +34,10 @@ const bundle = async (watch: boolean): Promise<void> => {
 const main = async (): Promise<void> => {
   await rm(outputDirectory, { force: true, recursive: true });
   await mkdir(outputSnippetsDirectory, { recursive: true });
-  await Promise.all([
-    copyFile(
-      join(extensionRoot, 'src', 'snippets', snippetsArtifact),
-      join(outputSnippetsDirectory, snippetsArtifact),
-    ),
-    // The changelog stays at the repository root because published Marketplace
-    // pages link to it there. vsce only packages files inside the extension.
-    copyFile(
-      join(repositoryRoot, 'CHANGELOG.md'),
-      join(extensionRoot, 'CHANGELOG.md'),
-    ),
-  ]);
+  await copyFile(
+    join(extensionRoot, 'src', 'snippets', snippetsArtifact),
+    join(outputSnippetsDirectory, snippetsArtifact),
+  );
   await bundle(process.argv.includes('--watch'));
 };
 

@@ -33,7 +33,7 @@ const generatedSnippetsPath = fileURLToPath(
   new URL('../src/snippets/generated.code-snippets', import.meta.url),
 );
 const snippetDocumentationPath = fileURLToPath(
-  new URL('../../../docs/Snippets.md', import.meta.url),
+  new URL('../docs/Snippets.md', import.meta.url),
 );
 const packageManifestPath = fileURLToPath(
   new URL('../package.json', import.meta.url),

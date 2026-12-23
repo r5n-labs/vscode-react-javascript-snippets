@@ -9,8 +9,8 @@ Do you still use `dsznajder.es7-react-js-snippets`? ES JS Snippets replaces it. 
 
 ## Links
 
-- [All snippets](./docs/Snippets.md)
-- Changelogs: [ES JS Snippets](./CHANGELOG.md), [Blood Lang Tools](./extensions/vscode-blood/CHANGELOG.md)
+- [All snippets](./extensions/vscode-snippets/docs/Snippets.md)
+- Changelogs: [ES JS Snippets](./extensions/vscode-snippets/CHANGELOG.md), [Blood Lang Tools](./extensions/vscode-blood/CHANGELOG.md)
 - [Questions and bug reports](https://github.com/r5n-labs/vscode-snippets/issues)
 - [Development and releases](./CONTRIBUTING.md)
 

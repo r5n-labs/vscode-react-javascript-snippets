@@ -6,6 +6,3 @@
 lib/
 node_modules
 out
-
-# Copied from the repository root when the extension is built
-/extensions/vscode-snippets/CHANGELOG.md

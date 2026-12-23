@@ -40,7 +40,7 @@ Do you still have `dsznajder.es7-react-js-snippets`? See [how to move](#moving-f
 | `clg`              | `console.log()`                                            |
 | `desc`, `test`     | `describe` and `test` blocks                               |
 
-There are about 200 in total. See [the full list](https://github.com/r5n-labs/vscode-snippets/blob/develop/docs/Snippets.md), or press `⇧⌘R` (macOS) or `Ctrl+Alt+R` (Linux and Windows) to search them by prefix or description.
+There are about 200 in total. See [the full list](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-snippets/docs/Snippets.md), or press `⇧⌘R` (macOS) or `Ctrl+Alt+R` (Linux and Windows) to search them by prefix or description.
 
 ## Settings
 
@@ -95,7 +95,7 @@ use {
 ## Help and changes
 
 - [Questions and bug reports](https://github.com/r5n-labs/vscode-snippets/issues)
-- [Changelog](https://github.com/r5n-labs/vscode-snippets/blob/develop/CHANGELOG.md)
+- [Changelog](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-snippets/CHANGELOG.md)
 - [Contributing](https://github.com/r5n-labs/vscode-snippets/blob/develop/CONTRIBUTING.md)
 
-[MIT licence](https://github.com/r5n-labs/vscode-snippets/blob/develop/LICENSE), maintained by [r5n](https://github.com/r5n-labs).
+[MIT licence](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-snippets/LICENSE), maintained by [r5n](https://github.com/r5n-labs).
