@@ -1,14 +1,30 @@
+import { setTimeout as pause } from 'node:timers/promises';
+
 import {
+  CancellationTokenSource,
   CompletionItem,
   CompletionItemKind,
+  CompletionList,
+  CompletionTriggerKind,
+  Disposable,
   languages,
   MarkdownString,
+  workspace,
   type CancellationToken,
-  type Disposable,
+  type CompletionContext,
   type Position,
   type TextDocument,
 } from 'vscode';
 
+import {
+  ATTRIBUTES,
+  canHaveVariables,
+  closeAt,
+  isCodeAt,
+  keywordsAt,
+  placeAt,
+  type Place,
+} from './cursor';
 import {
   pathStart,
   canBeLocal,
@@ -23,17 +39,13 @@ import {
   isMethodOf,
   lastPart,
   ownersOf,
+  parametersOf,
   PRELUDE,
   SCALARS,
   type BloodSymbol,
 } from './symbols';
-import type { TypeProbe } from './typeProbe';
+import type { TypeProbe, VisibleLocal } from './typeProbe';
 import { namespaceAt, shortType } from './typeText';
-
-const KEYWORDS =
-  'as assert break catch const continue else enum fail fails false fn for fork if impl in is let loop match move mut namespace needs priv provide pub race recur return scope service struct test trait true try view while'.split(
-    ' ',
-  );
 
 const KINDS: Readonly<Record<string, CompletionItemKind>> = {
   fn: CompletionItemKind.Function,
@@ -100,14 +112,158 @@ const isVisible = (
   !/^priv\b/.test(signature) ||
   (namespace !== undefined && name.startsWith(`${namespace}.`));
 
+const labelOf = ({ label }: CompletionItem): string =>
+  typeof label === 'string' ? label : label.label;
+
 /** One entry per name: the first one wins, as it does in Blood. */
 const withoutRepeats = (items: readonly CompletionItem[]): CompletionItem[] => {
   const found = new Map<string, CompletionItem>();
   for (const item of items) {
-    const label = String(item.label);
-    if (!found.has(label)) found.set(label, item);
+    // Types from elsewhere can have the same short name.
+    const name = String(item.insertText ?? labelOf(item));
+    if (!found.has(name)) found.set(name, item);
   }
   return [...found.values()];
+};
+
+/** The positions of a tuple type, which is written like a list of parameters. */
+const positionItems = (
+  type: string,
+  namespace: string | undefined,
+): CompletionItem[] => {
+  const bare = type.replace(/^(?:(?:view|mut|move) )+/, '');
+  if (!bare.startsWith('(')) return [];
+  return parametersOf(`fn tuple${bare}`).map((part, index) =>
+    itemOf(
+      String(index),
+      CompletionItemKind.Field,
+      'near',
+      shortType(part, namespace),
+    ),
+  );
+};
+
+const localItem = (
+  { name, type }: VisibleLocal,
+  namespace: string | undefined,
+): CompletionItem =>
+  itemOf(
+    name,
+    CompletionItemKind.Variable,
+    'near',
+    type.includes('?') ? '' : shortType(type, namespace),
+  );
+
+/** Whether VS Code surely shows a name for what is typed so far. */
+const fits = (item: CompletionItem, word: string): boolean =>
+  new RegExp(`(?:^|_)${[...word].join('.*')}`, 'i').test(labelOf(item));
+
+/** `0..x` has no value before the dot at `offset - 1`, `a.x` has one. */
+const isAfterDot = (code: string, offset: number): boolean =>
+  code[offset - 1] === '.' && code[offset - 2] !== '.';
+
+/** A digit before a dot belongs to a number, except in `pair.1` or `a1`. */
+const isAfterNumber = (code: string, dot: number): boolean => {
+  const before = code.slice(Math.max(0, dot - 200), dot);
+  return /\d$/.test(before) && !/[A-Za-z_)\]?]\w*(?:\.\d+)*$/.test(before);
+};
+
+/**
+ * How long a list waits for the compiler before it shows what is known without
+ * it. Nobody notices so short a wait, and it often spares a second list.
+ */
+const PATIENCE_MS = 100;
+
+const SELECTOR = { language: 'blood', scheme: 'file' };
+
+/** What the compiler adds to the names at one place. */
+type LateNames = {
+  readonly fields: readonly CompletionItem[];
+  /** Undefined when the compiler has no answer. */
+  readonly locals: readonly CompletionItem[] | undefined;
+};
+
+/** A word that is being typed. Everything around it stays the same. */
+type OpenWord = {
+  readonly document: TextDocument;
+  readonly before: string;
+  readonly after: string;
+  /** Variables that the compiler listed further up in the block. */
+  readonly earlier: readonly CompletionItem[];
+  readonly atHand: readonly CompletionItem[];
+  readonly question: CancellationTokenSource;
+  readonly answer: Promise<void>;
+  late: LateNames | undefined;
+  /** What was typed when VS Code got an unfinished list. */
+  shownFor: string | undefined;
+};
+
+/** Whether the compiler has found names that the list on the screen lacks. */
+const isListStale = ({
+  earlier,
+  atHand,
+  late,
+  shownFor,
+}: OpenWord): boolean => {
+  if (shownFor === undefined || !late) return false;
+  const shown = new Set([...earlier, ...atHand].map(labelOf));
+  return [...late.fields, ...(late.locals ?? [])].some(
+    (item) => fits(item, shownFor) && !shown.has(labelOf(item)),
+  );
+};
+
+/** The names that a place can use, as far as no compiler is needed. */
+const namesAtHand = (
+  { source, table }: NameContext,
+  start: number,
+  place: Place,
+): CompletionItem[] => {
+  const namespace = namespaceAt(source.code, start);
+  const own = namespace === undefined ? [] : table.childrenOf(namespace);
+  const prelude = Object.values(PRELUDE).flatMap(
+    (name) => table.get(name) ?? [],
+  );
+  const elsewhere = ['struct', 'enum', 'trait', 'service'].flatMap((kind) =>
+    table
+      .ofKind(kind)
+      .filter(({ file, name }) => {
+        const parent = name.slice(0, name.lastIndexOf('.'));
+        return !file.startsWith('std/') && parent !== namespace;
+      })
+      .filter((symbol) => isVisible(symbol, namespace)),
+  );
+  const namespaces = table
+    .namespacesIn('')
+    .map((name) => itemOf(name, CompletionItemKind.Module, 'other', ''));
+  const constants = own.filter(({ kind }) => kind === 'const');
+  // `$name` in a string takes no other names.
+  if (source.text[start - 1] === '$') {
+    return constants.map((symbol) => symbolItem(symbol, 'usual'));
+  }
+  if (source.code[start - 1] === '@') {
+    const attributes = ATTRIBUTES.map((name) =>
+      itemOf(name, CompletionItemKind.Keyword, 'near', ''),
+    );
+    return [...attributes, ...namespaces];
+  }
+  return [
+    ...own.map((symbol) => symbolItem(symbol, 'usual')),
+    ...prelude.map((symbol) => symbolItem(symbol, 'other')),
+    ...[...SCALARS, 'str'].map((name) =>
+      itemOf(name, CompletionItemKind.Keyword, 'other', ''),
+    ),
+    ...namespaces,
+    ...keywordsAt(place).map((name) =>
+      itemOf(name, CompletionItemKind.Keyword, 'far', ''),
+    ),
+    // Blood has no imports, so a type from elsewhere needs its full name.
+    ...elsewhere.map((symbol) => {
+      const item = symbolItem(symbol, 'far');
+      item.insertText = symbol.name;
+      item.label = { label: labelOf(item), description: symbol.name };
+      return item;
+    }),
+  ];
 };
 
 /** Completes names, members and paths. Snippets come from another place. */
@@ -153,6 +309,7 @@ export const registerCompletion = (
     }
     // Part of the language, so no file declares it.
     return [
+      ...positionItems(type, namespace),
       ...items,
       itemOf('clone', CompletionItemKind.Method, 'other', 'clone()'),
     ];
@@ -198,9 +355,11 @@ export const registerCompletion = (
     const namespace = namespaceAt(code, dot);
     const start = pathStart(code, dot + 1);
     const path = code.slice(start, dot);
-    const isPath = path !== '' && code[start - 1] !== '.';
+    const isPath = path !== '' && !isAfterDot(code, start);
     const [head = ''] = path.split('.');
-    if (isPath && !(/^[a-z_]/.test(head) && canBeLocal(source, dot, head))) {
+    const isLocal =
+      /^[a-z_]/.test(head) && canBeLocal(closeAt(source, dot), dot, head);
+    if (isPath && !isLocal) {
       const items = await insideOf(context, path, namespace);
       if (items.length > 0) return items;
     }
@@ -223,99 +382,177 @@ export const registerCompletion = (
     );
   };
 
-  const names = async (
+  const lateNames = async (
     context: NameContext,
     position: Position,
     start: number,
+    place: Place,
     token: CancellationToken,
-  ): Promise<CompletionItem[]> => {
-    const { document, source, table } = context;
-    const { code } = source;
-    const namespace = namespaceAt(code, start);
+  ): Promise<LateNames> => {
+    const { document, source } = context;
+    if (source.code[start - 1] === '@') return { fields: [], locals: [] };
+    const namespace = namespaceAt(source.code, start);
+    // A field can be named only where an entry starts.
+    const isEntry = /(?:[{(,]|\n)[ \t]*$/.test(
+      source.code.slice(Math.max(0, start - 200), start),
+    );
     const [owner, locals] = await Promise.all([
-      lookup.labelOwner(context, start, token),
-      probe?.localsAt(document, position, token),
+      isEntry ? lookup.labelOwner(context, start, token) : undefined,
+      canHaveVariables(place)
+        ? probe?.localsAt(document, position, token)
+        : undefined,
     ]);
-    const labels = owner ? await lookup.membersOf(context, owner) : [];
-    const own = namespace === undefined ? [] : table.childrenOf(namespace);
-    const prelude = Object.values(PRELUDE).flatMap(
-      (name) => table.get(name) ?? [],
-    );
-    const elsewhere = ['struct', 'enum', 'trait', 'service'].flatMap((kind) =>
-      table
-        .ofKind(kind)
-        .filter(({ file, name }) => {
-          const parent = name.slice(0, name.lastIndexOf('.'));
-          return !file.startsWith('std/') && parent !== namespace;
-        })
-        .filter((symbol) => isVisible(symbol, namespace)),
-    );
-    return withoutRepeats([
-      ...labels
+    const fields = owner ? await lookup.membersOf(context, owner) : [];
+    return {
+      fields: fields
         .filter(({ member }) => member?.kind === 'field')
         .flatMap((found) => memberItem(found, 'near')),
-      ...(locals ?? []).map(({ name, type }) =>
-        itemOf(
-          name,
-          CompletionItemKind.Variable,
-          'near',
-          type.includes('?') ? '' : shortType(type, namespace),
-        ),
-      ),
-      ...own.map((symbol) => symbolItem(symbol, 'usual')),
-      ...prelude.map((symbol) => symbolItem(symbol, 'other')),
-      ...[...SCALARS, 'str'].map((name) =>
-        itemOf(name, CompletionItemKind.Keyword, 'other', ''),
-      ),
-      ...table
-        .namespacesIn('')
-        .map((name) => itemOf(name, CompletionItemKind.Module, 'other', '')),
-      ...KEYWORDS.map((name) =>
-        itemOf(name, CompletionItemKind.Keyword, 'far', ''),
-      ),
-      // Blood has no imports, so a type from elsewhere needs its full name.
-      ...elsewhere.map((symbol) => {
-        const item = symbolItem(symbol, 'far');
-        item.insertText = symbol.name;
-        item.label = { label: String(item.label), description: symbol.name };
-        return item;
-      }),
-    ]);
+      locals: locals?.map((local) => localItem(local, namespace)),
+    };
+  };
+
+  let current: OpenWord | undefined;
+  /** The last answer. Its variables stay visible until their block ends. */
+  let seen:
+    | {
+        readonly document: TextDocument;
+        readonly before: string;
+        readonly bracket: number;
+        readonly locals: readonly CompletionItem[];
+      }
+    | undefined;
+
+  // VS Code cannot renew an open list on request, but it asks all providers
+  // again when one comes or goes. A closed list stays closed.
+  let signal: Disposable | undefined;
+  const renewList = (): void => {
+    signal?.dispose();
+    signal = signal
+      ? undefined
+      : languages.registerCompletionItemProvider(SELECTOR, {
+          provideCompletionItems: () => undefined,
+        });
+  };
+
+  const openWord = (
+    context: NameContext,
+    position: Position,
+    start: number,
+    around: { readonly before: string; readonly after: string },
+  ): OpenWord => {
+    const { document } = context;
+    const place = placeAt(context.source, start);
+    const isStillVisible =
+      seen?.document === document &&
+      around.before.startsWith(seen.before) &&
+      place.open.some(({ offset }) => offset === seen?.bracket);
+    const question = new CancellationTokenSource();
+    const answer = lateNames(context, position, start, place, question.token)
+      .catch((): LateNames => ({ fields: [], locals: undefined }))
+      .then((late) => {
+        word.late = late;
+        const { locals } = late;
+        const brace = place.open.find(({ bracket }) => bracket === '{');
+        if (locals && brace?.isBlock) {
+          const { before } = around;
+          seen = { document, before, bracket: brace.offset, locals };
+        }
+        if (current === word && isListStale(word)) renewList();
+      });
+    const word: OpenWord = {
+      ...around,
+      document,
+      earlier: isStillVisible ? (seen?.locals ?? []) : [],
+      atHand: namesAtHand(context, start, place),
+      question,
+      answer,
+      late: undefined,
+      shownFor: undefined,
+    };
+    return word;
+  };
+
+  const listOf = async (
+    word: OpenWord,
+    typed: string,
+    patience: number,
+  ): Promise<CompletionList> => {
+    const known = [...word.earlier, ...word.atHand];
+    // VS Code gives up a list in which nothing fits.
+    await (known.some((item) => fits(item, typed))
+      ? Promise.race([word.answer, pause(patience)])
+      : word.answer);
+    if (!word.late) {
+      word.shownFor = typed;
+      return new CompletionList(withoutRepeats(known), true);
+    }
+    if (current === word) current = undefined;
+    const { fields, locals = word.earlier } = word.late;
+    return new CompletionList(
+      withoutRepeats([...fields, ...locals, ...word.atHand]),
+    );
   };
 
   const complete = async (
     document: TextDocument,
     position: Position,
     token: CancellationToken,
-  ): Promise<CompletionItem[]> => {
+    { triggerKind }: CompletionContext,
+  ): Promise<CompletionItem[] | CompletionList> => {
     if (offers(document, 'completionProvider')) return [];
+    const text = document.getText();
+    const end = document.offsetAt(position);
+    const typed =
+      /\w*$/.exec(text.slice(Math.max(0, end - 200), end))?.[0] ?? '';
+    const start = end - typed.length;
+    const around = { before: text.slice(0, start), after: text.slice(end) };
+    if (
+      current?.document === document &&
+      current.before === around.before &&
+      current.after === around.after
+    ) {
+      return listOf(current, typed, 0);
+    }
+    // The compiler answers one question at a time.
+    current?.question.cancel();
+    current = undefined;
+
+    if (/^\d/.test(typed) || !isCodeAt(text, end)) return [];
+    const isMember = isAfterDot(text, start);
+    // Two dots open no list by themselves: `{ a, .. }` often ends there.
+    const isTyped = triggerKind === CompletionTriggerKind.TriggerCharacter;
+    if (isTyped && !isMember) return [];
     const context = await lookup.contextOf(document);
     if (!context || token.isCancellationRequested) return [];
-    const { code, text } = context.source;
-    const end = document.offsetAt(position);
-    const word = /\w*$/.exec(code.slice(0, end).slice(-200))?.[0] ?? '';
-    const start = end - word.length;
-    // Comments and literals are blank in `code`.
-    if (text.slice(start - 1, end) !== code.slice(start - 1, end)) return [];
-    if (/^\d/.test(word)) return [];
-    const line = text.slice(text.lastIndexOf('\n', end - 1) + 1, end);
-    if (
-      code.slice(end - line.length, end).trimEnd().length <
-      line.trimEnd().length
-    ) {
-      return [];
+    if (!isMember) {
+      const source = closeAt(context.source, end);
+      current = openWord({ ...context, source }, position, start, around);
+      return listOf(current, typed, PATIENCE_MS);
     }
-    if (code[start - 1] !== '.') return names(context, position, start, token);
-    if (code[start - 2] === '.' || /\d$/.test(code.slice(0, start - 1))) {
-      const isName = /[A-Za-z_]\w*$/.test(code.slice(0, start - 1).slice(-200));
-      if (!isName) return [];
-    }
+    if (isAfterNumber(context.source.code, start - 1)) return [];
     return withoutRepeats(await afterDot(context, start - 1, end, token));
   };
 
-  return languages.registerCompletionItemProvider(
-    { language: 'blood', scheme: 'file' },
-    { provideCompletionItems: complete },
-    '.',
+  // Blood lists its library once per version, which takes seconds. Begin
+  // before somebody waits for it.
+  const prepare = (document: TextDocument): void => {
+    if (languages.match(SELECTOR, document) === 0) return;
+    lookup.contextOf(document).catch(() => undefined);
+  };
+  workspace.textDocuments.forEach(prepare);
+
+  return Disposable.from(
+    languages.registerCompletionItemProvider(
+      SELECTOR,
+      { provideCompletionItems: complete },
+      '.',
+    ),
+    workspace.onDidOpenTextDocument(prepare),
+    {
+      dispose: () => {
+        current?.question.cancel();
+        signal?.dispose();
+      },
+    },
   );
 };
