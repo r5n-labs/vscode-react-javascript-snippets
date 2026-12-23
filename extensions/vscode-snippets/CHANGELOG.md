@@ -2,13 +2,6 @@
 
 All notable changes to the **ES7+ React/Redux/React-Native snippets** extension are documented here. This project adheres to [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/) conventions.
 
-## [Unreleased]
-
-### Changed
-
-- The extension moved to `extensions/vscode-snippets` in a monorepo. If you install it from Git in coc.nvim, set `rtp` to that folder; see the README.
-- The extension ships as one bundled file.
-
 ## [5.0.5] - 2026-12-23
 
 ### Changed
@@ -22,6 +15,8 @@ The snippets are the same as in 5.0.4.
 
 ### Changed
 
+- The extension moved to `extensions/vscode-snippets` in a monorepo. If you install it from Git in coc.nvim, set `rtp` to that folder; see the README.
+- The extension ships as one bundled file.
 - The repository is now [`r5n-labs/vscode-snippets`](https://github.com/r5n-labs/vscode-snippets) and also contains other extensions. Old links redirect to it.
 - Shorter README with examples of the most used snippets. The Marketplace badges are gone because their service was retired.
 - Updated development dependencies: Bun 1.5.0, TypeScript 7.1.2, ovsx 1.5.0, oxlint 1.99, oxfmt 0.84, `@types/node` 26.6.12.
