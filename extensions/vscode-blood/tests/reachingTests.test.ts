@@ -47,7 +47,7 @@ await mock.module('vscode', () => ({
   },
 }));
 
-const { definitionAt, readReachingTests, registerReachingTests } =
+const { definitionAt, findImplName, readReachingTests, registerReachingTests } =
   await import('../src/reachingTests');
 
 const SOURCE = `namespace lib;
@@ -125,14 +125,81 @@ test('finds the definition around the cursor', () => {
   expect(at('x: u64 }')).toEqual({ _tag: 'Named', name: 'lib.Point' });
   expect(at('s.push')).toEqual({
     _tag: 'Impl',
-    trait: 'std.Show',
-    type: 'Point',
+    header: 'impl std.Show for Point',
   });
 });
 
 test('a test and the space between definitions are no definition', () => {
   expect(at('assert')).toBeUndefined();
   expect(at('\npub struct')).toBeUndefined();
+});
+
+test('documentation and attributes belong to the definition below', () => {
+  const code = `namespace a;
+
+/// Doc of Point.
+@derive(Eq, Show)
+pub struct Point { x: u64 }
+
+/// Doc of f.
+@inline
+@skip("a (b)") pub fn f() { g() }
+
+/// Doc of a test.
+test "t" { f() }
+`;
+  const point = { _tag: 'Named', name: 'a.Point' } as const;
+  const f = { _tag: 'Named', name: 'a.f' } as const;
+
+  expect(at('Doc of Point', code)).toEqual(point);
+  expect(at('Eq, Show', code)).toEqual(point);
+  expect(at('Doc of f', code)).toEqual(f);
+  expect(at('inline', code)).toEqual(f);
+  expect(at('Doc of a test', code)).toBeUndefined();
+});
+
+test('a constant ends with the last line of its value', () => {
+  const code = `namespace a;
+pub const LIMITS: [u64; 2] = [
+    1,
+    2,
+]
+
+pub const SUM: u64 =
+    1 + 3
+
+fn f() {}
+`;
+  const limits = { _tag: 'Named', name: 'a.LIMITS' } as const;
+
+  expect(at('2,\n', code)).toEqual(limits);
+  expect(at(']\n\n', code)).toEqual(limits);
+  expect(at('\npub const SUM', code)).toBeUndefined();
+  expect(at('3\n', code)).toEqual({ _tag: 'Named', name: 'a.SUM' });
+  expect(at('f()', code)).toEqual({ _tag: 'Named', name: 'a.f' });
+});
+
+test('finds the name of an impl for any type', () => {
+  const file = 'lib/a.blood';
+  const symbols = [
+    impl('a.slice', 'impl Area for [u8]'),
+    impl('a.array', 'impl Area for [u8; 4]'),
+    impl('a.points', 'impl Area for std.Vec<Point>'),
+    impl('a.bytes', 'impl Area for std.Vec<u8>'),
+    impl('a.two', 'impl<A, B> Area for r.a.Two< A, B, >'),
+  ].map(({ sig, ...symbol }) => ({ ...symbol, signature: sig, doc: '' }));
+  const nameOf = (header: string): string | undefined => {
+    const definition = at('body', `namespace a;\n${header} { body }\n`);
+    return definition?._tag === 'Impl'
+      ? findImplName(symbols, file, definition.header)
+      : undefined;
+  };
+
+  expect(nameOf('impl Area for [u8]')).toBe('a.slice');
+  expect(nameOf('impl Area for [u8; 4]')).toBe('a.array');
+  expect(nameOf('impl lib.Area for Vec<u8>')).toBe('a.bytes');
+  expect(nameOf('impl<A, B> Area for Two<\n    A,\n    B,\n>')).toBe('a.two');
+  expect(nameOf('impl Area for [u64]')).toBeUndefined();
 });
 
 test('a type without braces does not claim the function after it', () => {

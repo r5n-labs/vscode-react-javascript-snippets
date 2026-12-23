@@ -12,13 +12,7 @@ import {
 import type { ProcessResult } from './process';
 import type { BloodSession } from './session';
 import { bodyAfter } from './statements';
-import {
-  findDeclarations,
-  lastPart,
-  parseSymbols,
-  readImpl,
-  type BloodSymbol,
-} from './symbols';
+import { findDeclarations, parseSymbols, type BloodSymbol } from './symbols';
 import { readTestListing } from './testResults';
 import { readSource, type Source } from './typedHoles';
 
@@ -41,7 +35,7 @@ export type RunTestsByName = (
 export type Definition =
   | { readonly _tag: 'Named'; readonly name: string }
   /** Its name is made up by blood, so blood has to say it. */
-  | { readonly _tag: 'Impl'; readonly trait: string; readonly type: string };
+  | { readonly _tag: 'Impl'; readonly header: string };
 
 export type ReachingTests =
   | {
@@ -54,15 +48,40 @@ export type ReachingTests =
   | { readonly _tag: 'Refused'; readonly reason: string }
   | { readonly _tag: 'Cancelled' };
 
-const IMPL = /^impl\b[^{;]*/gm;
+const IMPL = /^impl\b/gm;
+/** Attributes on a line of their own. */
+const ATTRIBUTES = /^\s*(?:@[\w.]+(?:\([^()]*\))?\s*)+$/;
 
 const lineEnd = (text: string, offset: number): number => {
   const end = text.indexOf('\n', offset);
   return end < 0 ? text.length : end;
 };
 
-/** The top-level definition around an offset. A test is none. */
-export const definitionAt = (
+/**
+ * The end of a definition that no brace closes, such as a `const`. All of its
+ * lines after the first are indented or start with a closing bracket.
+ */
+const looseEnd = (code: string, offset: number): number => {
+  const next = code.slice(offset).search(/\n[^\s)\]}]/);
+  const end = next < 0 ? code.length : offset + next;
+  return code.slice(0, end).trimEnd().length;
+};
+
+/** Below the documentation and the attributes that an offset is in. */
+const belowAttributes = ({ text, code }: Source, offset: number): number => {
+  let start = text.lastIndexOf('\n', offset - 1) + 1;
+  while (start < text.length) {
+    const end = lineEnd(text, start);
+    const isAbove =
+      text.slice(start, end).trimStart().startsWith('///') ||
+      ATTRIBUTES.test(code.slice(start, end));
+    if (!isAbove) break;
+    start = end + 1;
+  }
+  return Math.max(offset, start);
+};
+
+const definitionAround = (
   source: Source,
   offset: number,
 ): Definition | undefined => {
@@ -74,35 +93,45 @@ export const definitionAt = (
     const { name, body, kind, fullName } = declaration;
     // A `type` ends without a sign, so braces after it can belong to others.
     const end =
-      body && kind !== 'type' ? body.end + 1 : lineEnd(code, name.end);
+      body && kind !== 'type' ? body.end + 1 : looseEnd(code, name.end);
     if (offset <= end) return { _tag: 'Named', name: fullName };
   }
-  for (const { 0: header, index } of code.matchAll(IMPL)) {
+  for (const { index } of code.matchAll(IMPL)) {
     const body = bodyAfter(code, index + 'impl'.length);
     if (!body || offset < index || offset > body.end + 1) continue;
-    const parts = readImpl(header.replaceAll(/\s+/g, ' '));
-    return parts && { _tag: 'Impl', ...parts };
+    const header = code.slice(index, body.start - 1).replaceAll(/\s+/g, ' ');
+    return { _tag: 'Impl', header: header.trim() };
   }
   return undefined;
 };
+
+/**
+ * The top-level definition around an offset, with its documentation and
+ * attributes. A test is none.
+ */
+export const definitionAt = (
+  source: Source,
+  offset: number,
+): Definition | undefined =>
+  definitionAround(source, offset) ??
+  definitionAround(source, belowAttributes(source, offset));
+
+/** blood prints the header as it is written, but can add a namespace. */
+const withoutPaths = (header: string): string =>
+  header.replaceAll(/\b(?:\w+\.)+/g, '').replaceAll(/\s+/g, '');
 
 /** The name that blood gives to an `impl`, if only one in the file fits. */
 export const findImplName = (
   symbols: readonly BloodSymbol[],
   file: string,
-  { trait, type }: Extract<Definition, { _tag: 'Impl' }>,
+  header: string,
 ): string | undefined => {
-  const fitting = symbols.filter((symbol) => {
-    const parts =
-      symbol.kind === 'impl' && symbol.file === file
-        ? readImpl(symbol.signature)
-        : undefined;
-    return (
-      parts !== undefined &&
-      lastPart(parts.trait) === lastPart(trait) &&
-      lastPart(parts.type) === lastPart(type)
-    );
-  });
+  const fitting = symbols.filter(
+    (symbol) =>
+      symbol.kind === 'impl' &&
+      symbol.file === file &&
+      withoutPaths(symbol.signature) === withoutPaths(header),
+  );
   return fitting.length === 1 ? fitting[0]?.name : undefined;
 };
 
@@ -191,7 +220,7 @@ export const registerReachingTests = (
       if (result._tag !== 'Exited') return readReachingTests(result);
       const symbols = parseSymbols(result.stdout);
       if (!symbols) return readReachingTests(result);
-      name = findImplName(symbols, file, definition);
+      name = findImplName(symbols, file, definition.header);
     }
     if (name === undefined) {
       return { _tag: 'Refused', reason: 'blood does not name this impl' };
@@ -229,9 +258,7 @@ export const registerReachingTests = (
     }
 
     const label =
-      definition._tag === 'Named'
-        ? definition.name
-        : `impl ${definition.trait} for ${definition.type}`;
+      definition._tag === 'Named' ? definition.name : definition.header;
     // blood reads the saved files. Test runs of VS Code save them as well.
     const testing = workspace.getConfiguration('testing');
     if (testing.get<boolean>('saveBeforeTest', true)) {
