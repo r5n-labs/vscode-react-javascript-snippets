@@ -11,7 +11,7 @@ import { closeAt, placeAt } from './cursor';
 import { describeFound, type Found, type NameLookup } from './nameLookup';
 import { maskLiterals } from './scan';
 import type { ServerOffers } from './serverHooks';
-import { bodyAfter } from './statements';
+import { bodyAfter, closingBracket, type Range } from './statements';
 import { parametersOf, signatureText } from './symbols';
 
 /** The types in `Map.new<str, u64>()`; a comparison has a space before `<`. */
@@ -34,29 +34,52 @@ const argumentIndex = (
   return commas;
 };
 
+const withoutComments = (text: string): string => {
+  const code = maskLiterals(text).split('\n');
+  return text
+    .split('\n')
+    .map((line, index) => {
+      // The ends of a literal stay in the code, so a comment is behind them.
+      const comment = line.indexOf('//', code[index]?.trimEnd().length);
+      return comment < 0 ? line : line.slice(0, comment);
+    })
+    .join('\n');
+};
+
 /** A function on one line, without attributes, comments and its body. */
-const labelOf = ({ source, declaration, member }: Found): string => {
-  const text = member?.text ?? signatureText(source, declaration);
-  const code = maskLiterals(text);
-  const line = text
-    // A `//` in a string still has the closing quote behind it.
-    .replaceAll(/\/\/[^\n]*/g, (comment, offset: number) =>
-      code.slice(offset, offset + comment.length).trim() === '' ? '' : comment,
-    )
+const labelOf = ({
+  source,
+  declaration,
+  member,
+}: Found): { readonly label: string; readonly parameters: Range[] } => {
+  const line = withoutComments(
+    member?.text ?? signatureText(source, declaration),
+  )
     .replaceAll(/\s+/g, ' ')
     .replaceAll(/(?<=\() |,? (?=\))/g, '')
     .replace(/^(?:@[\w.]+(?:\([^()]*\))? ?)+/, '');
-  const parameters = parametersOf(line);
-  const last = parameters.at(-1) ?? '';
+  // Text in a default value can look like brackets and commas.
+  const code = maskLiterals(line);
+  const written = parametersOf(code);
+  // Types in `<...>` before can have brackets too, but no names in them.
+  const open = code.indexOf(`(${written[0]}`);
+  const close = open < 0 ? undefined : closingBracket(code, open);
+  if (close === undefined) return { label: line, parameters: [] };
+
+  let end = open;
+  const parameters = written.map((parameter) => {
+    const start = code.indexOf(parameter, end);
+    end = start + parameter.length;
+    return { start, end };
+  });
   // Only what follows the parameters can be a body or `= @intrinsic(...)`.
-  const end =
-    line.indexOf(last, line.indexOf(parameters[0] ?? '')) + last.length;
-  const rest = line.slice(end);
-  const body = bodyAfter(rest, 0);
-  return (
-    line.slice(0, end) +
-    (body ? rest.slice(0, body.start - 1) : rest.replace(/ =.*$/, '')).trimEnd()
+  const body = bodyAfter(code, close + 1)?.start;
+  const rest = code.slice(close, body === undefined ? undefined : body - 1);
+  const label = line.slice(
+    0,
+    close + rest.replace(/ = .*$/, '').trimEnd().length,
   );
+  return { label, parameters };
 };
 
 /** Shows the parameters of a function while its arguments are written. */
@@ -84,8 +107,7 @@ export const registerSignatureHelp = (
 
         const { found, isMethod } = called;
         const { doc } = describeFound(found);
-        const label = labelOf(found);
-        const parameters = parametersOf(label);
+        const { label, parameters } = labelOf(found);
         if (parameters.length === 0) return undefined;
 
         const signature = new SignatureInformation(
@@ -93,7 +115,7 @@ export const registerSignatureHelp = (
           doc === '' ? undefined : new MarkdownString(doc),
         );
         signature.parameters = parameters.map(
-          (parameter) => new ParameterInformation(parameter),
+          ({ start, end }) => new ParameterInformation([start, end]),
         );
         const help = new SignatureHelp();
         help.signatures = [signature];
