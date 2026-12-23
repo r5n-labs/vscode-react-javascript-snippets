@@ -1,8 +1,8 @@
 {
   "name": "blood-tools",
   "displayName": "Blood Lang Tools",
-  "version": "0.1.2",
-  "description": "Unofficial Blood language support: highlighting, language server, Test Explorer, tasks, lint and snippets for .blood files.",
+  "version": "0.2.0",
+  "description": "Unofficial Blood language support: errors with quick fixes, types, completion, navigation, tests with simulation, lint and snippets for .blood files.",
   "categories": [
     "Linters",
     "Programming Languages",

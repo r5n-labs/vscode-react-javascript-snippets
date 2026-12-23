@@ -1,6 +1,6 @@
 # Blood Lang Tools
 
-Editor support for the [Blood](https://blood-lang.org) programming language: highlighting, diagnostics, Test Explorer, tasks, lint and snippets for `.blood` files.
+Editor support for the [Blood](https://blood-lang.org) programming language: errors with quick fixes, types, completion, navigation, tests with simulation, lint, tasks and snippets for `.blood` files.
 
 > This is an unofficial community extension by [r5n](https://github.com/r5n-labs). It is not affiliated with or endorsed by Anomaly, which develops Blood.
 
@@ -17,28 +17,40 @@ Editor support for the [Blood](https://blood-lang.org) programming language: hig
 
 ## What works
 
-| Feature          | Details                                                                                 |
-| ---------------- | --------------------------------------------------------------------------------------- |
-| Highlighting     | Works without the compiler.                                                             |
-| Colour theme     | Blood Dark, with the colours of blood-lang.org. See [Colours](#colours).                |
-| Snippets         | Works without the compiler. See [the list](#snippets).                                  |
-| Diagnostics      | Errors for the files you have open and the code they depend on, updated while you type. |
-| Hover            | Signatures of functions, types and services.                                            |
-| Go to definition | Functions, methods and struct literals in your project.                                 |
-| Symbols, folding | Outline, breadcrumbs, workspace symbol search and code folding.                         |
-| Test Explorer    | Finds, runs and reports the tests in your project.                                      |
-| Tasks            | `check`, `build`, `run`, `test` and `lint`.                                             |
-| Lint on save     | Shows the findings of `blood lint` as problems.                                         |
+**Without the compiler**
 
-Diagnostics, hover, go to definition, symbols and folding come from `blood lsp`, the language server inside your installed compiler.
+| Feature      | Details                                                                  |
+| ------------ | ------------------------------------------------------------------------ |
+| Highlighting | Colours, brackets and comments in `.blood` files.                        |
+| Colour theme | Blood Dark, with the colours of blood-lang.org. See [Colours](#colours). |
+| Snippets     | See [the list](#snippets).                                               |
+
+**With the compiler**
+
+| Feature          | Details                                                                                                                          |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Errors           | Updated while you type for the files you have open and the code they depend on. After a save also for closed files.              |
+| Lint             | The findings of `blood lint` after each save. Unused code is faded.                                                              |
+| Quick fixes      | For common compiler errors and lint findings. A lint rule can also be turned off in `blood-lint.json`.                           |
+| Types            | Hover shows the type of a local variable. Inlay hints show types that the code does not name.                                    |
+| Hover            | Signatures and documentation of functions, types, fields and services, also from the standard library.                           |
+| Go to definition | Functions, methods, types, fields and enum variants in your project and in the standard library, which opens as read-only files. |
+| Completion       | Members after a dot, enum variants after a leading dot, and names.                                                               |
+| Signature help   | The parameters of the function you are calling.                                                                                  |
+| Find references  | Functions, types, fields and enum variants of your project.                                                                      |
+| Symbols, folding | Outline, breadcrumbs, workspace symbol search and code folding.                                                                  |
+| Test Explorer    | Finds, runs and reports the tests in your project. See [Tests and simulation](#tests-and-simulation).                            |
+| Tasks            | `check`, `build`, `run`, `test` and `lint`.                                                                                      |
+
+Everything in the second table comes from your installed compiler: from `blood lsp`, its language server, and from its other commands.
 
 **Nothing runs until you trust the workspace.** Before that you get highlighting and snippets only.
 
 ## What does not exist yet
 
-- Completion, find references, rename and formatting. Blood 0.0.19 has no support for them.
+- Go to definition for local variables and parameters. The Blood developers have added it, but not to a release that this extension was tested with.
+- Rename and formatting. Blood 0.0.19 has no support for them.
 - Debugging.
-- Go to definition for local variables, parameters, fields and the standard library.
 - VS Code for the Web.
 
 ## Requirements
@@ -51,15 +63,42 @@ Blood has no ready-made release for Windows or Intel Macs. On those computers yo
 
 ## Settings
 
-| Setting                      | Default | Meaning                                                                                                 |
-| ---------------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
-| `bloodTools.path`            | empty   | Absolute path of the `blood` binary. When empty, the extension looks on `PATH`, then in `~/.blood/bin`. |
-| `bloodTools.server.enabled`  | `true`  | Run `blood lsp` for diagnostics, hover, go to definition, symbols and folding.                          |
-| `bloodTools.lint.onSave`     | `true`  | Run `blood lint` for the project when you save a Blood file.                                            |
-| `bloodTools.testing.enabled` | `true`  | Show Blood tests in the Test Explorer.                                                                  |
-| `bloodTools.trace.server`    | `off`   | Log the messages exchanged with the language server: `off`, `messages` or `verbose`.                    |
+| Setting                          | Default | Meaning                                                                                                               |
+| -------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------- |
+| `bloodTools.path`                | empty   | Absolute path of the `blood` binary. When empty, the extension looks on `PATH`, then in `~/.blood/bin`.               |
+| `bloodTools.server.enabled`      | `true`  | Run `blood lsp` for diagnostics, hover, go to definition, symbols and folding.                                        |
+| `bloodTools.types.enabled`       | `true`  | Ask the compiler for the types of variables and expressions. Hover, inlay hints and completion after a dot need this. |
+| `bloodTools.inlayHints.enabled`  | `true`  | Show the types of variables as inlay hints.                                                                           |
+| `bloodTools.lint.onSave`         | `true`  | Run `blood lint` for the project when you save a Blood file. It also finds the errors of closed files.                |
+| `bloodTools.testing.enabled`     | `true`  | Show Blood tests in the Test Explorer.                                                                                |
+| `bloodTools.testing.seeds`       | `200`   | Seeds for each test in the profile **Run with More Seeds**.                                                           |
+| `bloodTools.testing.fuzzSeconds` | `10`    | Seconds for each test in the profile **Fuzz**.                                                                        |
+| `bloodTools.trace.server`        | `off`   | Log the messages exchanged with the language server: `off`, `messages` or `verbose`.                                  |
 
 `bloodTools.path` from a workspace has no effect until you trust that workspace.
+
+## Tests and simulation
+
+The Test Explorer has a profile for each way in which Blood can run a test. Open the menu next to the run button to choose one:
+
+| Profile              | What it does                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------ |
+| Run                  | Runs the tests once, as `blood test` does.                                           |
+| Run with More Seeds  | Tries tests that depend on a seed with many seeds, 200 by default.                   |
+| Fuzz                 | Searches for an input that makes the test fail, for 10 seconds per test by default.  |
+| Run Optimised        | Runs the tests with `--release`.                                                     |
+| Run with Guard Pages | Finds reads and writes outside of allocated memory.                                  |
+| Run with …Sanitizer  | Runs the tests with AddressSanitizer, ThreadSanitizer or UndefinedBehaviorSanitizer. |
+
+When a test fails for one seed or input, the message has a menu with these commands:
+
+- **Replay This Case** runs exactly the failing case again.
+- **Replay Smallest Failing Input** first makes the input as small as possible.
+- **Trace This Failure** shows the steps of the simulation up to the failure.
+- **Copy Replay Command** copies a command for the terminal.
+- **Update Expected Text** accepts the new text of a test that compares text.
+
+Blood does not support every combination. The message of the test then says why.
 
 ## Commands
 
@@ -236,7 +275,9 @@ To keep your own dark theme and use these colours in `.blood` files only, add th
 
 **Results appear twice.** Another Blood extension is probably installed. Disable one of them, or turn off `bloodTools.server.enabled`. Two extensions can also compete for the highlighting of `.blood` files.
 
-**The extension takes up disk space.** Lint on save keeps its own compiler cache, so that it does not interrupt your tests and checks. It can reach tens of megabytes for each project and is in the storage folder that VS Code has for the workspace. Turn off `bloodTools.lint.onSave` if you do not want it.
+**A type, hint or completion is missing.** The compiler gives no types for a function that has an error in another place, so they can disappear until you fix it. The first question after you open a project takes a few seconds. Find references stops after 100 questions to the compiler and then says in the output that the list is not complete.
+
+**The extension takes up disk space.** Lint on save keeps its own compiler cache, so that it does not interrupt your tests and checks. It can reach tens of megabytes for each project and is in the storage folder that VS Code has for the workspace. Turn off `bloodTools.lint.onSave` if you do not want it. Types need a copy of the project in the same folder, and the index of the standard library takes about 13 MB for each Blood version.
 
 **The language server is slow or uses a lot of memory.** In Blood 0.0.19 an edit can take several seconds in files that use the standard library, and memory grows as you edit. In very large workspaces it can reach several gigabytes. **Blood Lang Tools: Restart Language Servers** frees the memory. You can also turn off `bloodTools.server.enabled` and use the `check` task. The Blood developers have merged improvements that are not part of 0.0.19.
 
