@@ -21,10 +21,14 @@ import {
 } from './nameLookup';
 import { STANDARD_SCHEME, standardUri } from './standardFiles';
 import type { StandardLibrary } from './standardLibrary';
-import { bodyAfter, closingBracket, type Range } from './statements';
+import {
+  bodyAfter,
+  closingBracket,
+  openBrackets,
+  type Range,
+} from './statements';
 import {
   findDeclarations,
-  findMembers,
   fullNames,
   lastPart,
   resolvePath,
@@ -124,6 +128,32 @@ const findImplementations = (source: Source): Implementation[] => {
   return [...impls, ...derived, ...layers];
 };
 
+/**
+ * The functions of an `impl` or a `layer`. They can share a line, and no `;`
+ * stands between them.
+ */
+const operationsIn = (
+  code: string,
+  { start, end }: Range,
+): { readonly name: string; readonly at: Range }[] => {
+  const operations: { readonly name: string; readonly at: Range }[] = [];
+  let closed = start;
+  for (const match of code
+    .slice(start, end)
+    .matchAll(/[([{]|\bfn\s+(?:r#)?([A-Za-z_]\w*)/g)) {
+    const offset = start + match.index;
+    if (offset < closed) continue;
+    const [whole, name] = match;
+    if (name === undefined) {
+      closed = closingBracket(code, offset) ?? end;
+      continue;
+    }
+    const last = offset + whole.length;
+    operations.push({ name, at: { start: last - name.length, end: last } });
+  }
+  return operations;
+};
+
 /** The places in a file that implement a trait, a service or an operation. */
 export const implementationsIn = (
   source: Source,
@@ -154,16 +184,40 @@ export const implementationsIn = (
     if (isTwice) return [];
     if (!operation) return [at];
     if (!body) return operation.hasDefault ? [] : [at];
-    const block = { name: at, start: at.start, body, fullName: '', kind: '' };
-    return findMembers(source, block)
-      .filter((member) => member.name === operation.name)
-      .map((member) => member.at);
+    return operationsIn(source.code, body)
+      .filter(({ name: own }) => own === operation.name)
+      .map((own) => own.at);
   });
 };
 
 /**
- * Outside of functions, as in `layer Fixed: std.sys.Clock`, a path cannot start
- * with a variable, so nothing has to be asked.
+ * Whether a name can be a variable. The parameters and the `let` steps of a
+ * layer are variables in all of its functions, so there the whole layer counts.
+ */
+const canBeVariable = (
+  source: Source,
+  offset: number,
+  name: string,
+): boolean => {
+  if (!/^[a-z_]/.test(name)) return false;
+  const layer = findDeclarations(source).find(
+    ({ kind, start, body }) =>
+      kind === 'layer' && body && start <= offset && offset < body.end,
+  );
+  if (layer?.body) {
+    const { start, body } = layer;
+    const scope = { start, end: body.end, body, symbol: undefined };
+    return canBeLocal({ ...source, units: [scope] }, offset, name);
+  }
+  const isInUnit = source.units.some(
+    ({ start, end }) => start <= offset && offset < end,
+  );
+  return isInUnit && canBeLocal(source, offset, name);
+};
+
+/**
+ * A path such as `std.sys.Clock` that starts with no variable needs no
+ * question to the compiler, also outside of functions.
  */
 const findAt = async (
   lookup: NameLookup,
@@ -171,21 +225,20 @@ const findAt = async (
   offset: number,
   token: CancellationToken,
 ): Promise<Found | undefined> => {
-  const { code, units } = context.source;
+  const { source, table } = context;
+  const { code, units } = source;
   const word = wordAt(code, offset);
   if (!word) return undefined;
   const start = pathStart(code, word.start);
+  const path = code.slice(start, word.end);
   const isInUnit = units.some(
     (unit) => unit.start <= start && start < unit.end,
   );
+  const [head = ''] = path.split('.');
   const target =
-    isInUnit || start === word.start
+    isInUnit || start === word.start || canBeVariable(source, start, head)
       ? undefined
-      : resolvePath(
-          code.slice(start, word.end),
-          namespaceBefore(code, start),
-          context.table,
-        );
+      : resolvePath(path, namespaceBefore(code, start), table);
   return target
     ? lookup.open(context, target)
     : lookup.find(context, word.start, token);
@@ -259,6 +312,23 @@ const callEnd = (code: string, end: number, isFunction: boolean): number => {
   return close ? close + 1 : end;
 };
 
+/**
+ * Whether a label is a parameter, as in `{ (line: Line) => ... }` or
+ * `loop (at: u64 = 0)`. In a pattern or a call it is the name of a field, and
+ * a variable with the same name has nothing to do with it.
+ */
+const declaresParameter = (
+  code: string,
+  unit: Range,
+  offset: number,
+): boolean => {
+  const [inner] = openBrackets(code, unit.start, offset);
+  return (
+    inner?.bracket === '(' &&
+    /(?:\{|\bloop)\s*$/.test(code.slice(unit.start, inner.offset))
+  );
+};
+
 type Capability = 'implementationProvider' | 'typeDefinitionProvider';
 
 /** From a trait or service to its implementations, from a value to its type. */
@@ -328,7 +398,9 @@ export const registerImplementations = (
       member?.text ?? signatureText(source, declaration),
     );
     const namespace = namespaceBefore(source.code, declaration.start);
-    const parameters = typeParameters(symbol.signature);
+    // The `<Line>` in `const LAST: Option<Line>` is no parameter.
+    const parameters =
+      declaration.kind === 'const' ? [] : typeParameters(symbol.signature);
     const paths = type?.replaceAll('r#', '').match(/[A-Za-z_][\w.]*/g) ?? [];
     return openTypes(
       context,
@@ -368,19 +440,19 @@ export const registerImplementations = (
       isInBody &&
       /^\s*:(?!:)/.test(code.slice(word.end, word.end + 20)) &&
       !/\b(?:let|mut|move)\s+$/.test(before);
-    const canBeVariable =
+    const isVariable =
       unit !== undefined &&
       !isAfterDot &&
-      /^[a-z_]/.test(name) &&
-      canBeLocal(source, word.start, name);
+      canBeVariable(source, word.start, name);
     const askLocal = async (): Promise<string | undefined> =>
       (await probe?.localNamed(document, word.start, name, token))?.type;
-    const local = canBeVariable && !isLabel ? await askLocal() : undefined;
+    const local = isVariable && !isLabel ? await askLocal() : undefined;
     if (local !== undefined) return openNamed(local);
 
     const found = await findAt(lookup, context, word.start, token);
-    if (!found && canBeVariable && isLabel) {
-      // It is the parameter of a closure, `{ (line: Line) => ... }`.
+    const isParameter =
+      isVariable && isLabel && declaresParameter(code, unit, word.start);
+    if (!found && isParameter) {
       return openNamed((await askLocal()) ?? '');
     }
     const member = found?.member;
