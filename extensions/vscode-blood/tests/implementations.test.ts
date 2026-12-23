@@ -43,11 +43,14 @@ await mock.module('vscode', () => ({
       readonly range: unknown,
     ) {}
   },
+  Position: class {
+    constructor(
+      readonly line: number,
+      readonly character: number,
+    ) {}
+  },
   Range: class {
-    readonly start: object;
-    constructor(line: number, character: number) {
-      this.start = { line, character };
-    }
+    constructor(readonly start: object) {}
   },
   Uri: {
     file: (path: string) => ({ scheme: 'file', path, fsPath: path }),
@@ -300,6 +303,8 @@ const probe = {
     const type = ANSWERS[name];
     return Promise.resolve(type && { name, mode: 'move', type });
   },
+  localsAt: () =>
+    Promise.resolve([{ name: 'size', mode: 'move', type: 'u64' }]),
   expressionType: (document: TextDocument, end: { offset: number }) =>
     Promise.resolve(
       Object.entries(ANSWERS).find(([expression]) =>

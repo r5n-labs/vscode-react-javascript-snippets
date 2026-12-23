@@ -221,16 +221,19 @@ const createTask = (
     matchers,
   );
 
-const hasEntry = async (packageFolder: string): Promise<boolean> => {
+/** The `entry` in the manifest of a package: the program that it starts. */
+export const readEntry = async (
+  packageFolder: string,
+): Promise<string | undefined> => {
   try {
     const manifest = await readFile(
       join(packageFolder, PACKAGE_MANIFEST),
       'utf8',
     );
     const code = manifest.replaceAll(/^\s*\/\/.*$/gm, '');
-    return /\bentry\s*:\s*"[^"]/.test(code);
+    return /\bentry\s*:\s*"([^"]+)"/.exec(code)?.[1];
   } catch {
-    return false;
+    return undefined;
   }
 };
 
@@ -279,7 +282,7 @@ const findProjects = async (session: BloodSession): Promise<Project[]> => {
     [...packagesByRoot].map(async ([root, packages]) => {
       const programs = await Promise.all(
         [...packages].map(async (folder) =>
-          (await hasEntry(folder)) ? [folder] : [],
+          (await readEntry(folder)) === undefined ? [] : [folder],
         ),
       );
       return {
@@ -387,7 +390,8 @@ const provideTasks = async (session: BloodSession): Promise<Task[]> => {
   return provided.flat();
 };
 
-const resolveTask = async (
+/** Adds the process and the problem matchers to a task from its definition. */
+export const resolveTask = async (
   session: BloodSession,
   task: Task,
 ): Promise<Task | undefined> => {

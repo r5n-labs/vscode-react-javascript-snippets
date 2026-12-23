@@ -108,6 +108,7 @@ const project = (text: string) => {
 
 test('a list that is shown later fits the text of that time', async () => {
   const { registerReferences } = await import('../src/references');
+  const { createUseSearch } = await import('../src/useSearch');
   let current = project(TEXT);
   const contextOf = (): Promise<NameContext> =>
     Promise.resolve({
@@ -154,12 +155,8 @@ test('a list that is shown later fits the text of that time', async () => {
       return { _tag: 'Exited', code: 0, stdout, stderr: '' };
     },
   } as unknown as BloodSession;
-  const references = registerReferences(
-    session,
-    { fsPath: storage } as never,
-    lookup,
-    () => false,
-  );
+  const search = createUseSearch(session, { fsPath: storage } as never, lookup);
+  registerReferences(search, lookup, () => false);
 
   const first = await provider?.provideReferences(
     { offsetAt: () => 0, uri: {} },
@@ -188,6 +185,6 @@ test('a list that is shown later fits the text of that time', async () => {
       path.endsWith(FILE),
     );
   expect(await copies()).toHaveLength(1);
-  await references.dispose();
+  await search.dispose();
   expect(await copies()).toEqual([]);
 });

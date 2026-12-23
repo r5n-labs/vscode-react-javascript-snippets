@@ -32,6 +32,11 @@ export type UseTarget = {
   readonly member: Pick<Member, 'name' | 'kind'> | undefined;
 };
 
+type NamedTarget = {
+  readonly symbol: Pick<BloodSymbol, 'name'>;
+  readonly member: Pick<Member, 'name'> | undefined;
+};
+
 /** A word with the name of the target, by its offset in a file. */
 export type Word = {
   readonly file: string;
@@ -49,12 +54,25 @@ export type Words = {
   readonly others: Set<Word>;
 };
 
-export const targetName = ({ symbol, member }: UseTarget): string =>
+export const targetName = ({ symbol, member }: NamedTarget): string =>
   member?.name ?? lastPart(symbol.name);
 
 /** `half: 1` and `half: u64` name a field, an argument or a variable. */
 const isBeforeColon = (code: string, start: number): boolean =>
   /^\w+\s*:(?!:)/.test(code.slice(start, start + 200));
+
+/**
+ * Whether a word such as `count` in `Line { count }` names a field and a
+ * variable at once. It gets a new name as `amount: count`.
+ */
+export const isShortLabel = (
+  { member }: Pick<UseTarget, 'member'>,
+  code: string,
+  start: number,
+): boolean =>
+  member?.kind === 'field' &&
+  code[nameStart(code, start) - 1] !== '.' &&
+  !isBeforeColon(code, start);
 
 const isAfterDot = (code: string, from: number): boolean =>
   code[from - 1] === '.' && code[from - 2] !== '.';
@@ -193,11 +211,11 @@ export const readWords = (
       const isDoubtful = isVariantToo && canBePattern(source, { start, end });
       const use = seems === 'Named' && isDoubtful ? 'Open' : seems;
       const group = { Named: 'used', Open: 'open', Other: 'others' } as const;
-      const isShortLabel =
-        target.member?.kind === 'field' &&
-        source.code[nameStart(source.code, start) - 1] !== '.' &&
-        !isBeforeColon(source.code, start);
-      words[group[use]].add({ file, start, isShortLabel });
+      words[group[use]].add({
+        file,
+        start,
+        isShortLabel: isShortLabel(target, source.code, start),
+      });
     }
   }
   return words;

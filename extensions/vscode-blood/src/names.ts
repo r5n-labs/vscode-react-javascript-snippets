@@ -12,14 +12,17 @@ import {
 } from 'vscode';
 
 import { registerCompletion } from './completion';
+import { registerImplementations } from './implementations';
 import {
   createNameLookup,
   describeFound,
   locationOf,
   standardSubject,
   type Found,
+  type NameLookup,
 } from './nameLookup';
 import { registerReferences } from './references';
+import { registerRename } from './rename';
 import type { ServerHooks, ServerOffers } from './serverHooks';
 import type { BloodSession } from './session';
 import { registerSignatureHelp } from './signatureHelp';
@@ -28,10 +31,12 @@ import { createLibraries } from './standardLibrary';
 import { findDeclarations } from './symbols';
 import { readSource } from './typedHoles';
 import type { TypeProbe } from './typeProbe';
+import { createUseSearch } from './useSearch';
 
 export type Names = {
   readonly hover: ServerHooks['hover'];
   readonly definition: ServerHooks['definition'];
+  readonly lookup: NameLookup;
   readonly dispose: () => Promise<void>;
 };
 
@@ -83,7 +88,8 @@ const askNothing = (): Promise<undefined> => Promise.resolve(undefined);
 
 /**
  * Everything that works with names: the standard library as read-only files,
- * definitions, completion, signature help and references.
+ * definitions, implementations, completion, signature help, references and
+ * rename.
  */
 export const registerNames = (
   session: BloodSession,
@@ -141,11 +147,20 @@ export const registerNames = (
     });
 
   const inLibrary = { language: 'blood', scheme: STANDARD_SCHEME };
-  const references = registerReferences(session, storage.own, lookup, offers);
+  const search = createUseSearch(session, storage.own, lookup);
+  const rename = registerRename({
+    session,
+    storage: storage.own,
+    lookup,
+    findUses: search.findUses,
+    isOffered: (document) => offers(document, 'renameProvider'),
+  });
   const subscriptions = Disposable.from(
     registerStandardFiles(libraries.get),
     registerCompletion(lookup, probe, offers),
     registerSignatureHelp(lookup, offers),
+    registerReferences(search, lookup, offers),
+    registerImplementations(lookup, libraries.get, probe, offers),
     languages.registerHoverProvider(inLibrary, {
       provideHover: (document, position: Position, token) =>
         hover(document, position, undefined, token),
@@ -164,11 +179,12 @@ export const registerNames = (
   return {
     hover,
     definition,
+    lookup,
     dispose: async () => {
       subscriptions.dispose();
       lookup.dispose();
       libraries.dispose();
-      await references.dispose();
+      await Promise.all([search.dispose(), rename.dispose()]);
     },
   };
 };

@@ -34,6 +34,7 @@ import {
   type NameLookup,
 } from './nameLookup';
 import type { ServerOffers } from './serverHooks';
+import { isManifest } from './serverMessages';
 import { expressionStart } from './statements';
 import {
   fullNames,
@@ -514,6 +515,8 @@ export const registerCompletion = (
     { triggerKind }: CompletionContext,
   ): Promise<CompletionItem[] | CompletionList> => {
     if (offers(document, 'completionProvider')) return [];
+    // A manifest has its own completion.
+    if (isManifest(document.uri.fsPath)) return [];
     asked = document;
     const text = document.getText();
     const end = document.offsetAt(position);

@@ -320,7 +320,9 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       if (stderr.length > STDERR_LINES_KEPT) stderr.shift();
       output.warn(`[${label}] ${line}`);
       const warning = parseServerWarning(line);
-      if (warning !== undefined) setWarning(warning);
+      if (warning === undefined || stopping) return;
+      setWarning(warning);
+      host.hooks.warning(root, warning);
     });
     // A write to a server that has just ended is reported by its exit.
     child.stdin.on('error', () => undefined);

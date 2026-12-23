@@ -54,7 +54,7 @@ export type ServerStatus = {
 export const databaseFolder = (
   storage: string,
   root: string,
-  owner: 'lsp' | 'lint' | 'types' | 'names',
+  owner: 'lsp' | 'lint' | 'types' | 'names' | 'rename' | 'propagate',
 ): string =>
   join(
     storage,

@@ -45,6 +45,8 @@ export type ServerHooks = {
     /** The version of the document that the server checked. */
     version: number | undefined,
   ) => Diagnostic[];
+  /** Told when the server could not read a project again. */
+  readonly warning: (root: string, message: string) => void;
 };
 
 /** Features that a newer `blood lsp` can have, by their protocol name. */
@@ -56,7 +58,9 @@ export type ServerCapability =
   | 'referencesProvider'
   | 'signatureHelpProvider'
   | 'codeActionProvider'
-  | 'typeDefinitionProvider';
+  | 'typeDefinitionProvider'
+  | 'implementationProvider'
+  | 'renameProvider';
 
 /**
  * Whether the server of a document has a feature itself. The extension then

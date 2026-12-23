@@ -741,6 +741,8 @@ export const registerManifestLanguage = (
   official: OfficialPackages,
   offers: ServerOffers,
 ): Disposable => {
+  const lifetime = new AbortController();
+
   const suggestDependencies = async (
     document: TextDocument,
     root: string,
@@ -867,7 +869,11 @@ export const registerManifestLanguage = (
     const result = await runProcess(
       binary.path,
       ['pkg', 'why', name, '--json'],
-      { cwd: root, signal: abort.signal, timeoutMs: TIMEOUT_MS },
+      {
+        cwd: root,
+        signal: AbortSignal.any([abort.signal, lifetime.signal]),
+        timeoutMs: TIMEOUT_MS,
+      },
     );
     listener.dispose();
     const answer =
@@ -924,6 +930,7 @@ export const registerManifestLanguage = (
   };
 
   return Disposable.from(
+    { dispose: () => lifetime.abort() },
     languages.registerCompletionItemProvider(
       MANIFESTS,
       {

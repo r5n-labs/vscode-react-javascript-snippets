@@ -170,6 +170,7 @@ export const registerRunButton = (
 ): Disposable => {
   let timer: NodeJS.Timeout | undefined;
   let latest = 0;
+  const lifetime = new AbortController();
 
   const originOf = async (uri: Uri): Promise<Origin> => {
     const root = await session.rootFor(uri);
@@ -194,7 +195,7 @@ export const registerRunButton = (
     const result = await session.run(
       root,
       ['map', '--kind', 'fn', '--all', '--json', '*.main'],
-      { timeoutMs: LISTING_TIMEOUT_MS },
+      { signal: lifetime.signal, timeoutMs: LISTING_TIMEOUT_MS },
     );
     const symbols =
       result._tag === 'Exited' ? parseSymbols(result.stdout) : undefined;
@@ -276,7 +277,8 @@ export const registerRunButton = (
       createRunTask(folder, directory, operand),
     );
     // VS Code saves the open files first, as it does for every task.
-    if (resolved) await tasks.executeTask(resolved);
+    if (!resolved || lifetime.signal.aborted) return;
+    await tasks.executeTask(resolved);
   };
 
   void refresh();
@@ -311,6 +313,7 @@ export const registerRunButton = (
     {
       dispose: () => {
         latest += 1;
+        lifetime.abort();
         clearTimeout(timer);
         void commands.executeCommand('setContext', RUNNABLE_FILES, undefined);
       },

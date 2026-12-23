@@ -1,5 +1,12 @@
 import { expect, mock, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -126,12 +133,16 @@ const rename = async (
     checks = [passed, passed, passed],
     meanings = [same, same],
     uses = [],
+    open = [],
+    isFinished = true,
     selected,
   }: {
     selected?: { file: string; start: number };
     checks?: readonly (Checked | readonly string[])[];
     meanings?: readonly Meaning[];
     uses?: readonly { file: string; start: number }[];
+    open?: readonly { file: string; start: number }[];
+    isFinished?: boolean;
   } = {},
 ): Promise<{ result: RenameResult; texts: Project; checked: Project[] }> => {
   const checked: Project[] = [];
@@ -140,7 +151,7 @@ const rename = async (
   const result = await renameSymbol(target, newName, {
     ...readProject(project),
     selected: selected ?? target.declared,
-    uses,
+    findUses: () => Promise.resolve({ used: uses, open, isFinished }),
     compiler: {
       check: (texts) => {
         const answer = checks[checked.length];
@@ -260,6 +271,38 @@ test('renames a type also in the names of its methods', async () => {
   expect(checked[1]?.['main.blood']).toContain('pub fn Zq1renamed.text(');
   expect(checked[2]?.['main.blood']).toContain('-> Zq1renamed {');
   expect(checked[2]?.['main.blood']).toContain('(line: Zq1renamed)');
+});
+
+test.each([
+  [
+    'an open place',
+    { open: [{ file: 'main.blood', start: SHOP['main.blood'].length - 10 }] },
+    'main.blood:7',
+  ],
+  ['an unfinished search', { isFinished: false }, 'did not finish'],
+])('refuses after %s', async (_, found, reason) => {
+  const { result, checked } = await rename(SHOP, 'shop.Line#count', 'amount', {
+    checks: [passed],
+    ...found,
+  });
+  expect(result).toMatchObject({
+    _tag: 'Refused',
+    reason: expect.stringContaining(reason),
+  });
+  // Only the check of the project as it is.
+  expect(checked).toHaveLength(1);
+});
+
+test('replaces the `r#` before a name too', async () => {
+  const project = {
+    'main.blood': 'namespace shop\n\npub fn r#type() -> u8 { r#type() }\n',
+  };
+  const { texts } = await rename(project, 'shop.type', 'kind', {
+    uses: [{ file: 'main.blood', start: 42 }],
+  });
+  expect(texts['main.blood']).toBe(
+    'namespace shop\n\npub fn kind() -> u8 { kind() }\n',
+  );
 });
 
 test('refuses when the errors lead to no further place', async () => {
@@ -567,25 +610,26 @@ type Provider = {
   ) => Promise<{ readonly replacements: readonly Replacement[] } | undefined>;
 };
 
+const placesOf = (code: string, name: string) =>
+  Array.from(
+    code.matchAll(new RegExp(`\\b${name}\\b`, 'g')),
+    ({ index: start }) => ({ file: 'main.blood', start }),
+  );
+
 /** The provider in a project of one file, with a compiler that accepts it. */
 const registerIn = async (text: string, document: string) => {
-  const root = await mkdtemp(join(tmpdir(), 'blood-rename-'));
+  const parent = await mkdtemp(join(tmpdir(), 'blood-rename-'));
+  const root = join(parent, 'project');
+  const storage = join(parent, 'storage');
+  await mkdir(root);
   await writeFile(join(root, 'main.blood'), text);
   const { sources, table } = readProject({ 'main.blood': text });
   editor.texts.set(join(root, 'main.blood'), document);
   const uri = { fsPath: join(root, 'main.blood'), scheme: 'file' };
   /** The text of the copy at the start and at the end of each check. */
   const checked: (readonly [string, string])[] = [];
-  const usesOf = (name: string) =>
-    Array.from(
-      document.matchAll(new RegExp(`\\b${name}\\b`, 'g')),
-      (match) => ({
-        uri,
-        range: { start: positionIn(document, match.index) },
-      }),
-    );
   const parts = {
-    storage: { fsPath: join(root, 'storage') },
+    storage: { fsPath: storage },
     isOffered: () => false,
     session: {
       run: async (
@@ -607,8 +651,12 @@ const registerIn = async (text: string, document: string) => {
         return { _tag: 'Exited', stdout: JSON.stringify(answer), stderr: '' };
       },
     },
-    findUses: (_: unknown, { name }: { name: string }) =>
-      Promise.resolve(usesOf(name)),
+    findUses: (_: unknown, { symbol }: { symbol: { name: string } }) =>
+      Promise.resolve({
+        used: placesOf(text, lastPart(symbol.name)),
+        open: [],
+        isFinished: true,
+      }),
     lookup: {
       contextOf: () => Promise.resolve({ root, table }),
       projectOf: () =>
@@ -625,7 +673,9 @@ const registerIn = async (text: string, document: string) => {
       },
     },
   };
-  registerRename(parts as unknown as Parameters<typeof registerRename>[0]);
+  const registered = registerRename(
+    parts as unknown as Parameters<typeof registerRename>[0],
+  );
   const provider = editor.provider as Provider;
   return {
     checked,
@@ -634,7 +684,12 @@ const registerIn = async (text: string, document: string) => {
         {
           uri,
           offsetAt: () => name,
-          getWordRangeAtPosition: () => usesOf(name)[0]?.range,
+          getWordRangeAtPosition: () => ({
+            start: positionIn(
+              document,
+              placesOf(document, name)[0]?.start ?? 0,
+            ),
+          }),
         },
         { name },
         newName,
@@ -646,7 +701,12 @@ const registerIn = async (text: string, document: string) => {
           },
         },
       ),
-    dispose: () => rm(root, { recursive: true, force: true }),
+    stop: registered.dispose,
+    copies: async () =>
+      (await readdir(storage, { recursive: true })).filter((path) =>
+        path.endsWith('main.blood'),
+      ),
+    dispose: () => rm(parent, { recursive: true, force: true }),
   };
 };
 
@@ -701,5 +761,20 @@ test('checks one rename after another in a project', async () => {
     'fn price(',
     'fn price(',
   ]);
+  await project.dispose();
+});
+
+test('leaves no copy behind and starts nothing after its end', async () => {
+  const project = await registerIn(TWO, TWO);
+  await project.rename('price', 'cost');
+  expect(await project.copies()).toHaveLength(1);
+  const isRunning = project.rename('price', 'worth');
+  await sleep(2);
+  await project.stop();
+  expect(await isRunning).toBeUndefined();
+  const { length } = project.checked;
+  expect(await project.rename('price', 'value')).toBeUndefined();
+  expect(project.checked).toHaveLength(length);
+  expect(await project.copies()).toEqual([]);
   await project.dispose();
 });

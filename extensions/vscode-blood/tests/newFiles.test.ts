@@ -51,10 +51,10 @@ test('needs one namespace that all files of the folder agree on', () => {
   expect(sharedNamespace('new.blood', [manifest])).toBeUndefined();
 });
 
-test('keeps the raw names of a namespace and accepts only whole ones', () => {
-  const namespaceFrom = (line: string): string | undefined =>
-    sharedNamespace('new.blood', [{ name: 'a.blood', text: `${line}\n` }]);
+const namespaceFrom = (line: string): string | undefined =>
+  sharedNamespace('new.blood', [{ name: 'a.blood', text: `${line}\n` }]);
 
+test('keeps the raw names of a namespace and accepts only whole ones', () => {
   expect(namespaceFrom('namespace std.r#test;')).toBe('std.r#test');
   expect(namespaceFrom('namespace r#fn.app // code\r')).toBe('r#fn.app');
   expect(namespaceFrom('namespace app; fn f() {}')).toBe('app');

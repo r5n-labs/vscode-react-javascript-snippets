@@ -11,11 +11,8 @@ import {
   DiagnosticTag,
   Disposable,
   languages,
-  ProcessExecution,
   Range,
-  Task,
   tasks,
-  TaskScope,
   Uri,
   window,
   workspace,
@@ -24,6 +21,7 @@ import {
 
 import { CONFIGURATION_SECTION, readSettings } from './config';
 import { hasEditor } from './editors';
+import { codeOf } from './errorReference';
 import { allowRule, fixesForLint, type FixEdit } from './fixes';
 import {
   createRangeMover,
@@ -36,10 +34,10 @@ import {
   type NamedDeclaration,
   type TextRange,
 } from './lintFindings';
+import { findPackageProblem } from './manifestFixes';
 import {
   focusLint,
   LOCK_ERROR,
-  lockCommand,
   parseCheckErrors,
   parseManifestError,
   UNNECESSARY,
@@ -66,7 +64,6 @@ const COLLECTION = 'blood-lint';
 const SOURCE = 'blood lint';
 const SETTINGS = 'blood-lint.json';
 const ALLOW_COMMAND = 'bloodTools.lint.allowRule';
-const PACKAGES_COMMAND = 'bloodTools.runPackageCommand';
 const FIX_ALL = CodeActionKind.SourceFixAll.append('blood');
 const DEBOUNCE_MS = 300;
 /** A checkout or a tool changes many files, one after another. */
@@ -469,7 +466,7 @@ export const registerLint = (
         (other) =>
           !ownErrors.has(other) &&
           other.source === ERROR_SOURCE &&
-          other.code === diagnostic.code &&
+          codeOf(other) === codeOf(diagnostic) &&
           other.range.start.line === diagnostic.range.start.line,
       );
 
@@ -519,10 +516,11 @@ export const registerLint = (
   };
 
   /** Without an answer the last findings stay: the next save tries again. */
-  const readFindings = (
+  const readFindings = async (
     root: string,
     result: ProcessResult,
-  ): readonly LintFinding[] | undefined => {
+    signal: AbortSignal,
+  ): Promise<readonly LintFinding[] | undefined> => {
     if (result._tag !== 'Exited') {
       output.warn(
         `blood lint did not finish in ${root}: ${
@@ -539,9 +537,12 @@ export const registerLint = (
     }
     if (report._tag === 'Refused') {
       output.info(`blood lint skipped ${root}: ${report.reason}`);
-      const inManifest = parseManifestError(report.reason, (file) =>
-        readNow(resolve(root, file)),
-      );
+      const inManifest =
+        (await findPackageProblem(report.reason, root)) ??
+        parseManifestError(report.reason, (file) =>
+          readNow(resolve(root, file)),
+        );
+      if (signal.aborted) return undefined;
       setErrors(root, [
         ...(inManifest ? [inManifest] : []),
         ...parseCheckErrors(report.errors),
@@ -572,7 +573,8 @@ export const registerLint = (
     );
     if (signal.aborted) return;
 
-    const findings = readFindings(root, result);
+    const findings = await readFindings(root, result, signal);
+    if (signal.aborted) return;
     showErrors();
     if (!findings) return;
     const [spans, names] = await Promise.all([
@@ -721,45 +723,6 @@ export const registerLint = (
     });
   };
 
-  const packageActions = (
-    { uri }: TextDocument,
-    diagnostics: readonly Diagnostic[],
-  ): CodeAction[] =>
-    diagnostics.flatMap((diagnostic) => {
-      if (diagnostic.code !== LOCK_ERROR) return [];
-      const command = lockCommand(diagnostic.message);
-      if (command === undefined) return [];
-      const title = `Run \`blood pkg ${command}\``;
-      const action = new CodeAction(title, CodeActionKind.QuickFix);
-      action.diagnostics = [diagnostic];
-      action.command = {
-        command: PACKAGES_COMMAND,
-        title,
-        arguments: [uri, command],
-      };
-      return [action];
-    });
-
-  /** As a task, because it can use the network: the terminal shows it. */
-  const runPackageCommand = async (
-    uri: Uri,
-    command: 'lock' | 'fetch',
-  ): Promise<void> => {
-    const root = await session.rootFor(uri);
-    if (root === undefined) return;
-    const name = `pkg ${command}`;
-    const task = new Task(
-      { type: TASK_TYPE, command: name },
-      workspace.getWorkspaceFolder(uri) ?? TaskScope.Workspace,
-      name,
-      TASK_TYPE,
-      new ProcessExecution(session.binary.path, ['pkg', command], {
-        cwd: root,
-      }),
-    );
-    await tasks.executeTask(task);
-  };
-
   const allow = async (uri: Uri, rule: string): Promise<void> => {
     const root = await session.rootFor(uri);
     if (root === undefined) return;
@@ -783,17 +746,13 @@ export const registerLint = (
     collection,
     errorCollection,
     commands.registerCommand(ALLOW_COMMAND, allow),
-    commands.registerCommand(PACKAGES_COMMAND, runPackageCommand),
     languages.registerCodeActionsProvider(
       { language: 'blood', scheme: 'file' },
       {
         provideCodeActions: (document, _range, { diagnostics, only }) =>
           only?.contains(FIX_ALL)
             ? fixAll(document)
-            : [
-                ...fixesFor(document, diagnostics),
-                ...packageActions(document, diagnostics),
-              ],
+            : fixesFor(document, diagnostics),
       },
       { providedCodeActionKinds: [CodeActionKind.QuickFix, FIX_ALL] },
     ),
@@ -837,13 +796,8 @@ export const registerLint = (
       if (root !== undefined) schedule(root);
     }),
     // A lint task has no matcher for its findings while lint on save is on.
-    tasks.onDidEndTaskProcess(async ({ execution: { task }, exitCode }) => {
+    tasks.onDidEndTaskProcess(async ({ execution: { task } }) => {
       const { type, command } = task.definition;
-      if (type === TASK_TYPE && /^pkg (?:lock|fetch)$/.test(command)) {
-        // The language server could not read the project until now.
-        if (exitCode === 0) await commands.executeCommand('bloodTools.restart');
-        return;
-      }
       if (type !== TASK_TYPE || command !== 'lint') return;
       const directory = taskDirectory(task);
       const root = directory && (await findProjectRoot(directory));

@@ -14,14 +14,13 @@ import {
   workspace,
   WorkspaceEdit,
   type CancellationToken,
-  type Disposable,
-  type Location,
   type Position,
   type TextDocument,
 } from 'vscode';
 
 import { createMirror, type Mirror } from './mirror';
 import type { Found, NameLookup } from './nameLookup';
+import { nameStart } from './nameText';
 import { databaseFolder } from './serverMessages';
 import type { BloodSession } from './session';
 import {
@@ -29,6 +28,7 @@ import {
   findDeclarations,
   findMembers,
   lastPart,
+  parentOf,
   PRELUDE,
   resolvePath,
   SCALARS,
@@ -38,6 +38,8 @@ import {
 } from './symbols';
 import type { Source } from './typedHoles';
 import { namespaceAt } from './typeText';
+import { findWords, isShortLabel, targetName } from './uses';
+import type { FindUses } from './useSearch';
 
 const TIMEOUT_MS = 120_000;
 /** Each check reports one forgotten place per definition. */
@@ -177,22 +179,10 @@ const RESERVED = new Set([
   'Self',
 ]);
 
-const wordsIn = (code: string, name: string): number[] =>
-  Array.from(
-    code.matchAll(new RegExp(`(?<!\\w)${name}(?!\\w)`, 'g')),
-    ({ index }) => index,
-  );
-
 const isInPackage = (file: string): boolean => file.startsWith(`.blood${sep}`);
 
 const isManifest = (file: string): boolean =>
   ['package.blood', 'workspace.blood'].includes(basename(file));
-
-const targetName = ({ symbol, member }: RenameTarget): string =>
-  member?.name ?? lastPart(symbol.name);
-
-const parentOf = (name: string): string =>
-  name.slice(0, Math.max(0, name.lastIndexOf('.')));
 
 /** The full name of the declaration around an offset. */
 const declarationAt = (source: Source, offset: number) =>
@@ -219,7 +209,7 @@ const barePattern = (
   for (const [file, source] of sources) {
     const { code, text } = source;
     if (isInPackage(file)) continue;
-    const start = wordsIn(code, name).find((at) => {
+    const start = findWords(code, name).find((at) => {
       const before = code.slice(0, at).replace(/r#$/, '').trimEnd();
       const after = code.slice(at + name.length);
       if (before.endsWith('.') || /^\s*(?:\.|:)/.test(after)) return false;
@@ -335,7 +325,7 @@ export const whyNotName = (
     const isHidden =
       own?.body !== undefined &&
       own.kind !== 'fn' &&
-      wordsIn(source?.code.slice(own.start, own.body.end) ?? '', newName)
+      findWords(source?.code.slice(own.start, own.body.end) ?? '', newName)
         .length > 0;
     if (isHidden) return `${taken} in the declaration of \`${symbol.name}\`.`;
     if (!owner) return undefined;
@@ -391,14 +381,10 @@ const editAt = (
   newName: string,
 ): TextEdit => {
   const end = start + targetName(target).length;
-  const from = text.slice(0, start).endsWith('r#') ? start - 2 : start;
-  const isField = target.member?.kind === 'field';
-  const isShort =
-    isField &&
-    !code.slice(0, from).trimEnd().endsWith('.') &&
-    !/^\s*:/.test(code.slice(end));
-  // `Line { count }` names the field and a variable at once.
-  const added = isShort ? `: ${text.slice(from, end)}` : '';
+  const from = nameStart(code, start);
+  const added = isShortLabel(target, code, start)
+    ? `: ${text.slice(from, end)}`
+    : '';
   return { start: from, end, text: `${newName}${added}` };
 };
 
@@ -469,7 +455,7 @@ const isAbout = (message: string, name: string): boolean => {
   const [subject = ''] = message.split(/; did you mean|: it has |: use one /);
   const named = subject.matchAll(/`([^`]*)`|(?:_field|_name): ([\w.]+)/g);
   return Array.from(named, ([, ...names]) => names.join('')).some(
-    (text) => wordsIn(text, name).length > 0,
+    (text) => findWords(text, name).length > 0,
   );
 };
 
@@ -484,7 +470,7 @@ const wordsNear = (
   const needsDot = target.member && target.member.kind !== 'field';
   const unit = units.find(({ start, end }) => start <= offset && offset < end);
   const { start, end } = unit ?? { start: 0, end: code.length };
-  const words = wordsIn(code.slice(start, end), name)
+  const words = findWords(code.slice(start, end), name)
     .map((at) => start + at)
     .filter(
       (at) => !needsDot || /(?:\.|\bfn)\s*(?:r#)?$/.test(code.slice(start, at)),
@@ -517,6 +503,31 @@ const placesInNames = (sources: Sources, target: RenameTarget): Place[] => {
   );
 };
 
+/** What the search for the uses found. */
+export type Uses = {
+  readonly used: readonly Place[];
+  /** Words for which the compiler gave no answer. */
+  readonly open: readonly Place[];
+  readonly isFinished: boolean;
+};
+
+/** A place that nobody could settle may keep the old name by mistake. */
+const whyUnsettled = (
+  target: RenameTarget,
+  { open: [open, ...more], isFinished }: Uses,
+  sources: Sources,
+): string | undefined => {
+  const name = targetName(target);
+  if (open) {
+    const line = lineAt(sources.get(open.file)?.text ?? '', open.start);
+    const rest = more.length === 0 ? '' : ` and ${more.length} more`;
+    return `It is not clear whether \`${name}\` means the same in ${open.file}:${line}${rest}.`;
+  }
+  return isFinished
+    ? undefined
+    : `The search for the uses of \`${name}\` did not finish.`;
+};
+
 type Proven =
   | { readonly _tag: 'Proven'; readonly places: Places }
   | Exclude<RenameResult, { readonly _tag: 'Renamed' }>;
@@ -536,7 +547,7 @@ const findPlaces = async (
   const fresh = freshName(name, sources);
   const isWord = ({ file, start }: Place): boolean => {
     const code = sources.get(file)?.code ?? '';
-    return !isInPackage(file) && wordsIn(code, name).includes(start);
+    return !isInPackage(file) && findWords(code, name).includes(start);
   };
   let places: Places = [
     target.declared,
@@ -635,7 +646,7 @@ const notLoadedWith = (
         !loaded.has(file) &&
         !isInPackage(file) &&
         !isManifest(file) &&
-        wordsIn(code, name).length > 0,
+        findWords(code, name).length > 0,
     )
     .map(([file]) => file);
 };
@@ -708,15 +719,15 @@ export const renameSymbol = async (
   newName: string,
   {
     selected,
-    uses,
+    findUses,
     sources,
     table,
     compiler,
   }: {
     /** The word that the user wants to rename. */
     readonly selected: Place;
-    /** Places that seem to use the target. The compiler corrects them. */
-    readonly uses: readonly Place[];
+    /** Asked only when nothing else speaks against the new name. */
+    readonly findUses: () => Promise<Uses | undefined>;
     readonly sources: Sources;
     readonly table: SymbolTable;
     readonly compiler: RenameCompiler;
@@ -738,7 +749,11 @@ export const renameSymbol = async (
   if (before._tag === 'Cancelled') return before;
   if (before._tag === 'Failed') return refuse(before.message);
 
-  const proven = await findPlaces(target, uses, sources, compiler);
+  const uses = await findUses();
+  if (!uses) return { _tag: 'Cancelled' };
+  const unsettled = whyUnsettled(target, uses, sources);
+  if (unsettled !== undefined) return refuse(unsettled);
+  const proven = await findPlaces(target, uses.used, sources, compiler);
   if (proven._tag !== 'Proven') return proven;
   // Otherwise the lookup took the word for something else with its name.
   if (!hasPlace(proven.places, selected)) return refuse(notSelected(target));
@@ -942,18 +957,6 @@ const createCompiler = (
   };
 };
 
-/**
- * What Find references must provide: the places that use what stands at a
- * position, each exactly as long as the name. The declaration may be among
- * them. The list need not be complete, because the compiler finds the rest,
- * but every missing place can cost one more check.
- */
-export type FindUses = (
-  document: TextDocument,
-  position: Position,
-  token: CancellationToken,
-) => Promise<readonly Location[] | undefined>;
-
 export type RenameParts = {
   readonly session: BloodSession;
   /** Holds the private copies. */
@@ -975,10 +978,11 @@ export const registerRename = ({
   lookup,
   findUses,
   isOffered,
-}: RenameParts): Disposable => {
+}: RenameParts): { readonly dispose: () => Promise<void> } => {
+  const lifetime = new AbortController();
   const mirrors = new Map<string, Mirror>();
   const folderOf = (root: string): string =>
-    databaseFolder(join(storage.fsPath, 'rename'), root, 'names');
+    databaseFolder(storage.fsPath, root, 'rename');
   const mirrorOf = (root: string): Mirror => {
     const mirror =
       mirrors.get(root) ?? createMirror(root, join(folderOf(root), 'project'));
@@ -1032,10 +1036,11 @@ export const registerRename = ({
     const file = relative(root, document.uri.fsPath);
     const text = sources.get(file)?.text ?? '';
     const selected = { file, start: offsetIn(text, word.start) };
-    return { root, table, sources, selected, target: asTarget(found, root) };
+    const target = asTarget(found, root);
+    return { context, found, root, table, sources, selected, target };
   };
 
-  return languages.registerRenameProvider(
+  const provider = languages.registerRenameProvider(
     { language: 'blood', scheme: 'file' },
     {
       prepareRename: async (document, position, token) => {
@@ -1053,37 +1058,40 @@ export const registerRename = ({
         const asked = await targetAt(document, position, token);
         if (token.isCancellationRequested) return undefined;
         if (!asked) throw new Error(UNKNOWN);
-        const { root, table, sources, selected, target } = asked;
-        const locations = await findUses(document, position, token);
-        if (token.isCancellationRequested) return undefined;
-
-        const uses = (locations ?? []).map(({ uri, range }) => {
-          const file = relative(root, uri.fsPath);
-          const text = sources.get(file)?.text ?? '';
-          return { file, start: offsetIn(text, range.start) };
-        });
+        const { context, found, root, table, sources, selected, target } =
+          asked;
         const controller = new AbortController();
         const listener = token.onCancellationRequested(() =>
           controller.abort(),
         );
+        const signal = AbortSignal.any([controller.signal, lifetime.signal]);
         try {
           const compiler = createCompiler(
             session,
             mirrorOf(root),
             join(folderOf(root), 'store'),
             sources,
-            controller.signal,
+            signal,
           );
           const result = await inTurn(root, () =>
             renameSymbol(target, newName, {
               selected,
-              uses,
+              findUses: async () => {
+                const uses = await findUses(context, found, token);
+                // A search that was stopped leaves its places open.
+                if (signal.aborted) return undefined;
+                return {
+                  used: [...(uses?.used ?? [])],
+                  open: [...(uses?.open ?? [])],
+                  isFinished: uses?.isFinished ?? false,
+                };
+              },
               sources,
               table,
               compiler,
             }),
           );
-          if (result._tag === 'Cancelled') return undefined;
+          if (result._tag === 'Cancelled' || signal.aborted) return undefined;
           if (result._tag === 'Refused') throw new Error(result.reason);
 
           const current = await readSources(root);
@@ -1106,6 +1114,16 @@ export const registerRename = ({
       },
     },
   );
+
+  return {
+    // A copy of the sources must not stay behind.
+    dispose: async () => {
+      provider.dispose();
+      lifetime.abort();
+      await Promise.all(turns.values());
+      await Promise.all([...mirrors.values()].map(({ remove }) => remove()));
+    },
+  };
 };
 
 const asTarget = (

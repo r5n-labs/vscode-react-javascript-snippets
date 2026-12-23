@@ -21,6 +21,7 @@ import {
   type TextDocument,
 } from 'vscode';
 
+import { codeOf } from './errorReference';
 import {
   findMembers,
   findPackages,
@@ -788,7 +789,9 @@ export const registerManifestFixes = (
           const errors = diagnostics.filter(
             ({ source }) => source === ERROR_SOURCE,
           );
-          const unbound = errors.filter(({ code }) => code === 'unbound_name');
+          const unbound = errors.filter(
+            (error) => codeOf(error) === 'unbound_name',
+          );
           return [
             ...(errors.length > unbound.length
               ? await repairsFor(document, errors)

@@ -12,6 +12,7 @@ import {
   type TextDocument,
 } from 'vscode';
 
+import { explainNumber } from './generate';
 import { explain, narrow, UNNECESSARY } from './problems';
 import { toUtf16Column } from './testResults';
 import { readSource, type Source } from './typedHoles';
@@ -57,7 +58,23 @@ const improve = (
     return new Range(document.positionAt(start), document.positionAt(end));
   })();
 
-  const improved = new Diagnostic(range, message, diagnostic.severity);
+  const number =
+    document &&
+    source &&
+    explainNumber(source, {
+      code,
+      message,
+      range: {
+        start: document.offsetAt(range.start),
+        end: document.offsetAt(range.end),
+      },
+    });
+
+  const improved = new Diagnostic(
+    range,
+    number ?? message,
+    diagnostic.severity,
+  );
   improved.source = diagnostic.source ?? ERROR_SOURCE;
   if (diagnostic.code !== undefined) improved.code = diagnostic.code;
   improved.tags = [

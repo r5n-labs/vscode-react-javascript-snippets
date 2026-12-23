@@ -12,7 +12,6 @@ import {
   CodeAction,
   CodeActionKind,
   commands,
-  Disposable,
   languages,
   Position,
   ProgressLocation,
@@ -25,6 +24,7 @@ import {
   type TextDocument,
 } from 'vscode';
 
+import { codeOf } from './errorReference';
 import { createMirror, type Mirror, type MirroredFile } from './mirror';
 import type { ProcessResult } from './process';
 import { ERROR_SOURCE } from './serverDiagnostics';
@@ -793,6 +793,7 @@ const passOnInCopy = async (
     read,
     onProgress,
     check: async (changed) => {
+      if (signal.aborted) return { _tag: 'Cancelled' };
       await mirror.update(new Map([...unsaved, ...changed]));
       const answer = await session.run(
         mirror.folder,
@@ -946,11 +947,11 @@ const signalOf = (token: CancellationToken): AbortSignal => {
 export const registerPropagation = (
   session: BloodSession,
   folderFor: (root: string) => string,
-): Disposable => {
+): { readonly dispose: () => Promise<void> } => {
   const { output } = session;
   const lifetime = new AbortController();
   const mirrors = new Map<string, Mirror>();
-  let isRunning = false;
+  let running: Promise<WorkspaceEdit | undefined> | undefined;
 
   /** Does all the work before the review, which is the edit it returns. */
   const prepare = async (
@@ -964,6 +965,7 @@ export const registerPropagation = (
       );
       return undefined;
     }
+    if (lifetime.signal.aborted) return undefined;
     const folder = folderFor(root);
     const mirror =
       mirrors.get(root) ?? createMirror(root, join(folder, 'project'));
@@ -982,7 +984,9 @@ export const registerPropagation = (
             progress.report({ message: `functions to change: ${functions}` }),
         ),
     );
-    if (result._tag === 'Cancelled') return undefined;
+    if (result._tag === 'Cancelled' || lifetime.signal.aborted) {
+      return undefined;
+    }
     if (result._tag === 'Failed') {
       void window.showWarningMessage(`Nothing was changed: ${result.reason}.`);
       return undefined;
@@ -1009,17 +1013,19 @@ export const registerPropagation = (
   const command = commands.registerCommand(
     COMMAND,
     async (uri: Uri, offer: Offer) => {
-      if (isRunning) {
+      if (lifetime.signal.aborted) return;
+      if (running) {
         void window.showInformationMessage(
           'Blood Lang Tools is still passing on other names.',
         );
         return;
       }
-      isRunning = true;
       try {
-        const edit = await prepare(uri, offer).finally(() => {
-          isRunning = false;
+        running = prepare(uri, offer).finally(() => {
+          running = undefined;
         });
+        const edit = await running;
+        if (lifetime.signal.aborted) return;
         // A review can stay open for long, and must not block the next start.
         if (edit) await workspace.applyEdit(edit, { isRefactoring: true });
       } catch (error) {
@@ -1052,8 +1058,8 @@ export const registerPropagation = (
         const source = readSource(document.getText());
         const fixes = diagnostics.flatMap((diagnostic) => {
           if (diagnostic.source !== ERROR_SOURCE) return [];
-          const { code, message } = diagnostic;
-          const missing = readMissing(String(code ?? ''), message);
+          const { message } = diagnostic;
+          const missing = readMissing(codeOf(diagnostic), message);
           const offset = document.offsetAt(diagnostic.range.start);
           if (!missing || missing.isInTry || !canChangeAt(source, offset)) {
             return [];
@@ -1088,9 +1094,14 @@ export const registerPropagation = (
     },
   );
 
-  return Disposable.from(
-    command,
-    actions,
-    new Disposable(() => lifetime.abort()),
-  );
+  return {
+    // A copy of the sources must not stay behind.
+    dispose: async () => {
+      command.dispose();
+      actions.dispose();
+      lifetime.abort();
+      await running?.catch(() => undefined);
+      await Promise.all([...mirrors.values()].map(({ remove }) => remove()));
+    },
+  };
 };

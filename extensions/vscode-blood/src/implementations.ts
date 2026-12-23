@@ -3,22 +3,20 @@ import { join } from 'node:path';
 import {
   Disposable,
   languages,
-  Location,
-  Range as EditorRange,
   Uri,
   type CancellationToken,
+  type Location,
   type TextDocument,
 } from 'vscode';
 
 import {
-  canBeLocal,
+  locationIn,
   locationOf,
-  pathStart,
-  wordAt,
   type Found,
   type NameContext,
   type NameLookup,
 } from './nameLookup';
+import { canBeLocal, pathStart, wordAt } from './nameText';
 import { STANDARD_SCHEME, standardUri } from './standardFiles';
 import type { StandardLibrary } from './standardLibrary';
 import {
@@ -257,19 +255,6 @@ const contractOf = ({
   return { name: symbol.name, operation: { name: member.name, hasDefault } };
 };
 
-const locate = (
-  uri: Uri,
-  { text }: Source,
-  { start, end }: Range,
-): Location => {
-  const line = text.slice(0, start).split('\n').length - 1;
-  const column = start - (text.lastIndexOf('\n', start - 1) + 1);
-  return new Location(
-    uri,
-    new EditorRange(line, column, line, column + end - start),
-  );
-};
-
 /** Files of the library that can implement something with this name. */
 const candidates = (symbols: SymbolTable, name: string): string[] => {
   const word = new RegExp(`\\b${lastPart(name)}\\b`);
@@ -348,7 +333,7 @@ export const registerImplementations = (
       const source = project?.sourceOf(file);
       return source
         ? implementationsIn(source, contract, table).map((range) =>
-            locate(Uri.file(join(root, file)), source, range),
+            locationIn(Uri.file(join(root, file)), source, range),
           )
         : [];
     });
@@ -370,7 +355,7 @@ export const registerImplementations = (
       if (text === undefined || token.isCancellationRequested) return [];
       const source = readSource(text);
       return implementationsIn(source, contract, symbols).map((range) =>
-        locate(standardUri(version, file), source, range),
+        locationIn(standardUri(version, file), source, range),
       );
     });
   };

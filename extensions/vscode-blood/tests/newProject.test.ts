@@ -126,6 +126,7 @@ const register = (): void => {
     findCompiler: () =>
       Promise.resolve({
         _tag: 'Found',
+        rejected: [],
         binary: { path: compiler, version: '0.0.20' },
       }),
     memory: {

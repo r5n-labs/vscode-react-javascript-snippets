@@ -1,5 +1,6 @@
 import {
   commands,
+  Disposable,
   env,
   extensions,
   Uri,
@@ -19,15 +20,26 @@ import {
   type RejectedBinary,
 } from './binary';
 import { CONFIGURATION_SECTION, readSettings, type Settings } from './config';
+import { registerDebugging } from './debugging';
+import {
+  linkCodes,
+  loadErrorReference,
+  registerDocs,
+  type ErrorReference,
+} from './errorReference';
 import { registerLanguageHelp, type LanguageHelp } from './language';
 import { registerLint } from './lint';
+import { registerNewFiles } from './newFiles';
+import { registerNewProject } from './newProject';
+import { registerReachingTests } from './reachingTests';
+import { registerRunButton } from './runButton';
 import { registerServers, type ServerRegistration } from './server';
 import { improveDiagnostics } from './serverDiagnostics';
 import type { ServerOffers, ServerPlaced } from './serverHooks';
 import { describeRejected, describeState } from './serverMessages';
 import { createSession } from './session';
 import { createStatusItem, type StatusItem } from './statusItem';
-import { registerTasks } from './tasks';
+import { readEntry, registerTasks, resolveTask } from './tasks';
 import { runInTerminal } from './terminal';
 import { registerTesting } from './testing';
 
@@ -49,10 +61,19 @@ const OVERLAPPING_EXTENSIONS = [
 
 type Feature = { readonly dispose: () => unknown };
 
-type FeatureName = 'tasks' | 'help' | 'servers' | 'testing' | 'lint';
+type FeatureName =
+  | 'tasks'
+  | 'run'
+  | 'debugging'
+  | 'help'
+  | 'servers'
+  | 'testing'
+  | 'lint';
 
 const ALL_FEATURES: readonly FeatureName[] = [
   'tasks',
+  'run',
+  'debugging',
   'help',
   'servers',
   'testing',
@@ -168,6 +189,7 @@ const reportOverlappingExtensions = async (
 /** Everything that works with one compiler. Each feature can start alone. */
 const createFeatures = (
   binary: BloodBinary,
+  reference: ErrorReference,
   context: ExtensionContext,
   output: LogOutputChannel,
   status: StatusItem,
@@ -186,8 +208,18 @@ const createFeatures = (
     registerServers(session, storage, {
       hover: async (...request) => help?.hover(...request),
       definition: async (...request) => help?.definition(...request),
-      diagnostics: improveDiagnostics,
+      diagnostics: (...report) =>
+        linkCodes(reference, improveDiagnostics(...report)),
+      warning: (...problem) => help?.warning(...problem),
     });
+
+  const startTesting = (): Feature => {
+    const testing = registerTesting(session);
+    return Disposable.from(
+      testing,
+      registerReachingTests(session, testing.runByName),
+    );
+  };
 
   const start = (
     name: FeatureName,
@@ -196,6 +228,13 @@ const createFeatures = (
     switch (name) {
       case 'tasks':
         return registerTasks(session);
+      case 'run':
+        return registerRunButton(session, {
+          readEntry,
+          resolveTask: (task) => resolveTask(session, task),
+        });
+      case 'debugging':
+        return registerDebugging(session, storage, context.globalState);
       case 'help':
         help = registerLanguageHelp(session, context, settings, {
           offers,
@@ -211,7 +250,7 @@ const createFeatures = (
         }
         return servers;
       case 'testing':
-        return settings.testingEnabled ? registerTesting(session) : undefined;
+        return settings.testingEnabled ? startTesting() : undefined;
       case 'lint':
         return settings.lintOnSave ? registerLint(session, storage) : undefined;
     }
@@ -239,6 +278,9 @@ const createFeatures = (
   };
 };
 
+const findCompiler = (): Promise<BinaryLookup> =>
+  findBinary(readSettings().binaryPath);
+
 let stopFeatures: () => Promise<void> = () => Promise.resolve();
 
 export const activate = async (context: ExtensionContext): Promise<void> => {
@@ -264,6 +306,12 @@ export const activate = async (context: ExtensionContext): Promise<void> => {
     const { binaryPath } = readSettings();
     installed = await installedFiles(binaryPath);
     const lookup = await findBinary(binaryPath);
+    // Completes the first step of the walkthrough.
+    void commands.executeCommand(
+      'setContext',
+      'bloodTools.compilerFound',
+      lookup._tag === 'Found',
+    );
     if (lookup._tag !== 'Found') {
       reportUnavailable(lookup, isAsked);
       return;
@@ -273,7 +321,8 @@ export const activate = async (context: ExtensionContext): Promise<void> => {
     }
     const { binary } = lookup;
     output.info(`Using blood ${binary.version} at ${binary.path}`);
-    features = createFeatures(binary, context, output, status);
+    const reference = await loadErrorReference(binary);
+    features = createFeatures(binary, reference, context, output, status);
     await features.restart(ALL_FEATURES);
   };
 
@@ -328,6 +377,10 @@ export const activate = async (context: ExtensionContext): Promise<void> => {
     status,
     commands.registerCommand('bloodTools.restart', restartServers),
     commands.registerCommand('bloodTools.showOutput', () => output.show()),
+    // These are there without a compiler too, and say what is missing.
+    registerNewProject({ findCompiler, memory: context.globalState, output }),
+    registerDocs(findCompiler),
+    registerNewFiles(),
     workspace.onDidGrantWorkspaceTrust(() => enqueue(() => restartAll(false))),
     // Blood is installed and updated outside of the editor or in its terminal.
     window.onDidChangeWindowState(({ focused }) => {

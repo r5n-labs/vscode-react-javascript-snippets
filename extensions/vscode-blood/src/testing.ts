@@ -24,6 +24,7 @@ import {
 } from 'vscode';
 
 import { readSettings } from './config';
+import type { RunTestsByName } from './reachingTests';
 import type { BloodSession } from './session';
 import { isOwnSource, listBloodFiles } from './sources';
 import {
@@ -63,6 +64,12 @@ const LISTING_DELAY_MS = 400;
 const TYPING_DELAY_MS = 200;
 /** Longer work without a pause would be felt in the whole editor. */
 const MAX_BLOCK_MS = 20;
+
+export type TestingRegistration = {
+  /** Runs tests of one project; returns the names that are not in the tree. */
+  readonly runByName: RunTestsByName;
+  readonly dispose: () => void;
+};
 
 type Coalesced = {
   /** Runs the action after this call, even if it is running now. */
@@ -283,7 +290,7 @@ const actionsFor = ({
  * Shows the tests of every Blood project in the Test Explorer. The tree is
  * project > file > test; a single project is left out of it.
  */
-export const registerTesting = (session: BloodSession): Disposable => {
+export const registerTesting = (session: BloodSession): TestingRegistration => {
   const { output } = session;
   const controller = tests.createTestController('bloodTools', 'Blood Tests');
   const lifetime = new AbortController();
@@ -928,6 +935,26 @@ export const registerTesting = (session: BloodSession): Disposable => {
     }
   };
 
+  const runByName: RunTestsByName = async (root, names) => {
+    if (lifetime.signal.aborted) return [];
+    const project = addProject(root);
+    const findItems = (): ReadonlyMap<string, TestItem> =>
+      new Map(
+        [...project.files.values()].flatMap(({ children }) => [...children]),
+      );
+    let items = findItems();
+    // A save just before this can have added tests.
+    if (names.some((name) => !items.has(name))) {
+      await project.listing.rerun();
+      items = findItems();
+    }
+    const known = names.flatMap((name) => items.get(name) ?? []);
+    if (known.length > 0) {
+      await runTests(new TestRunRequest(known), undefined, PLAIN_RUN);
+    }
+    return names.filter((name) => !items.has(name));
+  };
+
   for (const { label, needs } of testModes(readSettings())) {
     controller.createRunProfile(
       label,
@@ -1112,7 +1139,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
     background(showDocument(document));
   }
 
-  return Disposable.from(
+  const subscriptions = Disposable.from(
     actions,
     watcher,
     watcher.onDidCreate(checkCreated),
@@ -1142,4 +1169,5 @@ export const registerTesting = (session: BloodSession): Disposable => {
       },
     },
   );
+  return { runByName, dispose: () => subscriptions.dispose() };
 };

@@ -10,7 +10,6 @@ import {
 import {
   explain,
   focusLint,
-  lockCommand,
   narrow,
   parseCheckErrors,
   parseManifestError,
@@ -659,5 +658,6 @@ test.each<[string, object, 'lock' | 'fetch' | undefined]>([
     file === 'package.blood' ? MANIFEST : undefined,
   );
   expect(error).toMatchObject(place);
-  expect(lockCommand(error?.message ?? '')).toBe(command);
+  // The quick fix reads the command from the message.
+  expect(/`blood pkg (\w+)`/.exec(error?.message ?? '')?.[1]).toBe(command);
 });

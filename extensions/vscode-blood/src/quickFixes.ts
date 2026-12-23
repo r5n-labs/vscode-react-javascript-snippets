@@ -9,7 +9,10 @@ import {
   type TextDocument,
 } from 'vscode';
 
+import { codeOf } from './errorReference';
 import { fixesForError, type Fix } from './fixes';
+import { generateFixes, knownNames } from './generate';
+import type { NameLookup } from './nameLookup';
 import { ERROR_SOURCE, originalRange } from './serverDiagnostics';
 import type { ServerOffers } from './serverHooks';
 import { readSource } from './typedHoles';
@@ -43,18 +46,21 @@ export const toAction = (
 };
 
 /** Quick fixes for compiler errors. Those for lint findings are in `lint.ts`. */
-export const registerQuickFixes = (offers: ServerOffers): Disposable =>
+export const registerQuickFixes = (
+  offers: ServerOffers,
+  lookup: NameLookup,
+): Disposable =>
   languages.registerCodeActionsProvider(
     { language: 'blood', scheme: 'file' },
     {
-      provideCodeActions: (document, _range, { diagnostics }) => {
+      provideCodeActions: async (document, _range, { diagnostics }, token) => {
         const errors = diagnostics.filter(
           ({ source }) => source === ERROR_SOURCE,
         );
         if (errors.length === 0) return [];
         if (offers(document, 'codeActionProvider')) return [];
         const source = readSource(document.getText());
-        return errors.flatMap((diagnostic) => {
+        const actions = errors.map(async (diagnostic) => {
           const original = originalRange(diagnostic, document);
           if (!original) return [];
           const range = {
@@ -67,14 +73,22 @@ export const registerQuickFixes = (offers: ServerOffers): Disposable =>
                 location.uri.toString() === document.uri.toString(),
             )
             .map(({ location }) => document.offsetAt(location.range.start));
-          return fixesForError(source, {
-            code: String(diagnostic.code ?? ''),
+          const error = {
+            code: codeOf(diagnostic),
             message: diagnostic.message,
             range,
             namespace: namespaceAt(source.code, range.start),
             related,
-          }).map((fix) => toAction(document, diagnostic, fix));
+          };
+          const fixes = [
+            ...fixesForError(source, error),
+            ...(await generateFixes(source, error, () =>
+              knownNames(lookup, document, token),
+            )),
+          ];
+          return fixes.map((fix) => toAction(document, diagnostic, fix));
         });
+        return (await Promise.all(actions)).flat();
       },
     },
     { providedCodeActionKinds: [CodeActionKind.QuickFix] },

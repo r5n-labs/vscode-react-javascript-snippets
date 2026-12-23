@@ -1,9 +1,10 @@
 {
   "name": "blood-tools",
   "displayName": "Blood Lang Tools",
-  "version": "0.2.0",
-  "description": "Unofficial Blood language support: errors with quick fixes, types, completion, navigation, tests with simulation, lint and snippets for .blood files.",
+  "version": "0.3.0",
+  "description": "Unofficial Blood language support: errors with quick fixes, types, completion, navigation, rename, debugging, tests with simulation, lint and snippets for .blood files.",
   "categories": [
+    "Debuggers",
     "Linters",
     "Programming Languages",
     "Snippets",
@@ -13,6 +14,7 @@
   "keywords": [
     "blood",
     "blood-lang",
+    "debugger",
     "language server",
     "lsp",
     "syntax highlighting",
@@ -69,6 +71,16 @@
         "language": "blood",
         "scopeName": "source.blood",
         "path": "./syntaxes/blood.tmLanguage.json"
+      },
+      {
+        "scopeName": "markdown.blood.codeblock",
+        "path": "./syntaxes/blood-markdown.json",
+        "injectTo": [
+          "text.html.markdown"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.block.blood": "blood"
+        }
       }
     ],
     "themes": [
@@ -95,6 +107,32 @@
         "command": "bloodTools.showOutput",
         "title": "Show Output",
         "category": "Blood Lang Tools"
+      },
+      {
+        "command": "bloodTools.newProject",
+        "title": "New Project",
+        "category": "Blood Lang Tools"
+      },
+      {
+        "command": "bloodTools.openGuide",
+        "title": "Open Guide",
+        "category": "Blood Lang Tools"
+      },
+      {
+        "command": "bloodTools.explainError",
+        "title": "Explain Error Code",
+        "category": "Blood Lang Tools"
+      },
+      {
+        "command": "bloodTools.run",
+        "title": "Run",
+        "category": "Blood",
+        "icon": "$(play)"
+      },
+      {
+        "command": "bloodTools.test.runReaching",
+        "title": "Run Tests That Reach This",
+        "category": "Blood"
       },
       {
         "command": "bloodTools.test.replay",
@@ -130,6 +168,14 @@
     "menus": {
       "commandPalette": [
         {
+          "command": "bloodTools.run",
+          "when": "editorLangId == blood && bloodTools.runnableFiles"
+        },
+        {
+          "command": "bloodTools.test.runReaching",
+          "when": "editorLangId == blood && bloodTools.canRunReachingTests"
+        },
+        {
           "command": "bloodTools.test.replay",
           "when": "false"
         },
@@ -148,6 +194,20 @@
         {
           "command": "bloodTools.test.updateSnapshot",
           "when": "false"
+        }
+      ],
+      "editor/title/run": [
+        {
+          "command": "bloodTools.run",
+          "when": "resourceLangId == blood && resourcePath in bloodTools.runnableFiles",
+          "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "bloodTools.test.runReaching",
+          "when": "editorLangId == blood && resourceScheme == file && bloodTools.canRunReachingTests",
+          "group": "1_blood"
         }
       ],
       "testing/message/context": [
@@ -246,6 +306,137 @@
         }
       }
     },
+    "walkthroughs": [
+      {
+        "id": "bloodTools.start",
+        "title": "Get Started with Blood",
+        "description": "Install Blood, create a project, and run it and its tests.",
+        "steps": [
+          {
+            "id": "install",
+            "title": "Install Blood",
+            "description": "The extension uses the Blood compiler on your computer.\n[Installation Guide](https://github.com/anomalyco/blood#get-started)\nAfter the installation, let the extension look for it.\n[Look for Blood Again](command:bloodTools.restart)",
+            "media": {
+              "markdown": "walkthrough/install.md"
+            },
+            "completionEvents": [
+              "onContext:bloodTools.compilerFound"
+            ]
+          },
+          {
+            "id": "create",
+            "title": "Create a project",
+            "description": "Choose a package, a library or a workspace, and a folder for it.\n[New Project](command:bloodTools.newProject)",
+            "media": {
+              "markdown": "walkthrough/create.md"
+            },
+            "completionEvents": [
+              "onCommand:bloodTools.newProject"
+            ]
+          },
+          {
+            "id": "run",
+            "title": "Run the program",
+            "description": "Run the main function of your package as a task.\n[Run Task](command:workbench.action.tasks.runTask)",
+            "media": {
+              "markdown": "walkthrough/run.md"
+            },
+            "completionEvents": [
+              "onCommand:workbench.action.tasks.runTask"
+            ]
+          },
+          {
+            "id": "test",
+            "title": "Run the tests",
+            "description": "The new project has a test already.\n[Run All Tests](command:testing.runAll)",
+            "media": {
+              "markdown": "walkthrough/test.md"
+            },
+            "completionEvents": [
+              "onContext:testing.hasAnyResults"
+            ]
+          },
+          {
+            "id": "learn",
+            "title": "Learn more",
+            "description": "The guide of your Blood version explains the language.\n[Open Guide](command:bloodTools.openGuide)",
+            "media": {
+              "markdown": "walkthrough/learn.md"
+            },
+            "completionEvents": [
+              "onCommand:bloodTools.openGuide"
+            ]
+          }
+        ]
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "blood"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "blood",
+        "label": "Blood",
+        "languages": [
+          "blood"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "entry": {
+                "type": "string",
+                "description": "Full name of the main function, such as app.main. When empty, the main function of the open file or the entry of package.blood is used."
+              },
+              "root": {
+                "type": "string",
+                "description": "Folder of the package. Relative paths start at the workspace folder."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "Arguments of the program."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "default": {},
+                "description": "Environment variables to add for the program."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Folder in which the program runs. The default is the folder of the package."
+              }
+            }
+          }
+        },
+        "configurationSnippets": [
+          {
+            "label": "Blood: Debug program",
+            "description": "Build a Blood program and run it in the debugger",
+            "body": {
+              "type": "blood",
+              "request": "launch",
+              "name": "Debug ${1:app.main}",
+              "entry": "${1:app.main}",
+              "root": "^\"\\${workspaceFolder}\""
+            }
+          }
+        ]
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": "blood-lint.json",
+        "url": "./schemas/blood-lint.schema.json"
+      }
+    ],
     "problemPatterns": [
       {
         "name": "blood",
@@ -444,6 +635,8 @@
     ]
   },
   "activationEvents": [
+    "onDebugDynamicConfigurations:blood",
+    "onDebugResolve:blood",
     "onLanguage:blood",
     "onTaskType:blood",
     "workspaceContains:**/package.blood",

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -572,6 +573,7 @@ const passClockOn = async (root: string): Promise<void> => {
 
 describe('the command', () => {
   const folders: string[] = [];
+  let propagation: ReturnType<typeof registerPropagation> | undefined;
   afterEach(() => {
     applied.length = 0;
     messages.length = 0;
@@ -609,12 +611,28 @@ describe('the command', () => {
         return Promise.resolve({ _tag: 'Exited', code: 0, stdout, stderr: '' });
       },
     };
-    registerPropagation(session as unknown as BloodSession, () =>
+    propagation = registerPropagation(session as unknown as BloodSession, () =>
       join(folder, 'own'),
     );
     await passClockOn(root);
     return root;
   };
+
+  test('leaves no copy behind and starts nothing after its end', async () => {
+    let checks = 0;
+    let stopping: Promise<void> | undefined;
+    const root = await start(() => {
+      checks += 1;
+      stopping ??= propagation?.dispose();
+    });
+    await stopping;
+    const copy = join(root, '..', 'own', 'project');
+    expect(existsSync(copy)).toBe(false);
+    await passClockOn(root);
+    expect(checks).toBe(1);
+    expect(applied).toEqual([]);
+    expect(existsSync(copy)).toBe(false);
+  });
 
   test('offers one edit and writes nothing itself', async () => {
     const root = await start(() => {});

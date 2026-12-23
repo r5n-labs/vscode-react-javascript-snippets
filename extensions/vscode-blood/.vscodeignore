@@ -10,6 +10,9 @@
 !images/blood-file.svg
 !lib/index.js
 !lib/index.js.map
+!schemas/blood-lint.schema.json
 !snippets/blood.json
+!syntaxes/blood-markdown.json
 !syntaxes/blood.tmLanguage.json
 !themes/blood-dark.json
+!walkthrough/*.md

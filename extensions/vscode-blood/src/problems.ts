@@ -328,16 +328,8 @@ export const parseCheckErrors = (
     ];
   });
 
-/** An error that `blood pkg lock` or `blood pkg fetch` can repair. */
+/** An error in `package.lock`. Its message can name a command that helps. */
 export const LOCK_ERROR = 'package_lock';
-
-/** The command that the message of a `LOCK_ERROR` names. */
-export const lockCommand = (message: string): 'lock' | 'fetch' | undefined =>
-  /`blood pkg lock`/.test(message)
-    ? 'lock'
-    : /`blood pkg fetch`/.test(message)
-      ? 'fetch'
-      : undefined;
 
 /** Reads an error about dependencies, which has a file but no position. */
 const parseDependencyError = (
