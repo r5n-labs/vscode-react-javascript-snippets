@@ -16,3 +16,22 @@ export const findRegions = (text: string): Region[] => {
     return start === undefined ? [] : [{ start, end: index }];
   });
 };
+
+/**
+ * Adds the regions to the folding ranges of the server, which does not know
+ * the markers. VS Code ignores them as soon as a server supplies ranges, and
+ * keeps only one range per start line. A marker with a comment below it also
+ * starts a comment range for the server, so that one makes way for the region.
+ */
+export const addRegions = <Range extends Region>(
+  text: string,
+  ranges: readonly Range[],
+  toRange: (region: Region) => Range,
+): Range[] => {
+  const regions = findRegions(text);
+  const starts = new Set(regions.map(({ start }) => start));
+  return [
+    ...ranges.filter(({ start }) => !starts.has(start)),
+    ...regions.map(toRange),
+  ];
+};
