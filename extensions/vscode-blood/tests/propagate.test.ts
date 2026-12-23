@@ -15,11 +15,20 @@ import type { Uri, WorkspaceEdit } from 'vscode';
 import type { ProcessResult } from '../src/process';
 import type { BloodSession } from '../src/session';
 
-type Edit = { file: string; offset: number; text: string; confirm: boolean };
+/** `at` is the zero-based line and character. */
+type Edit = {
+  file: string;
+  at: readonly [number, number];
+  text: string;
+  confirm: boolean;
+};
+type At = { line: number; character: number };
 type Offer = { title: string; names: string[] };
 
 const applied: Edit[][] = [];
 const messages: string[] = [];
+/** What VS Code answers to an edit, which can be a review that stays open. */
+const review: { answer: Promise<boolean> } = { answer: Promise.resolve(true) };
 const registered: {
   passOn?: (uri: Uri, offer: Offer) => Promise<void>;
 } = {};
@@ -29,11 +38,10 @@ const say = (message: string): Promise<undefined> => {
   return Promise.resolve(undefined);
 };
 
-/** Positions are offsets here, which the module never looks into. */
+/** VS Code gives all lines of a document the same end. */
 const openDocument = (uri: { fsPath: string }) => ({
   uri,
-  getText: () => readFileSync(uri.fsPath, 'utf8'),
-  positionAt: (offset: number) => offset,
+  getText: () => readFileSync(uri.fsPath, 'utf8').replaceAll('\r\n', '\n'),
 });
 
 mock.module('vscode', () => {
@@ -44,15 +52,20 @@ mock.module('vscode', () => {
     }
     insert(
       uri: { fsPath: string },
-      offset: number,
+      { line, character }: At,
       text: string,
       { needsConfirmation: confirm }: { needsConfirmation: boolean },
     ): void {
-      this.edits.push({ file: uri.fsPath, offset, text, confirm });
+      this.edits.push({
+        file: uri.fsPath,
+        at: [line, character],
+        text,
+        confirm,
+      });
     }
     replace(
       uri: { fsPath: string },
-      range: { start: number },
+      range: { start: At },
       text: string,
       metadata: { needsConfirmation: boolean },
     ): void {
@@ -60,7 +73,13 @@ mock.module('vscode', () => {
     }
   }
   class Range {
-    constructor(readonly start: number) {}
+    constructor(readonly start: At) {}
+  }
+  class Position {
+    constructor(
+      readonly line: number,
+      readonly character: number,
+    ) {}
   }
   class Disposable {
     static readonly from = (): Disposable => new Disposable();
@@ -75,7 +94,7 @@ mock.module('vscode', () => {
     DiagnosticTag: {},
     Disposable,
     Location: Unused,
-    Position: Unused,
+    Position,
     ProgressLocation: {},
     Range,
     Uri: { file: (fsPath: string) => ({ fsPath }) },
@@ -106,7 +125,7 @@ mock.module('vscode', () => {
         Promise.resolve(openDocument(uri)),
       applyEdit: (edit: WorkspaceEdit) => {
         applied.push((edit as unknown as FakeEdit).edits);
-        return Promise.resolve(true);
+        return review.answer;
       },
     },
   };
@@ -120,6 +139,7 @@ const {
   passOn,
   readMissing,
   registerPropagation,
+  summarise,
 } = await import('../src/propagate');
 const { readSource } = await import('../src/typedHoles');
 type Report = NonNullable<ReturnType<typeof parseReport>>;
@@ -236,7 +256,7 @@ const afterCall = (code: string, callee: string): string | undefined => {
 
 describe('passOn', () => {
   test('passes a service on through several levels and files', async () => {
-    const { changed, functions, stops, isClean } = await passOnIn(
+    const { changed, functions, stops, hasOtherErrors } = await passOnIn(
       {
         'leaf.blood':
           'namespace app\nfn leaf() -> u64 needs { std.sys.Clock } { 1 }',
@@ -254,7 +274,7 @@ describe('passOn', () => {
     });
     expect(functions.toSorted()).toEqual(['app.a', 'app.b', 'app.c']);
     expect(stops).toEqual([]);
-    expect(isClean).toBe(true);
+    expect(hasOtherErrors).toBe(false);
   });
 
   test('marks every call that can fail now', async () => {
@@ -315,13 +335,14 @@ describe('passOn', () => {
         file: 'a.blood',
         line: 2,
         name: 'app.bad',
-        reason: expect.stringContaining('linear value `h`'),
+        reason:
+          'after the change Blood reports here: linear value `h` must be consumed',
       },
     ]);
   });
 
   test('leaves errors about other names alone', async () => {
-    const { changed, stops, isClean } = await passOnIn(
+    const { changed, stops, hasOtherErrors } = await passOnIn(
       {
         'a.blood':
           'namespace app\nfn leaf() -> u64 fails { Oops } { 1 }\nfn a() -> u64 { leaf() }',
@@ -330,7 +351,62 @@ describe('passOn', () => {
     );
     expect(changed).toEqual({});
     expect(stops).toEqual([]);
-    expect(isClean).toBe(false);
+    expect(hasOtherErrors).toBe(true);
+  });
+
+  test('undoes a clause in which the name means something else', async () => {
+    const { changed, stops } = await passOnIn(
+      {
+        'a.blood':
+          'namespace app\nfn leaf() -> u64 fails { Oops } { 1 }\nfn bad() -> u64 { leaf() }\nfn top() -> u64 { bad() }',
+      },
+      ['app.Oops'],
+      (line) =>
+        line.startsWith('fn bad') && line.includes('leaf()?')
+          ? 'rejected unhandled_failure: `app.Oops` is not handled here — add `app.Oops` to this function'
+          : undefined,
+    );
+    expect(changed).toEqual({});
+    expect(stops).toMatchObject([
+      { name: 'app.bad', reason: expect.stringContaining('something else') },
+    ]);
+  });
+
+  test('finds the call that fails among methods of the same name', async () => {
+    const line = 'fn a(w: W) -> u64 { w.get().get().get() }';
+    const text = `namespace app\n${line}`;
+    const right = 'fn a(w: W) -> u64 fails { Oops } { w.get().get().get()? }';
+    const result = await passOn(['app.Oops'], {
+      read: () => Promise.resolve(text),
+      check: (texts) => {
+        const now = (texts.get('a.blood') ?? text).split('\n')[1] ?? '';
+        const [code, message] = now.includes('?')
+          ? ['type_mismatch', 'the operand of `?` is a call that can fail']
+          : [
+              'unhandled_failure',
+              '`app.B.get` raises `app.Oops`, which is not handled here',
+            ];
+        const column = now.indexOf('w.get');
+        const fault = { code, message, file: 'a.blood', line: 1, column };
+        return Promise.resolve({
+          _tag: 'Checked',
+          isLoaded: true,
+          faults: now === right ? [] : [fault],
+        });
+      },
+    });
+    if (result._tag !== 'PassedOn') throw new Error(result._tag);
+    expect(apply(text, result.inserts.get('a.blood') ?? [])).toEndWith(right);
+    expect(result.stops).toEqual([]);
+  });
+
+  test('says so when an error has an unknown form', async () => {
+    const { stops } = await passOnIn(
+      { 'a.blood': 'namespace app\nfn a() -> u64 { 1 }' },
+      ['app.Oops'],
+      () => 'something new',
+    );
+    expect(stops[0]?.reason).toContain('unknown form');
   });
 
   test('does nothing while a file cannot be read', async () => {
@@ -366,6 +442,52 @@ describe('passOn', () => {
       await signatureAfter('<T>(f: (T) -> u64 fails E) -> u64 fails E'),
     ).toBe('<T>(f: (T) -> u64 fails E) -> u64 needs { std.sys.Clock } fails E');
   });
+});
+
+/** The one error of an answer. */
+const readHeadline = (headline: string): unknown => {
+  const report = parseReport(
+    JSON.stringify({ ok: false, stage: 'check', diagnostics: [headline] }),
+  );
+  return report?._tag === 'Checked' ? report.faults[0] : report;
+};
+
+test('reads places in folders with parentheses', () => {
+  const place = { file: 'old (copy)/b.blood', line: 3, column: 0 };
+  expect(
+    readHeadline(
+      '[check] rejected invalid_call: no (such) call (app.up) at old (copy)/b.blood:4:1 (expr 0)',
+    ),
+  ).toEqual({ ...place, code: 'invalid_call', message: 'no (such) call' });
+  expect(
+    readHeadline(
+      '[load] rejected duplicate_definition: app.up (first declared at old (copy)/b.blood:3:1, duplicate at old (copy)/b.blood:4:1) (old (copy)/b.blood) at old (copy)/b.blood:4:1',
+    ),
+  ).toMatchObject({ ...place, message: expect.stringMatching(/4:1\)$/) });
+  expect(
+    readHeadline(
+      '[contract] rejected invalid_copy: field `x` holds text (P) (in old (copy)/b.blood:4:1)',
+    ),
+  ).toEqual({
+    ...place,
+    code: 'invalid_copy',
+    message: 'field `x` holds text',
+  });
+});
+
+test('does not call the work done while other errors can hide a caller', () => {
+  const nothing = { functions: [], stops: [] };
+  expect(summarise({ ...nothing, hasOtherErrors: false })).toContain(
+    'every caller has these names already',
+  );
+  expect(summarise({ ...nothing, hasOtherErrors: true })).toContain(
+    'other errors that can hide some',
+  );
+  expect(
+    summarise({ functions: ['app.a'], stops: [], hasOtherErrors: true }),
+  ).toBe(
+    'This changes 1 function. The project has other errors, which can hide more callers.',
+  );
 });
 
 test('reads what a function lacks', () => {
@@ -441,11 +563,19 @@ test('takes the names from the clauses at the cursor', () => {
   expect(at('n }')).toBeUndefined();
 });
 
+const passClockOn = async (root: string): Promise<void> => {
+  await registered.passOn?.({ fsPath: join(root, 'leaf.blood') } as Uri, {
+    title: 'Pass it on',
+    names: ['std.sys.Clock'],
+  });
+};
+
 describe('the command', () => {
   const folders: string[] = [];
   afterEach(() => {
     applied.length = 0;
     messages.length = 0;
+    review.answer = Promise.resolve(true);
     for (const folder of folders.splice(0)) {
       rmSync(folder, { recursive: true, force: true });
     }
@@ -454,13 +584,16 @@ describe('the command', () => {
   const leaf = 'namespace app\nfn leaf() -> u64 needs { std.sys.Clock } { 1 }';
   const caller = 'namespace app\nfn a() -> u64 { leaf() }';
 
-  const start = async (whileChecking: (root: string) => void) => {
+  const start = async (
+    whileChecking: (root: string) => void,
+    text = caller,
+  ) => {
     const folder = mkdtempSync(join(tmpdir(), 'blood-propagate-'));
     folders.push(folder);
     const root = join(folder, 'project');
     mkdirSync(root);
     writeFileSync(join(root, 'leaf.blood'), leaf);
-    writeFileSync(join(root, 'a.blood'), caller);
+    writeFileSync(join(root, 'a.blood'), text);
     const session = {
       output: { info: () => {}, error: () => {} },
       rootFor: () => Promise.resolve(root),
@@ -479,10 +612,7 @@ describe('the command', () => {
     registerPropagation(session as unknown as BloodSession, () =>
       join(folder, 'own'),
     );
-    await registered.passOn?.({ fsPath: join(root, 'leaf.blood') } as Uri, {
-      title: 'Pass it on',
-      names: ['std.sys.Clock'],
-    });
+    await passClockOn(root);
     return root;
   };
 
@@ -493,15 +623,33 @@ describe('the command', () => {
     expect(applied).toEqual([
       [
         // Opens the review, in which the real edit is ticked already.
-        { file, offset: 0, text: '', confirm: true },
+        { file, at: [0, 0], text: '', confirm: true },
         {
           file,
-          offset: caller.indexOf(' { leaf'),
+          at: [1, 'fn a() -> u64'.length],
           text: ' needs { std.sys.Clock }',
           confirm: false,
         },
       ],
     ]);
+  });
+
+  test('places the edit in a file with mixed line ends', async () => {
+    await start(() => {}, `// one\r\n// two\n${caller}`);
+    expect(applied[0]?.[1]?.at).toEqual([3, 'fn a() -> u64'.length]);
+  });
+
+  test('can start again while a review is open', async () => {
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    review.answer = promise;
+    const roots: string[] = [];
+    const first = start((root) => roots.push(root));
+    while (applied.length === 0) await Bun.sleep(1);
+    const second = passClockOn(roots[0] ?? '');
+    while (applied.length === 1 && messages.length < 2) await Bun.sleep(1);
+    resolve(true);
+    await Promise.all([first, second]);
+    expect(applied).toHaveLength(2);
   });
 
   test('refuses when any file changed in the meantime', async () => {
