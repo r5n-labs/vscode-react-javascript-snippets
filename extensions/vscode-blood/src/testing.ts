@@ -27,6 +27,7 @@ import { readSettings } from './config';
 import type { RunTestsByName } from './reachingTests';
 import type { BloodSession } from './session';
 import { isOwnSource, listBloodFiles } from './sources';
+import { createTestsOnSave, readCones, type Cones } from './testsOnSave';
 import {
   isProjectSource,
   LIST_TESTS_ARGS,
@@ -267,6 +268,18 @@ const findCurrent = (
     ? added[0]
     : added.find((item) => item.range?.start.line === range?.start.line);
 };
+
+/** A test that somebody chose, so that it is found after a new listing. */
+type Choice = {
+  readonly item: TestItem;
+  /** The file of a test. */
+  readonly file: TestItem | undefined;
+  /** The tests that the file had then. */
+  readonly known: ReadonlySet<string>;
+};
+
+const currentItem = ({ item, file, known }: Choice): TestItem | undefined =>
+  file ? findCurrent(file, item, known) : item;
 
 const saveDocument = async (document: TextDocument): Promise<void> => {
   // A document that cannot be saved stays dirty, which is checked later.
@@ -552,19 +565,23 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
     later(listingKey(project), LISTING_DELAY_MS, project.listing.rerun);
   };
 
-  /**
-   * Saves the open sources of a project, because blood reads the files. VS Code
-   * saves them too, but only after it has called a run handler, and not before
-   * the commands of a message. Returns the open sources.
-   */
-  const saveSources = async ({ root }: Project): Promise<TextDocument[]> => {
+  const openSources = async ({ root }: Project): Promise<TextDocument[]> => {
     const documents = workspace.textDocuments.filter(
       (document) => isBloodFile(document) && isInProject(document.uri),
     );
     const roots = await Promise.all(
       documents.map(({ uri }) => session.rootFor(uri)),
     );
-    const sources = documents.filter((_, index) => roots[index] === root);
+    return documents.filter((_, index) => roots[index] === root);
+  };
+
+  /**
+   * Saves the open sources of a project, because blood reads the files. VS Code
+   * saves them too, but only after it has called a run handler, and not before
+   * the commands of a message. Returns the open sources.
+   */
+  const saveSources = async (project: Project): Promise<TextDocument[]> => {
+    const sources = await openSources(project);
     const isWanted = workspace
       .getConfiguration('testing')
       .get<boolean>('saveBeforeTest', true);
@@ -576,14 +593,20 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
     return sources;
   };
 
-  const warnAboutUnsaved = (
-    run: TestRun,
+  const unsavedFiles = (
     { root }: Project,
     sources: readonly TextDocument[],
-  ): void => {
-    const files = sources
+  ): string[] =>
+    sources
       .filter(({ isDirty }) => isDirty)
       .map(({ uri }) => relative(root, uri.fsPath));
+
+  const warnAboutUnsaved = (
+    run: TestRun,
+    project: Project,
+    sources: readonly TextDocument[],
+  ): void => {
+    const files = unsavedFiles(project, sources);
     if (files.length === 0) return;
     run.appendOutput(
       toTerminalText(
@@ -618,6 +641,15 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
     await project.listing.rerun();
   };
 
+  const choiceOf = (item: TestItem): Choice => {
+    const file = owners.has(item) ? undefined : item.parent;
+    const known = new Set(Array.from(file?.children ?? [], ([name]) => name));
+    return { item, file, known };
+  };
+
+  const ownerOf = ({ item, file }: Choice): Project | undefined =>
+    owners.get(file ?? item);
+
   /**
    * Prepares the projects of a request and returns the items to run, or
    * undefined for all. It can outlive a cancelled run, whose output is closed.
@@ -629,19 +661,8 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
   ): Promise<readonly TestItem[] | undefined> => {
     if (projects.size === 0) await findProjects.join();
     // A listing can detach an item from its file.
-    const wanted = include?.map((item) => ({
-      item,
-      file: owners.has(item) ? undefined : item.parent,
-    }));
-    const knownNames = new Map(
-      Array.from(new Set(wanted?.map(({ file }) => file)), (file) => [
-        file,
-        new Set(Array.from(file?.children ?? [], ([name]) => name)),
-      ]),
-    );
-    const affected = wanted
-      ? new Set(wanted.map(({ item, file }) => owners.get(file ?? item)))
-      : projects.values();
+    const wanted = include?.map(choiceOf);
+    const affected = wanted ? new Set(wanted.map(ownerOf)) : projects.values();
     await Promise.all(
       Array.from(affected, async (project) => {
         if (!project) return;
@@ -652,11 +673,12 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
       }),
     );
     if (signal.aborted) return [];
-    return wanted?.flatMap(({ item, file }) => {
-      const known = knownNames.get(file);
-      const current = file && known ? findCurrent(file, item, known) : item;
+    return wanted?.flatMap((choice) => {
+      const current = currentItem(choice);
       if (current) return [current];
-      run.appendOutput(toTerminalText(`${item.id} no longer exists.\n\n`));
+      run.appendOutput(
+        toTerminalText(`${choice.item.id} no longer exists.\n\n`),
+      );
       return [];
     });
   };
@@ -897,30 +919,32 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
     }
   };
 
-  const runTests = async (
+  /** Tells whether the tests have run to the end. */
+  const runSelections = async (
     request: TestRunRequest,
-    token: CancellationToken | undefined,
+    stopped: AbortSignal,
     mode: TestMode,
-  ): Promise<void> => {
+    selectionsFor: (
+      run: TestRun,
+      signal: AbortSignal,
+    ) => Promise<readonly Selection[]>,
+  ): Promise<boolean> => {
     const run = controller.createTestRun(request);
     const cancellation = new AbortController();
-    const cancel = (): void => cancellation.abort();
-    const listeners = [token, run.token].flatMap((source) =>
-      source ? [source.onCancellationRequested(cancel)] : [],
+    const listener = run.token.onCancellationRequested(() =>
+      cancellation.abort(),
     );
-    if (token?.isCancellationRequested) cancel();
-    const signal = AbortSignal.any([lifetime.signal, cancellation.signal]);
+    const signal = AbortSignal.any([
+      lifetime.signal,
+      stopped,
+      cancellation.signal,
+    ]);
 
     try {
       // A listing can take long. It goes on without a cancelled run, because
       // the tree needs it anyway.
-      const selections = await untilAborted(
-        signal,
-        prepare(run, request, signal).then((include) =>
-          select(include, request.exclude, mode),
-        ),
-      );
-      if (!selections || signal.aborted) return;
+      const selections = await untilAborted(signal, selectionsFor(run, signal));
+      if (!selections || signal.aborted) return false;
       for (const { items } of selections) {
         for (const item of items.values()) run.enqueued(item);
       }
@@ -929,10 +953,154 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
         // oxlint-disable-next-line no-await-in-loop
         await runSelection(run, selection, mode, signal);
       }
+      return !signal.aborted;
     } finally {
-      for (const listener of listeners) listener.dispose();
+      listener.dispose();
       run.end();
     }
+  };
+
+  const runTests = async (
+    request: TestRunRequest,
+    token: CancellationToken | undefined,
+    mode: TestMode,
+  ): Promise<void> => {
+    const cancellation = new AbortController();
+    const cancel = (): void => cancellation.abort();
+    const listener = token?.onCancellationRequested(cancel);
+    if (token?.isCancellationRequested) cancel();
+    try {
+      await runSelections(
+        request,
+        cancellation.signal,
+        mode,
+        async (run, signal) =>
+          select(await prepare(run, request, signal), request.exclude, mode),
+      );
+    } finally {
+      listener?.dispose();
+    }
+  };
+
+  /** Asks blood what the results of the tests depend on. */
+  const conesOf = async (
+    { project, items, isWhole }: Selection,
+    signal: AbortSignal,
+  ): Promise<Cones> => {
+    const names = [...items.keys()];
+    const cones = new Map<string, string>();
+    for (const { args } of planTestCommands(names, isWhole, ['--list'])) {
+      // oxlint-disable-next-line no-await-in-loop
+      const result = await session.run(project.root, args, {
+        signal,
+        timeoutMs: LISTING_TIMEOUT_MS,
+      });
+      for (const [name, cone] of readCones(result)) cones.set(name, cone);
+    }
+    return new Map(names.map((name) => [name, cones.get(name)]));
+  };
+
+  /** Runs the chosen tests after each save that can change their results. */
+  const runOnSave = async (
+    { include, exclude, profile }: TestRunRequest,
+    token: CancellationToken,
+  ): Promise<void> => {
+    if (projects.size === 0) await findProjects.join();
+    if (token.isCancellationRequested || lifetime.signal.aborted) return;
+    let choices = include?.map(choiceOf);
+    const selected = new Map<string, Selection>();
+
+    const selectIn = async (
+      project: Project,
+    ): Promise<Selection | undefined> => {
+      choices = choices?.map((choice) => {
+        const current = currentItem(choice);
+        return current ? choiceOf(current) : choice;
+      });
+      const items = choices
+        ?.filter((choice) => ownerOf(choice) === project)
+        .map(({ item }) => item);
+      const [selection] = await select(
+        items ?? [project.item],
+        exclude,
+        PLAIN_RUN,
+      );
+      return selection;
+    };
+    const onSave = createTestsOnSave(
+      choices
+        ? new Set(choices.flatMap((choice) => ownerOf(choice)?.root ?? []))
+        : [...projects.keys()],
+      {
+        // blood reads the files, so a result would belong to an older text.
+        isSaved: async (root) => {
+          const project = projects.get(root);
+          if (!project) return true;
+          const files = unsavedFiles(project, await openSources(project));
+          if (files.length === 0) return true;
+          output.info(
+            `Tests on save wait for unsaved text: ${files.join(', ')}`,
+          );
+          return false;
+        },
+        look: async (root, stopped) => {
+          const signal = AbortSignal.any([lifetime.signal, stopped]);
+          const project = projects.get(root);
+          if (!project) return undefined;
+          const catchingUp = openSources(project).then((sources) =>
+            catchUp(project, sources),
+          );
+          await untilAborted(signal, catchingUp);
+          if (signal.aborted) return undefined;
+          const selection = await untilAborted(signal, selectIn(project));
+          if (!selection) return undefined;
+          selected.set(root, selection);
+          return conesOf(selection, signal);
+        },
+        run: async (root, names, stopped) => {
+          const selection = selected.get(root);
+          if (!selection) return false;
+          const { project, isWhole } = selection;
+          const wanted = new Set(names);
+          const items = new Map(
+            [...selection.items].filter(([name]) => wanted.has(name)),
+          );
+          return runSelections(
+            new TestRunRequest([...items.values()], undefined, profile, true),
+            stopped,
+            PLAIN_RUN,
+            () =>
+              Promise.resolve([
+                {
+                  project,
+                  items,
+                  isWhole: isWhole && items.size === selection.items.size,
+                },
+              ]),
+          );
+        },
+        onError: (error) => {
+          output.error(error instanceof Error ? error : String(error));
+        },
+      },
+    );
+    const listener = workspace.onDidSaveTextDocument((document) => {
+      if (!isBloodFile(document) || !isInProject(document.uri)) return;
+      const save = async (): Promise<void> => {
+        const root = await session.rootFor(document.uri);
+        const project = root === undefined ? undefined : projects.get(root);
+        const isChosen =
+          !choices || choices.some((choice) => ownerOf(choice) === project);
+        if (project && isChosen) onSave.saved(project.root);
+      };
+      background(save());
+    });
+    const stop = (): void => {
+      listener.dispose();
+      onSave.stop();
+    };
+    token.onCancellationRequested(stop);
+    lifetime.signal.addEventListener('abort', stop, { once: true });
   };
 
   const runByName: RunTestsByName = async (root, names) => {
@@ -960,6 +1128,7 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
       label,
       TestRunProfileKind.Run,
       (request, token) => {
+        if (request.continuous) return runOnSave(request, token);
         // The numbers in the settings can have changed since then.
         const mode = testModes(readSettings()).find(
           (candidate) => candidate.label === label,
@@ -968,6 +1137,7 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
       },
       label === PLAIN_RUN.label,
       needs && MODE_TAGS[needs],
+      label === PLAIN_RUN.label,
     );
   }
 

@@ -26,6 +26,7 @@ type Item = {
 };
 type Items = ReturnType<typeof createItems>;
 type RunHandler = (request: object, token: object) => Promise<void>;
+type Request = { readonly include?: readonly Item[]; continuous?: boolean };
 
 const nothing = () => undefined;
 
@@ -50,6 +51,9 @@ const uriOf = (fsPath: string) => ({ scheme: 'file', fsPath });
 let base = '';
 let tree = createItems();
 let run: RunHandler | undefined;
+/** The profiles that VS Code offers for tests on save. */
+const continuous: string[] = [];
+const started: Request[] = [];
 const documents: object[] = [];
 const events = new Map<string, (value: unknown) => void>();
 const on = (event: string) => (listener: (value: unknown) => void) => {
@@ -67,7 +71,17 @@ void mock.module('vscode', () => ({
   Range: Object,
   TestMessage: Object,
   TestRunProfileKind: {},
-  TestRunRequest: Object,
+  TestRunRequest: class {
+    readonly continuous: boolean;
+    constructor(
+      readonly include: readonly Item[],
+      readonly exclude: undefined,
+      readonly profile: object,
+      isContinuous: boolean,
+    ) {
+      this.continuous = isContinuous;
+    }
+  },
   TestTag: Object,
   Uri: {
     file: uriOf,
@@ -82,15 +96,26 @@ void mock.module('vscode', () => ({
         const item: Item = { id, children: createItems(() => item) };
         return Object.assign(item, { label, uri, tags: [] });
       },
-      createRunProfile: (label: string, _kind: unknown, handler: RunHandler) =>
-        label === 'Run' && (run = handler),
-      createTestRun: () => ({
+      createRunProfile: (
+        label: string,
+        _kind: unknown,
+        handler: RunHandler,
+        _isDefault: boolean,
+        _tag: unknown,
+        isContinuous: boolean,
+      ) => {
+        if (label === 'Run') run = handler;
+        if (isContinuous) continuous.push(label);
+      },
+      createTestRun: (request: Request) => ({
+        ...(started.push(request) && {}),
         token: { onCancellationRequested: () => disposable },
         appendOutput: nothing,
         enqueued: nothing,
         started: nothing,
         skipped: nothing,
         errored: nothing,
+        passed: nothing,
         end: nothing,
       }),
       dispose: nothing,
@@ -119,6 +144,9 @@ const { registerTesting } = await import('../src/testing');
 /** blood reads the files at the start and answers when `answer` resolves. */
 let answer = Promise.resolve();
 let listings = 0;
+/** What blood says about the tests, and the commands that ran them. */
+let cones: Record<string, string> = {};
+const commands: (readonly string[])[] = [];
 let stop: { dispose: () => void } = disposable;
 
 const list = async (): Promise<ProcessResult> => {
@@ -175,14 +203,25 @@ beforeEach(async () => {
   tree = createItems();
   answer = Promise.resolve();
   listings = 0;
+  cones = {};
+  for (const log of [commands, continuous, started]) log.length = 0;
   await open('m.blood', 'one');
   const session = {
     output: { info: nothing, error: nothing },
     rootFor: () => Promise.resolve(base),
-    run: (_root: string, [command]: readonly string[]) =>
-      command === 'map'
-        ? list()
-        : Promise.resolve({ _tag: 'Cancelled' } as const),
+    run: (_root: string, args: readonly string[]) => {
+      if (args[0] === 'map') return list();
+      if (!args.includes('--list')) {
+        commands.push(args);
+        return Promise.resolve({ _tag: 'Cancelled' } as const);
+      }
+      const choices = Object.entries(cones).map(([name, cone]) => ({
+        name,
+        cone,
+      }));
+      const stdout = JSON.stringify({ choices });
+      return Promise.resolve({ _tag: 'Exited', code: 0, stdout, stderr: '' });
+    },
   };
   stop = registerTesting(session as unknown as BloodSession);
   await waitFor(() => namesInTree().length > 0);
@@ -246,4 +285,93 @@ test('files that are moved here during a listing are found', async () => {
   listed.resolve();
   await running;
   await waitFor(() => namesInTree().includes('p.moved'));
+});
+
+/** Turns on tests on save for some tests, or for all. */
+const watch = async (include?: readonly Item[]) => {
+  const ending = Promise.withResolvers<void>();
+  await run?.(
+    { include, continuous: true },
+    {
+      isCancellationRequested: false,
+      onCancellationRequested: (cancel: () => void) => {
+        void ending.promise.then(cancel);
+        return disposable;
+      },
+    },
+  );
+  // Blood looks at the tests once before the first save.
+  await Bun.sleep(50);
+  return ending.resolve;
+};
+
+const save = async (index = 0): Promise<void> => {
+  events.get('save')?.(documents[index]);
+  await Bun.sleep(350);
+};
+
+test('only a plain run can go on after each save', () => {
+  expect(continuous).toEqual(['Run']);
+});
+
+test('a save runs the tests that it can change, and stopping ends that', async () => {
+  await open('n.blood', 'two');
+  cones = { 'p.one': 'a', 'p.two': 'b' };
+  const end = await watch();
+  expect(started).toEqual([]);
+
+  cones['p.two'] = 'c';
+  await save();
+  expect(started).toMatchObject([
+    { include: [{ id: 'p.two' }], continuous: true },
+  ]);
+  expect(commands).toEqual([['test', '--json', '--exact', '-k=p.two']]);
+
+  end();
+  await Bun.sleep(5);
+  cones['p.two'] = 'd';
+  await save();
+  expect(started).toHaveLength(1);
+});
+
+test('a save runs all of the chosen tests when blood cannot tell', async () => {
+  await open('n.blood', 'two');
+  await runAll();
+  started.length = 0;
+  const file = [...tree].find(([id]) => id === 'n.blood')?.[1];
+  const end = await watch(file && [file]);
+  await save();
+  expect(started).toMatchObject([{ include: [{ id: 'p.two' }] }]);
+  end();
+});
+
+test('a save neither runs nor saves while another file is unsaved', async () => {
+  await open('n.blood', 'two');
+  cones = { 'p.one': 'a', 'p.two': 'b' };
+  const end = await watch();
+  let saves = 0;
+  const other = Object.assign(documents[1] ?? {}, {
+    isDirty: true,
+    save: () => Promise.resolve((saves += 1) > 0),
+  });
+  cones['p.one'] = 'c';
+  await save();
+  expect(started).toEqual([]);
+  expect(saves).toBe(0);
+
+  other.isDirty = false;
+  await save(1);
+  expect(started).toMatchObject([{ include: [{ id: 'p.one' }] }]);
+  end();
+});
+
+test('a test that gets another name stays chosen', async () => {
+  const file = [...tree][0]?.[1];
+  const chosen = file?.children.get('p.one');
+  const end = await watch(chosen && [chosen]);
+  documents.length = 0;
+  await open('m.blood', 'uno');
+  await save();
+  expect(started).toMatchObject([{ include: [{ id: 'p.uno' }] }]);
+  end();
 });
