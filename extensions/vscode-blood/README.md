@@ -1,6 +1,6 @@
 # Blood Lang Tools
 
-Editor support for the [Blood](https://blood-lang.org) programming language: errors with quick fixes, types, completion, navigation, tests with simulation, lint, tasks and snippets for `.blood` files.
+Editor support for the [Blood](https://blood-lang.org) programming language: errors with quick fixes, types, completion, navigation, rename, debugging, tests with simulation, lint, tasks and snippets for `.blood` files.
 
 > This is an unofficial community extension by [r5n](https://github.com/r5n-labs). It is not affiliated with or endorsed by Anomaly, which develops Blood.
 
@@ -13,34 +13,44 @@ Editor support for the [Blood](https://blood-lang.org) programming language: err
    ext install r5n.blood-tools
    ```
 
-3. Open a folder that contains a `package.blood` or `workspace.blood` file, and trust the workspace when VS Code asks. To start a new project, run `blood new NAME` in a terminal.
+3. Open a folder that contains a `package.blood` or `workspace.blood` file, and trust the workspace when VS Code asks. To start a new project, run **Blood Lang Tools: New Project** from the Command Palette. The walkthrough **Get Started with Blood** leads from the installation to the first test.
 
 ## What works
 
 **Without the compiler**
 
-| Feature      | Details                                                                  |
-| ------------ | ------------------------------------------------------------------------ |
-| Highlighting | Colours, brackets and comments in `.blood` files.                        |
-| Colour theme | Blood Dark, with the colours of blood-lang.org. See [Colours](#colours). |
-| Snippets     | See [the list](#snippets).                                               |
+| Feature       | Details                                                                                                   |
+| ------------- | --------------------------------------------------------------------------------------------------------- |
+| Highlighting  | Colours, brackets and comments in `.blood` files, and colours in the Blood code blocks of Markdown files. |
+| Colour theme  | Blood Dark, with the colours of blood-lang.org. See [Colours](#colours).                                  |
+| Snippets      | See [the list](#snippets).                                                                                |
+| New files     | An empty `.blood` file gets the `namespace` line that the other files of its folder share.                |
+| Lint settings | Completion, descriptions and warnings for misspelt keys in `blood-lint.json`.                             |
 
 **With the compiler**
 
-| Feature          | Details                                                                                                                                                                   |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Errors           | Updated while you type for the files you have open and the code they depend on. Closed files are checked when you open a project, after a save and after changes on disk. |
-| Lint             | The findings of `blood lint`, at the same moments as the errors of closed files. Unused code is faded.                                                                    |
-| Quick fixes      | For common compiler errors and lint findings, and for a missing `package.lock`. A lint rule can also be turned off in `blood-lint.json`.                                  |
-| Types            | Hover shows the type of a local variable. Inlay hints show types that the code does not name.                                                                             |
-| Hover            | Signatures and documentation of functions, types, fields and services, also from the standard library.                                                                    |
-| Go to definition | Functions, methods, types, fields and enum variants in your project and in the standard library, which opens as read-only files.                                          |
-| Completion       | Members after a dot, enum variants after a leading dot, names, also in `${...}` in strings, and the keywords that fit the place.                                          |
-| Signature help   | The parameters of the function you are calling.                                                                                                                           |
-| Find references  | All uses of functions, types, methods, fields, enum variants and trait operations of your project.                                                                        |
-| Symbols, folding | Outline, breadcrumbs, workspace symbol search and code folding.                                                                                                           |
-| Test Explorer    | Finds, runs and reports the tests in your project. See [Tests and simulation](#tests-and-simulation).                                                                     |
-| Tasks            | `check`, `build`, `run`, `test` and `lint`.                                                                                                                               |
+| Feature            | Details                                                                                                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Errors             | Updated while you type for the files you have open and the code they depend on. Closed files are checked when you open a project, after a save and after changes on disk.     |
+| Lint               | The findings of `blood lint`, at the same moments as the errors of closed files. Unused code is faded.                                                                        |
+| Quick fixes        | For common compiler errors and lint findings. They also write missing `match` arms, operations and fields, replace old syntax, and turn off a lint rule in `blood-lint.json`. |
+| Error codes        | The code of an error in an open file is a link to the compiler's explanation.                                                                                                 |
+| Pass on to callers | Adds a missing `needs` or `fails` to all callers. See [Changes in the whole project](#changes-in-the-whole-project).                                                          |
+| Types              | Hover shows the type of a local variable. Inlay hints show types that the code does not name.                                                                                 |
+| Hover              | Signatures and documentation of functions, types, fields and services, also from the standard library.                                                                        |
+| Go to definition   | Functions, methods, types, fields and enum variants in your project and in the standard library, which opens as read-only files.                                              |
+| Implementations    | From a trait to its `impl` blocks and derives, from a service to its layers, and from one operation to its functions.                                                         |
+| Go to type         | From a variable, field, call or constant to the declaration of its type.                                                                                                      |
+| Rename             | Checked by the compiler before anything changes. See [Changes in the whole project](#changes-in-the-whole-project).                                                           |
+| Completion         | Members after a dot, enum variants after a leading dot, names, also in `${...}` in strings, and the keywords that fit the place.                                              |
+| Signature help     | The parameters of the function you are calling.                                                                                                                               |
+| Find references    | All uses of functions, types, methods, fields, enum variants and trait operations of your project.                                                                            |
+| Symbols, folding   | Outline, breadcrumbs, workspace symbol search and code folding.                                                                                                               |
+| Test Explorer      | Finds, runs and reports the tests in your project. See [Tests and simulation](#tests-and-simulation).                                                                         |
+| Run button         | In the editor title and above every `main` that Blood can start.                                                                                                              |
+| Debugging          | Breakpoints, stepping and the call stack. See [Debugging](#debugging).                                                                                                        |
+| Packages           | Completion, hover and repairs for manifests. See [Packages](#packages).                                                                                                       |
+| Tasks              | `check`, `build`, `run`, `test` and `lint`.                                                                                                                                   |
 
 Everything in the second table comes from your installed compiler: from `blood lsp`, its language server, and from its other commands.
 
@@ -48,9 +58,9 @@ Everything in the second table comes from your installed compiler: from `blood l
 
 ## What does not exist yet
 
-- Go to definition for local variables and parameters, and rename.
+- Go to definition and rename for local variables and parameters.
 - Formatting. Blood 0.0.20 has no formatter.
-- Debugging.
+- Values of variables in the debugger, because Blood 0.0.20 does not describe them. Tests and single files without a package cannot be debugged.
 - VS Code for the Web.
 
 ## Requirements
@@ -66,8 +76,8 @@ Blood has no ready-made release for Windows or Intel Macs. On those computers yo
 | Setting                          | Default | Meaning                                                                                                                                          |
 | -------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `bloodTools.path`                | empty   | Absolute path of the `blood` binary. When empty, the extension looks on `PATH`, then in `~/.blood/bin`.                                          |
-| `bloodTools.server.enabled`      | `true`  | Run `blood lsp` for errors while you type, symbols and folding. Types, completion, find references and quick fixes work without it.              |
-| `bloodTools.types.enabled`       | `true`  | Ask the compiler for the types of variables and expressions. Hover, inlay hints and completion after a dot need this.                            |
+| `bloodTools.server.enabled`      | `true`  | Run `blood lsp` for errors while you type, symbols and folding. Types, completion, find references, rename and quick fixes work without it.      |
+| `bloodTools.types.enabled`       | `true`  | Ask the compiler for the types of variables and expressions. Hover, inlay hints, go to type and completion after a dot need this.                |
 | `bloodTools.inlayHints.enabled`  | `true`  | Show the types of variables as inlay hints.                                                                                                      |
 | `bloodTools.lint.onSave`         | `true`  | Run `blood lint` for a project when you open it, when you save a Blood file and after changes on disk. It also finds the errors of closed files. |
 | `bloodTools.testing.enabled`     | `true`  | Show Blood tests in the Test Explorer.                                                                                                           |
@@ -76,6 +86,46 @@ Blood has no ready-made release for Windows or Intel Macs. On those computers yo
 | `bloodTools.trace.server`        | `off`   | Log the messages exchanged with the language server: `off`, `messages` or `verbose`.                                                             |
 
 `bloodTools.path` from a workspace has no effect until you trust that workspace.
+
+## Changes in the whole project
+
+**Rename Symbol** (F2) works for functions, types, constants, fields, variants, traits, services, layers and the operations of traits and services. Blood checks each rename in a private copy of the project. You get the edit only if the copy compiles and still means the same, and otherwise the reason. This can take ten seconds or more.
+
+- The project must have no errors, because an error can hide a place that uses the name.
+- Comments and plain text keep the old name. Names in `${...}` change too.
+- Rename an operation where its trait or service declares it.
+- Blood does not check the `entry` in `package.blood`. Write a new name there first.
+- Fields inside a variant cannot be renamed.
+
+**Pass … on to all callers** is a quick fix for a missing `needs` or an unhandled failure, and an action in those clauses of a function. It changes the callers level by level and shows the result as one change to review. It stops at `main`, tests, layers, implementations and calls inside a `try`, and says why.
+
+## Debugging
+
+Set breakpoints and press F5. Without a `launch.json`, this starts the `main` function of the open file, then the `entry` of its package, or asks you. When the program traps, for example at an index out of range, the debugger stops at that line.
+
+Debugging needs `lldb-dap`. On macOS it comes with Xcode or its Command Line Tools (`xcode-select --install`), on Linux with LLDB 18 or newer. Without it, the extension uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) if that is installed.
+
+A configuration in `launch.json` can name the program and its input:
+
+```json
+{
+  "type": "blood",
+  "request": "launch",
+  "name": "Debug app",
+  "entry": "app.main",
+  "root": "${workspaceFolder}/packages/app",
+  "args": ["--verbose"],
+  "env": { "LEVEL": "debug" }
+}
+```
+
+`cwd` sets the folder in which the program runs. The output appears in the Debug Console, and the program cannot read from the keyboard. With CodeLLDB, stop and start the program after a change; Restart does not build it again.
+
+## Packages
+
+In `package.blood` and `workspace.blood`, completion offers fields, capabilities, sources, package names and member folders. Hover explains them, and says for a package what it may use and what needs it.
+
+When Blood refuses a project because of its packages, a quick fix runs `blood pkg lock`, `fetch` or `update`. For a name such as `csv.parse`, another one adds Blood's own package `csv`. These commands can download packages, so they run only after a click. If a package asks for more than your manifests allow, you see what it asks for and decide.
 
 ## Tests and simulation
 
@@ -92,6 +142,8 @@ The Test Explorer has a profile for each way in which Blood can run a test. Open
 
 A run saves your open Blood files first, unless you turned off `testing.saveBeforeTest`.
 
+**Run Tests That Reach This**, in the menu of the editor, runs every test that uses the function, type, constant or `impl` at the cursor, also through other functions.
+
 When a test fails, times out or crashes for one seed or input, the message has a menu with these commands:
 
 - **Replay This Case** runs exactly the failing case again.
@@ -104,10 +156,15 @@ Blood does not support every combination. The message of the test then says why.
 
 ## Commands
 
-| Command                                      | Use it to                                        |
-| -------------------------------------------- | ------------------------------------------------ |
-| `Blood Lang Tools: Restart Language Servers` | Start again after a problem or a Blood update.   |
-| `Blood Lang Tools: Show Output`              | See what the extension runs and what went wrong. |
+| Command                                      | Use it to                                                        |
+| -------------------------------------------- | ---------------------------------------------------------------- |
+| `Blood Lang Tools: Restart Language Servers` | Start again after a problem or a Blood update.                   |
+| `Blood Lang Tools: Show Output`              | See what the extension runs and what went wrong.                 |
+| `Blood Lang Tools: New Project`              | Create a package, a library or a workspace and open it.          |
+| `Blood Lang Tools: Open Guide`               | Read the guide of your Blood version, by topic.                  |
+| `Blood Lang Tools: Explain Error Code`       | See when an error appears and how to fix it.                     |
+| `Blood: Run`                                 | Run the program of the open file, or the `entry` of its package. |
+| `Blood: Run Tests That Reach This`           | Run the tests that use the code at the cursor.                   |
 
 ## Tasks
 
@@ -271,15 +328,19 @@ To keep your own dark theme and use these colours in `.blood` files only, add th
 
 **Blood is not found.** Run `blood --version` in a terminal. If that works but the extension does not find it, set `bloodTools.path` to the absolute path printed by `command -v blood`. VS Code started from the Dock or a launcher can have a different `PATH` from your terminal. The extension notices an installation or an update when you return to the window; you can also choose **Try Again** in the language status, next to the language name in the status bar.
 
-**There are no diagnostics, symbols or tests.** Blood needs a `package.blood` or `workspace.blood` file in the folder of the file or in a folder above it. A single file without one gets highlighting and snippets, and a `run` task if it has a `main` function. Create a project with `blood new NAME`. A syntax error in one file can also hide the tests and lint findings of the whole project until you fix it. A new file gets diagnostics after you save it for the first time.
+**There are no diagnostics, symbols or tests.** Blood needs a `package.blood` or `workspace.blood` file in the folder of the file or in a folder above it. A single file without one gets highlighting and snippets, and a `run` task if it has a `main` function. Create a project with **Blood Lang Tools: New Project**. A syntax error in one file can also hide the tests and lint findings of the whole project until you fix it. A new file gets diagnostics after you save it for the first time.
 
 **The project pins another Blood version.** Blood 0.0.20 refuses a project whose manifest has a `toolchain` entry older than 0.0.20. The extension marks the entry and offers to change it; it never edits the manifest by itself. For a newer version, `blood` normally downloads the compiler, which is over 100 MB. The extension does that only when you accept its offer, but a task that you start works like `blood` in a terminal and downloads the version without asking.
+
+**There is no Run button above a `main`.** Blood starts only a public `main` without parameters that returns nothing or `u8`. If the package names an `entry`, Blood 0.0.20 refuses its other `main` functions that use a service.
+
+**Rename is refused.** The message says why. The most common reason is an error somewhere in the project.
 
 **Results appear twice.** Another Blood extension is probably installed. Disable one of them. Two extensions can also compete for the highlighting of `.blood` files.
 
 **A type, hint or completion is missing.** Types keep working while other code is unfinished. They can be missing below an open bracket or quote in the same function, and in a function whose own signature has an unknown type. The first question after you open a project takes a few seconds. When a search for references takes long, the list appears early and a message offers to continue. Another message says how many places could not be checked because of an error in the code.
 
-**The extension takes up disk space.** Lint and types keep their own compiler caches, so that they do not interrupt your tests and checks. They can reach tens of megabytes for each project and are in the storage folder that VS Code has for the workspace. Types also need a copy of the Blood files, the lock file and the fetched packages there. Other files of your project are never copied, and the copy is removed when the extension stops. The index of the standard library takes about 13 MB for each Blood version.
+**The extension takes up disk space.** Lint and types keep their own compiler caches, so that they do not interrupt your tests and checks. They can reach tens of megabytes for each project and are in the storage folder that VS Code has for the workspace. Types, find references, rename and passing on to callers also need copies of the Blood files, the lock file and the fetched packages there. Other files of your project are never copied, and the copies are removed when the extension stops. Debug builds go there too. The index of the standard library takes about 13 MB for each Blood version.
 
 **The language server is slow or uses a lot of memory.** In large projects a check can take several seconds. The server always gets the newest text only, so errors do not fall further behind while you type. **Blood Lang Tools: Restart Language Servers** frees its memory. You can also turn off `bloodTools.server.enabled`; errors then appear after a save.
 

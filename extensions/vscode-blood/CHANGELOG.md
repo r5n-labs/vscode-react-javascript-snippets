@@ -2,6 +2,29 @@
 
 All notable changes to Blood Lang Tools are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - Unreleased
+
+### Added
+
+- Rename Symbol for functions, types, constants, fields, variants, traits, services, layers and operations. Blood checks each rename in a private copy of the project first.
+- Debugging with breakpoints, stepping and the call stack, through `lldb-dap` or CodeLLDB. Values of variables are not shown, because Blood does not describe them yet.
+- A Run button in the editor title and above every `main` that Blood can start, also in single files.
+- Run Tests That Reach This, which runs every test that uses the code at the cursor.
+- Go to Implementations for traits, services and their operations, and Go to Type Definition.
+- An action that passes a missing `needs` or `fails` on to all callers and shows one change to review.
+- Quick fixes that write missing `match` arms, operations and fields, give a number its type, replace old syntax and correct misspelt fields.
+- Completion and hover in `package.blood` and `workspace.blood`, and quick fixes that lock, fetch, update or add packages.
+- Completion, descriptions and warnings for `blood-lint.json`.
+- Commands that create a project, open the guide of your Blood version and explain an error code, and a walkthrough for the first steps.
+- Colours for Blood code blocks in Markdown files.
+- A new empty `.blood` file gets the `namespace` line that its folder shares.
+
+### Changed
+
+- The code of an error in an open file is a link to the compiler's explanation.
+- A number without a type has a clearer message.
+- The quick fix for `package.lock` runs in a notification that can cancel it, instead of a task, and asks before a package gets more rights.
+
 ## [0.2.0] - 2026-12-23
 
 This version needs Blood 0.0.20 or newer. With an older version, highlighting and snippets still work.
