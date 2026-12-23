@@ -257,21 +257,54 @@ const clausesOf = (
 const listIn = (clauses: string, clause: Clause): RegExpExecArray | null =>
   new RegExp(`\\b${clause}\\s*\\{([^{}]*)\\}`).exec(clauses);
 
+type Addition = {
+  readonly inserts: readonly Insert[];
+  /**
+   * Names that the clause seems to have with another spelling, such as
+   * `NotFound` for `std.NotFound`. A type of the project can have it too.
+   */
+  readonly respelt: readonly string[];
+};
+
+/** Adds full names to a clause of a function. */
 const addToClause = (
   source: Source,
   site: FunctionSite,
   clause: Clause,
   names: readonly string[],
-): Insert[] | undefined => {
+  isLacking: (name: string) => boolean,
+): Addition | undefined => {
   const clauses = clausesOf(source, site);
   if (!clauses) return undefined;
-  const { start, text } = clauses;
+  const namespace = namespaceAt(source.code, site.start);
+  const items = (listIn(clauses.text, clause)?.[1] ?? '')
+    .split(/[,\n]/)
+    .map((item) => item.trim())
+    .filter((item) => item !== '');
+  const written = new Set(items);
+  const meant = new Set(items.flatMap((item) => fullNames(item, namespace)));
+  const absent = names.filter((name) => !written.has(shorten(name, namespace)));
+  const respelt = absent.filter((name) => meant.has(name) && !isLacking(name));
+  const inserts = insertsFor(
+    clauses,
+    clause,
+    absent
+      .filter((name) => !respelt.includes(name))
+      .map((name) => shorten(name, namespace)),
+  );
+  return { inserts, respelt };
+};
+
+const insertsFor = (
+  { start, text }: { readonly start: number; readonly text: string },
+  clause: Clause,
+  names: readonly string[],
+): Insert[] => {
+  if (names.length === 0) return [];
   const list = listIn(text, clause);
   if (list) {
     const [whole, items = ''] = list;
-    const known = new Set(items.split(/[,\n]/).map((item) => item.trim()));
-    const added = names.filter((name) => !known.has(name)).join(', ');
-    if (added === '') return [];
+    const added = names.join(', ');
     const written = items.trimEnd();
     const offset =
       start + list.index + whole.length - 1 - items.length + written.length;
@@ -330,6 +363,26 @@ const afterBrackets = (code: string, from: number, bracket = ''): number => {
 };
 
 /**
+ * Whether an expression is what a `match` takes apart. Blood reads the next `{`
+ * there as the start of the arms, never as a closure or a value with fields.
+ */
+const isMatched = (code: string, start: number): boolean => {
+  let depth = 0;
+  for (let at = start - 1; at >= 0; at -= 1) {
+    const character = code[at] ?? '';
+    if (')]'.includes(character)) depth += 1;
+    if ('(['.includes(character)) depth -= 1;
+    if (depth < 0) return false;
+    if (depth > 0) continue;
+    if ('{};'.includes(character)) return false;
+    if (/(?<![\w.#])match$/.test(code.slice(Math.max(0, at - 5), at + 1))) {
+      return !/\w/.test(code[at + 1] ?? '');
+    }
+  }
+  return false;
+};
+
+/**
  * Where the first call of a function without a `?` ends. Blood marks only the
  * start of the whole expression, such as `cart` in `cart.first().price()`.
  * Another type can have a method of the same name, so a call can be ruled out.
@@ -341,6 +394,7 @@ export const callEnd = (
   isRuledOut: (end: number) => boolean = () => false,
 ): number | undefined => {
   const wanted = callee.slice(callee.lastIndexOf('.') + 1);
+  const canHaveBraces = !isMatched(code, start);
   let offset = start;
   while (offset < code.length) {
     const nameEnd = endOf(NAME, code, offset) ?? offset;
@@ -348,14 +402,18 @@ export const callEnd = (
     offset = endOf(TYPES, code, nameEnd) ?? nameEnd;
     const hasList = code[offset] === '(';
     if (hasList) offset = afterBrackets(code, offset);
-    const hasClosure = endOf(CLOSURE, code, offset) !== undefined;
+    const hasClosure =
+      canHaveBraces && endOf(CLOSURE, code, offset) !== undefined;
     if (hasClosure) offset = afterBrackets(code, offset, '{');
     const isCall = hasList || hasClosure;
     const isWanted = isCall && name === wanted && code[offset] !== '?';
     if (isWanted && !isRuledOut(offset)) return offset;
-    if (!isCall && name !== '' && endOf(FIELDS, code, offset) !== undefined) {
-      offset = afterBrackets(code, offset, '{');
-    }
+    const hasFields =
+      canHaveBraces &&
+      !isCall &&
+      name !== '' &&
+      endOf(FIELDS, code, offset) !== undefined;
+    if (hasFields) offset = afterBrackets(code, offset, '{');
     while (/[[(?]/.test(code[offset] ?? '')) {
       offset = code[offset] === '?' ? offset + 1 : afterBrackets(code, offset);
     }
@@ -438,7 +496,7 @@ type Step =
       readonly mark: number | undefined;
     }
   /** The signature has the names already, but the error is still there. */
-  | { readonly _tag: 'Useless' }
+  | { readonly _tag: 'Useless'; readonly respelt: readonly string[] }
   | { readonly _tag: 'Stop'; readonly reason: string }
   /** An error that has nothing to do with the names. */
   | { readonly _tag: 'Other' };
@@ -477,6 +535,7 @@ const stepFor = (
   { fault, missing, source, offset, site }: PlacedFault,
   wanted: ReadonlySet<string>,
   isRuledOut: (end: number) => boolean,
+  isLacking: (name: string) => boolean,
 ): Step => {
   if (fault.code === '') {
     return stopWith(`this error has an unknown form: ${fault.message}`);
@@ -512,19 +571,20 @@ const stepFor = (
       `it is not clear which call has to get the \`?\`: ${fault.message}`,
     );
   }
-  const clause = addToClause(
+  const addition = addToClause(
     source,
     site,
     missing.clause,
-    missing.names.map((name) => shorten(name, namespace)),
+    missing.names,
+    isLacking,
   );
-  if (!clause) return stopWith(fault.message);
+  if (!addition) return stopWith(fault.message);
   const inserts = [
-    ...clause,
+    ...addition.inserts,
     ...(mark === undefined ? [] : [{ offset: mark, text: '?' }]),
   ];
   return inserts.length === 0
-    ? { _tag: 'Useless' }
+    ? { _tag: 'Useless', respelt: addition.respelt }
     : { _tag: 'Insert', inserts, mark };
 };
 
@@ -577,9 +637,21 @@ export const passOn = async (
   const ruledOut = new Set<string>();
   const changed = new Map<string, string>();
   /** The last `?` of each function, with the start of its expression. */
-  const marks = new Map<string, { start: number; call: string }>();
+  const marks = new Map<
+    string,
+    { start: number; call: string; callee: string | undefined }
+  >();
+  /** Names that a clause lacks although it seems to have them, by function. */
+  const lacking = new Set<string>();
   let inserts = new Map<string, Insert[]>();
   let before: ReadonlySet<string> | undefined;
+
+  const startAgain = (): void => {
+    inserts = new Map();
+    wanted = new Set(names);
+    changed.clear();
+    marks.clear();
+  };
 
   for (let round = 1; ; round += 1) {
     const texts = new Map<string, string>();
@@ -613,34 +685,64 @@ export const passOn = async (
       originalOffset(inserts.get(file) ?? [], offset);
     const steps = placed.map((place): PlacedStep => {
       const { file } = place.fault;
-      const step = stepFor(place, wanted, (end) =>
-        ruledOut.has(`${file} ${originalOf(file, end)}`),
+      const step = stepFor(
+        place,
+        wanted,
+        (end) => ruledOut.has(`${file} ${originalOf(file, end)}`),
+        (name) => lacking.has(`${place.id} ${name}`),
       );
       const reason = refused.get(place.id);
       const isRefused = step._tag === 'Insert' && reason !== undefined;
       return { place, step: isRefused ? stopWith(reason) : step };
     });
 
+    const respelt = steps.flatMap(({ place: { id }, step }) =>
+      step._tag === 'Useless'
+        ? step.respelt.map((name) => `${id} ${name}`)
+        : [],
+    );
+    if (respelt.length > 0 && round < MAX_ROUNDS) {
+      for (const name of respelt) lacking.add(name);
+      startAgain();
+      continue;
+    }
+
+    /** Whether a `?` went to a place where it does not mark the call. */
+    const isStray = ({ place, step }: PlacedStep): boolean => {
+      const { id, fault, missing, offset } = place;
+      const mark = marks.get(id);
+      return (
+        step._tag === 'Stop' &&
+        mark !== undefined &&
+        mark.callee === missing?.callee &&
+        mark.start === originalOf(fault.file, offset)
+      );
+    };
     // A function that the change does not repair stays as it was. Its callers
     // may have been changed because of it, so everything starts again.
     const broken = steps.filter(
-      ({ place: { id, missing }, step }) =>
-        changed.has(id) && (!missing || step._tag === 'Useless'),
+      (placedStep) =>
+        changed.has(placedStep.place.id) &&
+        (!placedStep.place.missing ||
+          placedStep.step._tag === 'Useless' ||
+          isStray(placedStep)),
     );
     if (broken.length > 0 && round < MAX_ROUNDS) {
-      for (const { place } of broken) {
+      for (const { place, step } of broken) {
         const { id, fault, offset } = place;
         const mark = marks.get(id);
         const isMisplaced =
           isWrongMark(fault) && mark?.start === originalOf(fault.file, offset);
         // Next time the `?` goes to a later call of the same name.
         if (isMisplaced) ruledOut.add(mark.call);
-        else refused.set(id, refusalFor(place));
+        else {
+          refused.set(
+            id,
+            step._tag === 'Stop' ? step.reason : refusalFor(place),
+          );
+        }
       }
-      inserts = new Map();
-      wanted = new Set(names);
-      changed.clear();
-      marks.clear();
+      startAgain();
       continue;
     }
     if (broken.length > 0 || !report.isLoaded) {
@@ -680,6 +782,7 @@ export const passOn = async (
         marks.set(place.id, {
           start: originalOf(file, place.offset),
           call: `${file} ${originalOf(file, step.mark)}`,
+          callee: place.missing?.callee,
         });
       }
       added.set(file, [...(added.get(file) ?? []), ...step.inserts]);

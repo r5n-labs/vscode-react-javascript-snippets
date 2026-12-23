@@ -144,6 +144,7 @@ const {
 } = await import('../src/propagate');
 const { readSource } = await import('../src/typedHoles');
 type Report = NonNullable<ReturnType<typeof parseReport>>;
+type Fault = Extract<Report, { _tag: 'Checked' }>['faults'][number];
 
 type Files = Readonly<Record<string, string>>;
 
@@ -401,6 +402,73 @@ describe('passOn', () => {
     expect(result.stops).toEqual([]);
   });
 
+  /** Passes a name on in one function, whose error depends on its text. */
+  const passOnInLine = async (
+    line: string,
+    name: string,
+    faultIn: (now: string) => Pick<Fault, 'code' | 'message'> | undefined,
+  ) => {
+    const text = `namespace app\n${line}`;
+    const result = await passOn([name], {
+      read: () => Promise.resolve(text),
+      check: (texts) => {
+        const now = (texts.get('a.blood') ?? text).split('\n')[1] ?? '';
+        const fault = faultIn(now);
+        const place = { file: 'a.blood', line: 1, column: now.indexOf('leaf') };
+        return Promise.resolve({
+          _tag: 'Checked',
+          isLoaded: true,
+          faults: fault ? [{ ...place, ...fault }] : [],
+        });
+      },
+    });
+    if (result._tag !== 'PassedOn') throw new Error(result._tag);
+    const { stops } = result;
+    const inserts = result.inserts.get('a.blood') ?? [];
+    return { stops, line: apply(text, inserts).split('\n')[1] };
+  };
+  const lacksMark = {
+    code: 'unhandled_failure',
+    message: '`app.leaf` raises `std.NotFound`, which is not handled here',
+  };
+
+  test('does not repeat a name that the clause has in short', async () => {
+    const { line } = await passOnInLine(
+      'fn a() -> u64 fails { NotFound } { leaf() }',
+      'std.NotFound',
+      (now) => (now.includes('leaf()?') ? undefined : lacksMark),
+    );
+    expect(line).toBe('fn a() -> u64 fails { NotFound } { leaf()? }');
+  });
+
+  test('adds the full name when the short one means another type', async () => {
+    const { line } = await passOnInLine(
+      'fn a() -> u64 fails { NotFound } { leaf() }',
+      'std.NotFound',
+      (now) => {
+        if (!now.includes('leaf()?')) return lacksMark;
+        const message = '`std.NotFound` is not handled here — add it';
+        return now.includes('std.NotFound')
+          ? undefined
+          : { code: 'unhandled_failure', message };
+      },
+    );
+    expect(line).toBe(
+      'fn a() -> u64 fails { NotFound, std.NotFound } { leaf()? }',
+    );
+  });
+
+  test('takes back a `?` that did not mark the call', async () => {
+    const before = 'fn a() -> u64 { leaf() }';
+    const { line, stops } = await passOnInLine(
+      before,
+      'std.NotFound',
+      () => lacksMark,
+    );
+    expect(line).toBe(before);
+    expect(stops[0]?.reason).toContain('not clear which call');
+  });
+
   test('says so when an error has an unknown form', async () => {
     const { stops } = await passOnIn(
       { 'a.blood': 'namespace app\nfn a() -> u64 { 1 }' },
@@ -535,6 +603,17 @@ test('finds the end of the call that fails', () => {
     ' { 1 } else { 2 }',
   );
   expect(afterCall('W { n: 1 }.next().n', 'app.W.next')).toBe('.n');
+  // Those after the value of a `match` hold its arms, whatever they start with.
+  for (const arm of ['true => 1', '0 => 1', 'k => k + 1', '(a, b) => a']) {
+    for (const before of ['match ', 'let x = match ', 'match 1 + ']) {
+      const code = `${before}risky(n) { ${arm} }`;
+      const end = callEnd(code, before.length, 'app.risky');
+      expect(code.slice(end)).toBe(` { ${arm} }`);
+    }
+  }
+  const inBrackets = 'match f(risky(n) { x => x }) { 0 => 1 }';
+  const inside = callEnd(inBrackets, 'match f('.length, 'app.risky');
+  expect(inBrackets.slice(inside)).toBe(') { 0 => 1 }');
   expect(afterCall('a + risky(n)', 'app.risky')).toBeUndefined();
 });
 
