@@ -71,8 +71,14 @@ const UNIT =
 const NAMESPACE = /^[ \t]*namespace[ \t]+([\w.]+)/gm;
 const TYPE = /\b(?:struct|enum|trait|service|type)[ \t]+(\w+)(?![\w.])/g;
 const TEST_NAME = /[ \t]+"((?:\\.|[^"\\\n])*)"/y;
-/** Lists in a signature that have braces too. */
-const CLAUSE = /\b(?:needs|fails|from|requires|ensures|where|provide)\s*$/;
+/**
+ * Lists in a signature that have braces too. In `requires n <= from {` the last
+ * word is a parameter.
+ */
+const CLAUSE =
+  /(?:\b(?:needs|fails|requires|ensures|where|provide)|[\w)\]>]\s+from)\s*$/;
+const NEXT_DECLARATION =
+  /\n[ \t]*(?:@[\w.]+(?:\([^()\n]*\))?[ \t]+)*(?:(?:pub|priv|suspend|default)[ \t]+)*(?:(?:fn|struct|enum|trait|service|type|const|impl|layer|namespace)[ \t]+[A-Za-z_]|(?:test|prop)[ \t]+")/y;
 
 /**
  * What `blood check` calls the functions and tests of a file: each by its name
@@ -105,6 +111,14 @@ export const bodyAfter = (code: string, start: number): Range | undefined => {
   for (let offset = start; offset < code.length; offset += 1) {
     const character = code[offset] ?? '';
     if (character === ';' || character === '}') return undefined;
+    // `fn swap(..) = @intrinsic("swap")` has a value instead of a body.
+    if (/^[^=<>!]=[^=>]/.test(code.slice(offset - 1, offset + 2))) {
+      return undefined;
+    }
+    if (character === '\n') {
+      NEXT_DECLARATION.lastIndex = offset;
+      if (NEXT_DECLARATION.test(code)) return undefined;
+    }
     if (!OPENERS.includes(character)) continue;
     const close = closingBracket(code, offset);
     if (close === undefined) return undefined;

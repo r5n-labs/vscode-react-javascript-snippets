@@ -55,6 +55,7 @@ import type {
   ServerCapability,
   ServerHooks,
   ServerOffers,
+  ServerPlaced,
 } from './serverHooks';
 import {
   createRestartBudget,
@@ -97,6 +98,7 @@ const UNUSED_SERVER_DELAY_MS = 60_000;
 
 export type ServerRegistration = {
   readonly offers: ServerOffers;
+  readonly placed: ServerPlaced;
   /** Whether a project has no server because its last one failed. */
   readonly hasFailed: () => boolean;
   /** Resolves when every server process has ended. It never rejects. */
@@ -374,6 +376,12 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
    * several clients. All traffic about a document passes these gates, so only
    * the client of its own root ever sends or answers anything about it.
    */
+  /** Without this, the extension answers questions about a document itself. */
+  const isOpened = async ({ uri }: TextDocument): Promise<boolean> => {
+    await host.placed(uri.toString());
+    return opened.has(uri.toString());
+  };
+
   /** By document. The client library drops the version of a report. */
   const checkedVersions = new Map<string, number | undefined>();
 
@@ -429,8 +437,9 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
           (null as R);
     },
     provideHover: async (document, position, token, next) => {
+      const isOpen = await isOpened(document);
       const answer = (await next(document, position, token)) ?? undefined;
-      if (!opened.has(document.uri.toString())) return answer;
+      if (!isOpen) return answer;
       const known =
         answer && describesWord(document, position, answer)
           ? answer
@@ -440,9 +449,10 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       );
     },
     provideDefinition: async (document, position, token, next) => {
+      const isOpen = await isOpened(document);
       const answer = await next(document, position, token);
       const isKnown = Array.isArray(answer) ? answer.length > 0 : answer;
-      if (isKnown || !opened.has(document.uri.toString())) return answer;
+      if (isKnown || !isOpen) return answer;
       const askHover = async (): Promise<Hover | undefined> => {
         const hover = await client.sendRequest(
           HoverRequest.type,
@@ -902,6 +912,7 @@ export const registerServers = (
   void placeAll();
 
   return {
+    placed: async ({ uri }) => placing.get(uri.toString()),
     offers: (document, capability) => {
       const root = routes.get(document.uri.toString());
       return root !== undefined && servers.get(root)?.has(capability) === true;

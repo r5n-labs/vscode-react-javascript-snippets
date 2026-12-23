@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -60,6 +60,7 @@ void mock.module('vscode', () => ({
   languages: {
     registerReferenceProvider: (_: unknown, value: Provider) => {
       provider = value;
+      return { dispose: () => undefined };
     },
   },
   window: {
@@ -87,12 +88,17 @@ fn f(l: Line) -> u64 { l.total() + "x" }
 `;
 
 let root = '';
+let storage = '';
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'blood-references-'));
+  storage = await mkdtemp(join(tmpdir(), 'blood-storage-'));
   await writeFile(join(root, FILE), TEXT);
   messages = [];
 });
-afterEach(() => rm(root, { recursive: true, force: true }));
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+  await rm(storage, { recursive: true, force: true });
+});
 
 const project = (text: string) => {
   const source = readSource(text);
@@ -148,9 +154,9 @@ test('a list that is shown later fits the text of that time', async () => {
       return { _tag: 'Exited', code: 0, stdout, stderr: '' };
     },
   } as unknown as BloodSession;
-  registerReferences(
+  const references = registerReferences(
     session,
-    { fsPath: join(root, 'storage') } as never,
+    { fsPath: storage } as never,
     lookup,
     () => false,
   );
@@ -176,4 +182,12 @@ test('a list that is shown later fits the text of that time', async () => {
   const starts = (await later).map(({ range }) => range.start);
   expect(starts).toEqual([new Position(8, 25)]);
   expect(messages).toHaveLength(1);
+
+  const copies = async (): Promise<string[]> =>
+    (await readdir(storage, { recursive: true })).filter((path) =>
+      path.endsWith(FILE),
+    );
+  expect(await copies()).toHaveLength(1);
+  await references.dispose();
+  expect(await copies()).toEqual([]);
 });

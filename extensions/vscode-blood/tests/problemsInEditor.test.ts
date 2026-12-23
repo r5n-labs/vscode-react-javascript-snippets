@@ -73,8 +73,8 @@ beforeAll(async () => {
     tasks: { onDidEndTaskProcess: ignore },
     TaskScope: {},
     Uri: { file: fileUri },
-    TabInputText: class {},
-    TabInputTextDiff: class {},
+    TabInputText: Boolean,
+    TabInputTextDiff: Boolean,
     window: {
       tabGroups: { all: [], onDidChangeTabs: ignore },
       visibleTextEditors: [],

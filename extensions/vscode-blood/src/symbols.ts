@@ -203,16 +203,22 @@ export const parametersOf = (signature: string): string[] => {
   const parameters: string[] = [];
   let start: number | undefined;
   let depth = 0;
+  let isInBars = false;
   for (let offset = from; offset < signature.length; offset += 1) {
     const character = signature[offset] ?? '';
     const isArrow = character === '>' && signature[offset - 1] === '-';
+    if (character === '|' && start !== undefined) {
+      // The bars around the parameters of a closure type: `on: |A, B| -> C`.
+      const isOpening = /[:(,<>]\s*$/.test(signature.slice(start - 1, offset));
+      if (isInBars || isOpening) isInBars = !isInBars;
+    }
     // The parameters follow the types in `<...>`, which can have brackets too.
     if (depth === 0 && character === '(') start = offset + 1;
     if ('([{<'.includes(character)) depth += 1;
     if (')]}>'.includes(character) && !isArrow) depth -= 1;
     if (start === undefined) continue;
     const isEnd = depth === 0;
-    if (!isEnd && !(depth === 1 && character === ',')) continue;
+    if (!isEnd && !(depth === 1 && character === ',' && !isInBars)) continue;
     parameters.push(signature.slice(start, offset).trim());
     start = offset + 1;
     if (isEnd) break;
@@ -262,25 +268,6 @@ const DECLARATION =
 const NAMESPACE = /^[ \t]*namespace[ \t]+([\w.]+)/gm;
 const TYPE_KINDS = new Set(['struct', 'enum', 'trait', 'type', 'service']);
 
-/**
- * The braces of a declaration. `type`, `const` and `fn f() = @intrinsic(...)`
- * have a value after `=` instead, and the next braces belong to other code.
- */
-const bodyOf = (code: string, start: number): Range | undefined => {
-  const body = bodyAfter(code, start);
-  if (!body) return undefined;
-  for (let offset = start; offset < body.start - 1; offset += 1) {
-    if ('([{'.includes(code[offset] ?? '')) {
-      offset = closingBracket(code, offset) ?? body.start;
-      continue;
-    }
-    if (/^[^=<>!]=[^=>]/.test(code.slice(offset - 1, offset + 2))) {
-      return undefined;
-    }
-  }
-  return body;
-};
-
 const inNamespace = (name: string, namespace: string | undefined): string =>
   namespace === undefined ? name : `${namespace}.${name}`;
 
@@ -304,7 +291,7 @@ export const findDeclarations = ({ code }: Source): DeclarationSite[] => {
     found.push({
       name: { start: end - name.length, end },
       start: match.index,
-      body: bodyOf(code, end),
+      body: bodyAfter(code, end),
       kind,
       namespace: namespaces.findLast(({ offset }) => offset < match.index)
         ?.name,

@@ -8,7 +8,6 @@ import {
   Uri,
   window,
   type CancellationToken,
-  type Disposable,
   type TextDocument,
 } from 'vscode';
 
@@ -76,8 +75,9 @@ export const registerReferences = (
   storage: Uri,
   lookup: NameLookup,
   offers: ServerOffers,
-): Disposable => {
+): { readonly dispose: () => Promise<void> } => {
   const copies = new Map<string, Copy>();
+  const lifetime = new AbortController();
 
   const copyOf = (root: string): Copy => {
     const folder = databaseFolder(storage.fsPath, root, 'names');
@@ -99,7 +99,8 @@ export const registerReferences = (
   ): Promise<string | undefined> => {
     const copy = copyOf(root);
     const run = async (): Promise<string | undefined> => {
-      if (token.isCancellationRequested) return undefined;
+      const isStopped = lifetime.signal.aborted;
+      if (isStopped || token.isCancellationRequested) return undefined;
       // All texts come from the same reading, unsaved changes included.
       const texts = new Map(
         files.map((file) => [
@@ -114,7 +115,10 @@ export const registerReferences = (
         const result = await session.run(
           copy.mirror.folder,
           ['check', '--json', '--all-errors', '--db', copy.database],
-          { signal: controller.signal, timeoutMs: TIMEOUT_MS },
+          {
+            signal: AbortSignal.any([controller.signal, lifetime.signal]),
+            timeoutMs: TIMEOUT_MS,
+          },
         );
         return result._tag === 'Exited' ? result.stdout : undefined;
       } finally {
@@ -262,7 +266,7 @@ export const registerReferences = (
     return undefined;
   };
 
-  return languages.registerReferenceProvider(
+  const provider = languages.registerReferenceProvider(
     { language: 'blood', scheme: 'file' },
     {
       provideReferences: async (
@@ -344,4 +348,18 @@ export const registerReferences = (
       },
     },
   );
+
+  return {
+    // A copy of the sources must not stay behind.
+    dispose: async () => {
+      provider.dispose();
+      lifetime.abort();
+      await Promise.all(
+        [...copies.values()].map(async ({ last, mirror }) => {
+          await last.catch(() => undefined);
+          await mirror.remove();
+        }),
+      );
+    },
+  };
 };

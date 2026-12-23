@@ -23,7 +23,7 @@ import { registerLanguageHelp, type LanguageHelp } from './language';
 import { registerLint } from './lint';
 import { registerServers, type ServerRegistration } from './server';
 import { improveDiagnostics } from './serverDiagnostics';
-import type { ServerOffers } from './serverHooks';
+import type { ServerOffers, ServerPlaced } from './serverHooks';
 import { describeRejected, describeState } from './serverMessages';
 import { createSession } from './session';
 import { createStatusItem, type StatusItem } from './statusItem';
@@ -180,6 +180,8 @@ const createFeatures = (
   const offers: ServerOffers = (document, capability) =>
     servers?.offers(document, capability) ?? false;
 
+  const placed: ServerPlaced = async (document) => servers?.placed(document);
+
   const startServers = (): ServerRegistration =>
     registerServers(session, storage, {
       hover: async (...request) => help?.hover(...request),
@@ -195,7 +197,10 @@ const createFeatures = (
       case 'tasks':
         return registerTasks(session);
       case 'help':
-        help = registerLanguageHelp(session, context, settings, offers);
+        help = registerLanguageHelp(session, context, settings, {
+          offers,
+          placed,
+        });
         return help;
       case 'servers':
         if (settings.serverEnabled) {

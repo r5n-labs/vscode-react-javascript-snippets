@@ -189,6 +189,21 @@ test('a test with providers has its own body', () => {
   expect(code.slice(unit?.body.start, unit?.body.end)).toBe(' use(1) ');
 });
 
+const bodies = (code: string): string[] =>
+  findUnits(code).map(({ body }) => code.slice(body.start, body.end).trim());
+
+test('a function without a body leaves the next body alone', () => {
+  expect(bodies('pub fn make()\npub fn good() { 1 }')).toEqual(['1']);
+  expect(
+    bodies('fn swap(a: u64) = @intrinsic("swap")\nfn next() { 2 }'),
+  ).toEqual(['2']);
+  expect(
+    bodies('fn cut(n: u64, from: u64)\n  requires n <= from { 3 }'),
+  ).toEqual(['3']);
+  expect(bodies('fn put(s: str) from { s } { 4 }')).toEqual(['4']);
+  expect(bodies('fn make() -> u64\n  requires 1 == 1\n{ 5 }')).toEqual(['5']);
+});
+
 test('a type at the end of a line ends a field, and its comma does not', () => {
   const code =
     'lines: Vec<Line>\nnote: str\nseen: Map<[u8; 4], u64>, count: u64';

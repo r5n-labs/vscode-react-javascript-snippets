@@ -4,7 +4,7 @@ import type { Settings } from './config';
 import { registerLocalTypes } from './localTypes';
 import { registerNames } from './names';
 import { registerQuickFixes } from './quickFixes';
-import type { ServerHooks, ServerOffers } from './serverHooks';
+import type { ServerHooks, ServerOffers, ServerPlaced } from './serverHooks';
 import type { BloodSession } from './session';
 import { createTypeProbe } from './typeProbe';
 
@@ -13,7 +13,7 @@ const OWN_FILES = { language: 'blood', scheme: 'file' };
 export type LanguageHelp = {
   readonly hover: ServerHooks['hover'];
   readonly definition: ServerHooks['definition'];
-  readonly dispose: () => void;
+  readonly dispose: () => Promise<void>;
 };
 
 const askNothing = (): Promise<undefined> => Promise.resolve(undefined);
@@ -27,7 +27,10 @@ export const registerLanguageHelp = (
   session: BloodSession,
   { storageUri, globalStorageUri }: ExtensionContext,
   { typesEnabled, inlayHintsEnabled }: Settings,
-  offers: ServerOffers,
+  {
+    offers,
+    placed,
+  }: { readonly offers: ServerOffers; readonly placed: ServerPlaced },
 ): LanguageHelp => {
   const storage = storageUri ?? globalStorageUri;
   const probe = typesEnabled ? createTypeProbe(session, storage) : undefined;
@@ -48,27 +51,31 @@ export const registerLanguageHelp = (
   const subscriptions = Disposable.from(
     registerQuickFixes(offers),
     languages.registerHoverProvider(OWN_FILES, {
-      provideHover: (document, position, token) =>
-        offers(document, 'hoverProvider')
+      provideHover: async (document, position, token) => {
+        await placed(document);
+        return offers(document, 'hoverProvider')
           ? undefined
-          : hover(document, position, undefined, token),
+          : hover(document, position, undefined, token);
+      },
     }),
     languages.registerDefinitionProvider(OWN_FILES, {
-      provideDefinition: (document, position, token) =>
-        offers(document, 'definitionProvider')
+      provideDefinition: async (document, position, token) => {
+        await placed(document);
+        return offers(document, 'definitionProvider')
           ? undefined
-          : names.definition(document, position, askNothing, token),
+          : names.definition(document, position, askNothing, token);
+      },
     }),
   );
 
   return {
     hover,
     definition: names.definition,
-    dispose: () => {
+    // The next start uses the same folders, so the copies must be gone first.
+    dispose: async () => {
       subscriptions.dispose();
-      names.dispose();
       types?.dispose();
-      probe?.dispose();
+      await Promise.all([names.dispose(), probe?.dispose()]);
     },
   };
 };

@@ -66,3 +66,9 @@ export type ServerOffers = (
   document: TextDocument,
   capability: ServerCapability,
 ) => boolean;
+
+/**
+ * Settles when it is known which server a document belongs to. Without this
+ * wait, a document that was just opened gets the answers of both.
+ */
+export type ServerPlaced = (document: TextDocument) => Promise<void>;

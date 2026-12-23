@@ -111,7 +111,9 @@ const isVisible = (
   namespace: string | undefined,
 ): boolean =>
   !/^priv\b/.test(signature) ||
-  (namespace !== undefined && name.startsWith(`${namespace}.`));
+  (namespace === undefined
+    ? !name.includes('.')
+    : name.startsWith(`${namespace}.`));
 
 const labelOf = ({ label }: CompletionItem): string =>
   typeof label === 'string' ? label : label.label;
@@ -226,7 +228,7 @@ const namesAtHand = (
   place: Place,
 ): CompletionItem[] => {
   const namespace = namespaceAt(source.code, start);
-  const own = namespace === undefined ? [] : table.childrenOf(namespace);
+  const own = table.childrenOf(namespace ?? '');
   const prelude = Object.values(PRELUDE).flatMap(
     (name) => table.get(name) ?? [],
   );
@@ -234,8 +236,8 @@ const namesAtHand = (
     table
       .ofKind(kind)
       .filter(({ file, name }) => {
-        const parent = name.slice(0, name.lastIndexOf('.'));
-        return !file.startsWith('std/') && parent !== namespace;
+        const parent = name.slice(0, Math.max(0, name.lastIndexOf('.')));
+        return !file.startsWith('std/') && parent !== (namespace ?? '');
       })
       .filter((symbol) => isVisible(symbol, namespace)),
   );
@@ -361,7 +363,7 @@ export const registerCompletion = (
     const { code } = source;
     const namespace = namespaceAt(code, dot);
     const start = pathStart(code, dot + 1);
-    const path = code.slice(start, dot);
+    const path = code.slice(start, dot).replaceAll('r#', '');
     const isPath = path !== '' && !isAfterDot(code, start);
     const [head = ''] = path.split('.');
     const isLocal =

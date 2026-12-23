@@ -32,7 +32,7 @@ import type { TypeProbe } from './typeProbe';
 export type Names = {
   readonly hover: ServerHooks['hover'];
   readonly definition: ServerHooks['definition'];
-  readonly dispose: () => void;
+  readonly dispose: () => Promise<void>;
 };
 
 const SYMBOL_KINDS: Readonly<Record<string, SymbolKind>> = {
@@ -141,11 +141,11 @@ export const registerNames = (
     });
 
   const inLibrary = { language: 'blood', scheme: STANDARD_SCHEME };
+  const references = registerReferences(session, storage.own, lookup, offers);
   const subscriptions = Disposable.from(
     registerStandardFiles(libraries.get),
     registerCompletion(lookup, probe, offers),
     registerSignatureHelp(lookup, offers),
-    registerReferences(session, storage.own, lookup, offers),
     languages.registerHoverProvider(inLibrary, {
       provideHover: (document, position: Position, token) =>
         hover(document, position, undefined, token),
@@ -164,10 +164,11 @@ export const registerNames = (
   return {
     hover,
     definition,
-    dispose: () => {
+    dispose: async () => {
       subscriptions.dispose();
       lookup.dispose();
       libraries.dispose();
+      await references.dispose();
     },
   };
 };

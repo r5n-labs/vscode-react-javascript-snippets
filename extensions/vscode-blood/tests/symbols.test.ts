@@ -200,6 +200,9 @@ test('parameters can have commas and brackets inside', () => {
     ),
   ).toEqual(['xs: Vec<(T, B)>', 'f: fn(B, T) -> B', 'move b: B']);
   expect(parametersOf('fn main() -> u8')).toEqual([]);
+  expect(
+    parametersOf('fn f(on: |A, Vec<B>| -> u64, n: u64 = 1 | 2, m: u64)'),
+  ).toEqual(['on: |A, Vec<B>| -> u64', 'n: u64 = 1 | 2', 'm: u64']);
 });
 
 test('the name of an impl tells the namespace of its short names', () => {
