@@ -398,9 +398,20 @@ export const placeAt = (text: string, offset: number): Place | undefined => {
   };
 };
 
+/** Every `Dep { ... }` or `Grant { ... }` in code, from its name to its brace. */
+export const findRecords = (code: string, record: 'Dep' | 'Grant'): Range[] =>
+  Array.from(code.matchAll(new RegExp(`\\b${record}\\s*\\{`, 'g'))).flatMap(
+    ({ 0: opening, index }) => {
+      const end = closingBracket(code, index + opening.length - 1);
+      return end === undefined ? [] : [{ start: index, end: end + 1 }];
+    },
+  );
+
 /** A `Dep` of a manifest. The range is that of the name, without quotes. */
 export type Dependency = Range & {
   readonly name: string;
+  /** The whole `Dep { ... }`. */
+  readonly record: Range;
   /** Such as `Blood`; undefined when the manifest leaves it out. */
   readonly source: string | undefined;
   /** Whether it is in `test_deps`. */
@@ -411,11 +422,9 @@ const SOURCE = /\bsource\s*:\s*(?:DepSource)?\.(\w+)/;
 
 export const readDependencies = (text: string): Dependency[] => {
   const code = maskLiterals(text);
-  return Array.from(code.matchAll(/\bDep\s*\{/g)).flatMap((match) => {
-    const start = match.index + match[0].length;
-    const end = closingBracket(code, start - 1);
-    if (end === undefined) return [];
-    const body = topLevel(code, { start, end });
+  return findRecords(code, 'Dep').flatMap((record) => {
+    const start = code.indexOf('{', record.start) + 1;
+    const body = topLevel(code, { start, end: record.end - 1 });
     const name = /\bname\s*:\s*"([^"]*)"/.exec(body);
     if (!name) return [];
     const nameEnd = start + name.index + name[0].length - 1;
@@ -424,9 +433,10 @@ export const readDependencies = (text: string): Dependency[] => {
       {
         ...range,
         name: text.slice(range.start, range.end),
+        record,
         source: SOURCE.exec(body)?.[1],
         isForTests: /\btest_deps\s*:\s*$/.test(
-          code.slice(0, openAt(code, match.index)[0]),
+          code.slice(0, openAt(code, record.start)[0]),
         ),
       },
     ];
@@ -502,7 +512,9 @@ export const parseOfficialPackages = (guide: string): Map<string, string> => {
   );
 };
 
-const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+export const isObject = (
+  value: unknown,
+): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export const parseObject = (
@@ -545,7 +557,7 @@ export const createOfficialPackages = ({
   return () => (known ??= load());
 };
 
-const strings = (value: unknown): string[] =>
+export const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [];
 
 const codeList = (names: readonly string[]): string =>
@@ -649,15 +661,20 @@ const fieldSnippet = (name: string, { type }: Field): string => {
 };
 
 const suggestFields = (
-  { record, used, end }: Place,
+  { record, used, end, body }: Place,
   text: string,
 ): Suggestion[] => {
+  const written = topLevel(maskLiterals(text), body);
+  const source = SOURCE.exec(written)?.[1];
+  const isForeign =
+    record === 'Grant' || source === 'Blood' || source === 'Git';
+  const allowsCallbacks = isForeign && /\ballow_ffi\s*:\s*true\b/.test(written);
   // Blood refuses these together with, or without, another field.
   const isRefused = (name: string): boolean =>
     (record === 'Git' &&
       SELECTORS.includes(name) &&
       SELECTORS.some((selector) => used.has(selector))) ||
-    (name === 'allow_callbacks' && !used.has('allow_ffi'));
+    (name === 'allow_callbacks' && !allowsCallbacks);
   // Renaming a field must not add a second value.
   const isNameOnly = /^\s*:/.test(text.slice(end));
   return Object.entries(RECORDS[record] ?? {})

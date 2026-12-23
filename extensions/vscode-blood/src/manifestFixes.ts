@@ -5,7 +5,7 @@
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 
 import {
   CodeAction,
@@ -24,8 +24,11 @@ import {
 import {
   findMembers,
   findPackages,
+  findRecords,
+  isObject,
   parseObject,
   readDependencies,
+  strings,
   topLevel,
   type OfficialPackages,
 } from './manifestCompletion';
@@ -35,7 +38,8 @@ import { maskLiterals } from './scan';
 import { ERROR_SOURCE } from './serverDiagnostics';
 import { isManifest } from './serverMessages';
 import type { BloodSession } from './session';
-import { closingBracket } from './statements';
+import { isReadByBlood, listBloodFiles } from './sources';
+import { closingBracket, type Range } from './statements';
 
 const REPAIR_COMMAND = 'bloodTools.package.repair';
 const ADD_COMMAND = 'bloodTools.package.add';
@@ -182,11 +186,75 @@ export const packageOfName = (
   return undefined;
 };
 
-/** Adds `Grant` values to the manifest at the root of a project. */
-export const insertGrants = (
+const overlaps = (name: string, namespace: string): boolean =>
+  `${name}.`.startsWith(`${namespace}.`) ||
+  `${namespace}.`.startsWith(`${name}.`);
+
+/**
+ * The names that Blood would refuse as packages, because a source of the
+ * project has a namespace there. `math.tex` also clashes with `math`.
+ */
+export const findTakenNames = async (
+  root: string,
+  names: ReadonlySet<string>,
+): Promise<Set<string>> => {
+  const taken = new Set<string>();
+  if (names.size === 0) return taken;
+  // One after another: a project can have more files than may be open at once.
+  for (const file of await listBloodFiles(root, isReadByBlood)) {
+    const text = (await readText(file)) ?? '';
+    const clashes = Array.from(
+      text.matchAll(/^[ \t]*namespace[ \t]+([\w.]+)/gm),
+    ).flatMap(({ index, 1: namespace = '' }) =>
+      [...names]
+        .filter((name) => overlaps(name, namespace))
+        .map((name) => ({ name, index })),
+    );
+    if (clashes.length === 0) continue;
+    const code = maskLiterals(text);
+    for (const { name, index } of clashes) {
+      if (/^[ \t]*namespace/.test(code.slice(index))) taken.add(name);
+    }
+  }
+  return taken;
+};
+
+const replaceRange = (
   text: string,
-  grants: readonly string[],
-): string | undefined => {
+  { start, end }: Range,
+  added: string,
+): string => text.slice(0, start) + added + text.slice(end);
+
+/** The `Grant` values of a text, each with the package that it allows. */
+const readGrants = (
+  text: string,
+): { readonly record: Range; readonly target: string | undefined }[] => {
+  const code = maskLiterals(text);
+  return findRecords(code, 'Grant').map((record) => {
+    const via = /\bvia\s*:\s*\[[^\]]*\]/.exec(
+      code.slice(record.start, record.end),
+    );
+    const start = record.start + (via?.index ?? 0);
+    const last = Array.from(
+      code.slice(start, start + (via?.[0].length ?? 0)).matchAll(/"[^"]*"/g),
+    ).at(-1);
+    const name = start + (last?.index ?? 0);
+    return {
+      record,
+      target: last && text.slice(name + 1, name + last[0].length - 1),
+    };
+  });
+};
+
+const insertGrant = (text: string, grant: string): string | undefined => {
+  // Blood accepts one `Grant` for a package, and its proposal includes what
+  // the present one allows.
+  const target = readGrants(grant)[0]?.target;
+  const present = readGrants(text).find(
+    (other) => target !== undefined && other.target === target,
+  );
+  if (present) return replaceRange(text, present.record, grant);
+
   const code = maskLiterals(text);
   const open = /\b(?:Package|Workspace)\s*\{/.exec(code);
   if (!open) return undefined;
@@ -194,63 +262,167 @@ export const insertGrants = (
   const end = closingBracket(code, start - 1);
   if (end === undefined) return undefined;
 
-  const put = (from: number, to: number, added: string): string => {
-    const at = from + code.slice(from, to).trimEnd().length;
-    const rest = code.slice(at, to).includes('\n')
-      ? text.slice(at)
-      : `\n${text.slice(at).trimStart()}`;
-    return text.slice(0, at) + added + rest;
+  const newline = text.includes('\r\n') ? '\r\n' : '\n';
+  const put = (from: number, to: number, lines: readonly string[]): string => {
+    const last = from + code.slice(from, to).trimEnd().length;
+    // A comment on the same line belongs to the value before it.
+    const line = /^[^\r\n]*(?=\r?\n)/.exec(text.slice(last, to))?.[0];
+    const at = last + (line?.length ?? 0);
+    const rest =
+      line === undefined
+        ? newline + text.slice(at).trimStart()
+        : text.slice(at);
+    return (
+      text.slice(0, at) + lines.map((added) => newline + added).join('') + rest
+    );
   };
-  const lines = grants.map((grant) => `\n        ${grant}`).join('');
+  const value = `        ${grant}`;
   const field = /\bgrants\s*:\s*#/.exec(topLevel(code, { start, end }));
-  if (!field) return put(start, end, `\n    grants: [${lines}\n    ]`);
+  if (!field) return put(start, end, ['    grants: [', value, '    ]']);
   const list = start + field.index + field[0].length - 1;
   const close = closingBracket(code, list);
-  return close === undefined ? undefined : put(list + 1, close, lines);
+  return close === undefined ? undefined : put(list + 1, close, [value]);
 };
 
-/** What a package asks for beyond the defaults. */
+/** Writes `Grant` values into the manifest at the root of a project. */
+export const insertGrants = (
+  text: string,
+  grants: readonly string[],
+): string | undefined =>
+  grants.reduce<string | undefined>(
+    (current, grant) =>
+      current === undefined ? undefined : insertGrant(current, grant),
+    text,
+  );
+
+type PackageInManifest = {
+  readonly name: string;
+  /** The path of the manifest from the root of the project, with `/`. */
+  readonly manifest: string;
+};
+
+/** What packages ask for beyond the defaults. */
 export type Approval = {
   /** The names that ask, each with what it wants. */
   readonly requests: readonly string[];
-  /** Arguments for `blood pkg add` that allow it for the package itself. */
+  /** Arguments for `blood pkg add` that allow it for the new package. */
   readonly flags: readonly string[];
-  /** `Grant` values that allow it for the packages behind it. */
+  /** Other `Dep` values that must allow more, each with its new text. */
+  readonly dependencies: readonly (PackageInManifest & {
+    readonly snippet: string;
+  })[];
+  /** `Grant` values that allow it for indirect dependencies. */
   readonly grants: readonly string[];
 };
 
+/**
+ * Reads what must be approved. Blood lists every package of the project that
+ * asks for more, not only the `added` one.
+ */
 export const readApproval = (
   answer: Readonly<Record<string, unknown>>,
+  added?: PackageInManifest,
 ): Approval | undefined => {
   if (answer['code'] !== 'authority_required') return undefined;
   const { required } = answer;
   if (!Array.isArray(required) || required.length === 0) return undefined;
   const requests: string[] = [];
   const flags: string[] = [];
+  const dependencies: Approval['dependencies'][number][] = [];
   const grants: string[] = [];
   for (const entry of required as unknown[]) {
-    if (typeof entry !== 'object' || entry === null) return undefined;
-    const {
-      name,
-      direct,
-      snippet,
-      caps,
-      allow_ffi: usesC,
-      cli_flags: allowing,
-    } = entry as Readonly<Record<string, unknown>>;
+    if (!isObject(entry)) return undefined;
+    const { name, direct, manifest, snippet, cli_flags: allowing } = entry;
     if (typeof name !== 'string' || typeof snippet !== 'string') {
       return undefined;
     }
     const wanted = [
-      ...(Array.isArray(caps) ? caps.map((cap) => `.${String(cap)}`) : []),
-      ...(usesC === true ? ['C code'] : []),
-    ];
-    requests.push(`${name}: ${wanted.join(', ')}`);
-    if (direct !== true) grants.push(snippet);
-    else if (typeof allowing === 'string') flags.push(...allowing.split(/\s+/));
-    else return undefined;
+      ...strings(entry['caps']).map((cap) => `.${cap}`),
+      ...(entry['allow_ffi'] === true ? ['C code'] : []),
+      ...strings(entry['allow_callbacks']).map((c) => `C callback ${c}`),
+    ].join(', ');
+    if (direct !== true) {
+      requests.push(`${name}: ${wanted}`);
+      grants.push(snippet);
+      continue;
+    }
+    if (typeof manifest !== 'string') return undefined;
+    if (name === added?.name && manifest === added.manifest) {
+      if (typeof allowing !== 'string') return undefined;
+      requests.push(`${name}: ${wanted}`);
+      flags.push(...allowing.split(/\s+/));
+      continue;
+    }
+    requests.push(`${name} in ${manifest}: ${wanted}`);
+    dependencies.push({ name, manifest, snippet });
   }
-  return { requests, flags, grants };
+  return { requests, flags, dependencies, grants };
+};
+
+/** Replaces the `Dep` of a package, as `blood pkg add` does. */
+export const replaceDependency = (
+  text: string,
+  name: string,
+  snippet: string,
+): string | undefined => {
+  const found = readDependencies(text).find((other) => other.name === name);
+  return found && replaceRange(text, found.record, snippet);
+};
+
+type Edit = {
+  readonly file: string;
+  readonly before: string;
+  readonly after: string;
+};
+
+/** What an approval changes in the manifests, or the text without a place. */
+const planEdits = async (
+  root: string,
+  { dependencies, grants }: Approval,
+): Promise<
+  | { readonly _tag: 'Edits'; readonly edits: readonly Edit[] }
+  | { readonly _tag: 'NoPlace'; readonly snippet: string }
+> => {
+  const edits = new Map<string, Edit>();
+  const change = (
+    file: string,
+    text: string,
+    edit: (text: string) => string | undefined,
+  ): boolean => {
+    const known = edits.get(file) ?? { file, before: text, after: text };
+    const after = edit(known.after);
+    if (after === undefined) return false;
+    edits.set(file, { ...known, after });
+    return true;
+  };
+  for (const { name, manifest, snippet } of dependencies) {
+    const file = join(root, manifest);
+    const text = await readText(file);
+    const isPlaced =
+      text !== undefined &&
+      change(file, text, (now) => replaceDependency(now, name, snippet));
+    if (!isPlaced) return { _tag: 'NoPlace', snippet };
+  }
+  const top = grants.length > 0 ? await rootManifest(root) : undefined;
+  const isGranted =
+    grants.length === 0 ||
+    (top && change(top.file, top.text, (now) => insertGrants(now, grants)));
+  return isGranted
+    ? { _tag: 'Edits', edits: [...edits.values()] }
+    : { _tag: 'NoPlace', snippet: grants.join(', ') };
+};
+
+const writeEdits = async (edits: readonly Edit[]): Promise<void> => {
+  await Promise.all(edits.map(({ file, after }) => writeFile(file, after)));
+};
+
+/** Leaves a file alone that somebody else has changed since. */
+const undoEdits = async (edits: readonly Edit[]): Promise<void> => {
+  await Promise.all(
+    edits.map(async ({ file, before, after }) => {
+      if ((await readText(file)) === after) await writeFile(file, before);
+    }),
+  );
 };
 
 type PackageAnswer =
@@ -263,8 +435,12 @@ type PackageAnswer =
   | { readonly _tag: 'Failed'; readonly message: string }
   | { readonly _tag: 'Cancelled' };
 
-const isTestFile = (path: string): boolean =>
-  /(?:(?:^|[\\/_])tests|_spec)\.blood$/.test(path);
+/** The rule of the compiler, for a path from the package folder with `/`. */
+export const isTestFile = (path: string): boolean =>
+  /(?:^|\/)tests\/|(?:^|[/_])tests\.blood$|_(?:test|spec)\.blood$/.test(path);
+
+const pathFrom = (folder: string, file: string): string =>
+  relative(folder, file).split(sep).join('/');
 
 const findPackageFolder = async (
   file: string,
@@ -278,55 +454,20 @@ const findPackageFolder = async (
   }
 };
 
-/** `blood pkg` reads and changes the files on disk. */
-const saveManifests = async (): Promise<boolean> => {
-  const saved = await Promise.all(
-    workspace.textDocuments
-      .filter(({ isDirty, uri }) => isDirty && isManifest(uri.fsPath))
-      .map((document) => document.save()),
-  );
-  return saved.every(Boolean);
-};
-
 const allow = async (
-  name: string,
-  { requests, grants }: Approval,
+  message: string,
+  { requests }: Approval,
 ): Promise<boolean> => {
+  const allowed = 'Allow';
   const choice = await window.showWarningMessage(
-    `${name} asks for more than Blood allows a new package.`,
+    message,
     {
       modal: true,
-      detail: [
-        ...requests,
-        grants.length > 0
-          ? '\nBlood Lang Tools writes this into the manifests.'
-          : '\nBlood writes this into the manifest.',
-      ].join('\n'),
+      detail: [...requests, '\nThe manifests will allow this.'].join('\n'),
     },
-    'Allow and Add',
+    allowed,
   );
-  return choice !== undefined;
-};
-
-/** The `Dep` that adds one of Blood's own packages to a project. */
-const ownerOf = async (
-  root: string,
-  name: string,
-): Promise<
-  { readonly folder: string; readonly isForTests: boolean } | undefined
-> => {
-  const folders = [
-    root,
-    ...(await findMembers(root)).map(({ folder }) => folder),
-  ];
-  for (const folder of folders) {
-    const text = await readText(join(folder, 'package.blood'));
-    const found = readDependencies(text ?? '').find(
-      (dependency) => dependency.name === name && dependency.source === 'Blood',
-    );
-    if (found) return { folder, isForTests: found.isForTests };
-  }
-  return undefined;
+  return choice === allowed;
 };
 
 const actionFor = (
@@ -347,74 +488,172 @@ export type ManifestFixes = {
   readonly offerRepair: (root: string, message: string) => void;
 };
 
-/** `onChanged` is called after a command has changed the packages. */
+/** `onChanged` is called when no command runs any more and one has succeeded. */
 export const registerManifestFixes = (
   session: Pick<BloodSession, 'binary' | 'output' | 'rootFor'>,
   official: OfficialPackages,
-  onChanged: (root: string) => void,
+  onChanged: () => void,
 ): ManifestFixes => {
   const { binary, output, rootFor } = session;
   const offered = new Set<string>();
+  const lifetime = new AbortController();
 
-  const run = (
+  const run = async (
     folder: string,
     title: string,
     args: readonly string[],
-  ): Promise<PackageAnswer> =>
-    Promise.resolve(
-      window.withProgress(
-        { location: ProgressLocation.Notification, title, cancellable: true },
-        async (_progress, token) => {
-          const abort = new AbortController();
-          const listener = token.onCancellationRequested(() => abort.abort());
-          output.info(`blood pkg ${args.join(' ')} (in ${folder})`);
-          // `blood pkg` opens no store, so a download need not hold up the
-          // other commands for the project.
-          const result = await runProcess(
-            binary.path,
-            ['pkg', ...args, '--json'],
-            { cwd: folder, signal: abort.signal, timeoutMs: TIMEOUT_MS },
-          );
-          listener.dispose();
-          if (result._tag === 'Cancelled') return result;
-          if (result._tag !== 'Exited') {
-            const message =
-              result._tag === 'TimedOut' ? 'it took too long' : result.message;
-            return { _tag: 'Failed', message } as const;
-          }
-          const answer = parseObject(result.stdout);
-          if (answer?.['ok'] === true) return { _tag: 'Done' } as const;
-          const error = answer?.['error'];
+  ): Promise<PackageAnswer> => {
+    if (lifetime.signal.aborted) return { _tag: 'Cancelled' };
+    return window.withProgress(
+      { location: ProgressLocation.Notification, title, cancellable: true },
+      async (_progress, token) => {
+        const abort = new AbortController();
+        const listener = token.onCancellationRequested(() => abort.abort());
+        output.info(`blood pkg ${args.join(' ')} (in ${folder})`);
+        // `blood pkg` opens no store, so a download need not hold up the
+        // other commands for the project.
+        const result = await runProcess(
+          binary.path,
+          ['pkg', ...args, '--json'],
+          {
+            cwd: folder,
+            signal: AbortSignal.any([abort.signal, lifetime.signal]),
+            timeoutMs: TIMEOUT_MS,
+          },
+        );
+        listener.dispose();
+        if (result._tag === 'Cancelled') return result;
+        if (result._tag !== 'Exited') {
           const message =
-            typeof error === 'string' ? error : result.stderr.trim();
-          return answer
-            ? ({ _tag: 'Refused', message, answer } as const)
-            : ({ _tag: 'Failed', message } as const);
-        },
-      ),
+            result._tag === 'TimedOut' ? 'it took too long' : result.message;
+          return { _tag: 'Failed', message } as const;
+        }
+        const answer = parseObject(result.stdout);
+        if (answer?.['ok'] === true) return { _tag: 'Done' } as const;
+        const error = answer?.['error'];
+        const message =
+          typeof error === 'string' ? error : result.stderr.trim();
+        return answer
+          ? ({ _tag: 'Refused', message, answer } as const)
+          : ({ _tag: 'Failed', message } as const);
+      },
     );
-
-  const report = async (what: string, message: string): Promise<void> => {
-    output.error(`${what}: ${message}`);
-    const [, cap, name] =
-      /\bCapEscalation: (\w+) in ([\w.]+)/.exec(message) ?? [];
-    const reason =
-      name === undefined
-        ? (message.split('\n')[0] ?? '')
-        : `${name} asks for ${cap}, which its Dep or Grant does not allow`;
-    const show = 'Show Output';
-    const choice = await window.showErrorMessage(`${what}: ${reason}`, show);
-    if (choice === show) output.show();
   };
 
-  const rootOf = async (folder: string): Promise<string> =>
-    (await rootFor(Uri.file(join(folder, 'package.blood')))) ?? folder;
+  /** Does not wait for an answer, which may never come. */
+  const report = (what: string, message: string): void => {
+    output.error(`${what}: ${message}`);
+    const show = 'Show Output';
+    void window
+      .showErrorMessage(`${what}: ${message.split('\n')[0] ?? ''}`, show)
+      .then((choice) => {
+        if (choice === show) output.show();
+      });
+  };
 
-  const finish = (root: string): void => {
-    for (const command of Object.keys(REPAIR_TITLES)) {
-      offered.delete(`${command} ${root}`);
+  /** `blood pkg` reads and changes the files on disk. */
+  const saveManifests = async (root: string): Promise<boolean> => {
+    const saved = await Promise.all(
+      workspace.textDocuments
+        .filter(({ isDirty, uri }) => isDirty && isManifest(uri.fsPath))
+        .map(async (document) =>
+          (await rootFor(document.uri)) === root ? document.save() : true,
+        ),
+    );
+    return saved.every(Boolean);
+  };
+
+  /** The command that runs for each project root. */
+  const running = new Map<string, string>();
+  let hasChanged = false;
+
+  /**
+   * Runs one command at a time for a project. All of it counts, also the time
+   * until the user answers.
+   */
+  const exclusively = async (
+    root: string,
+    key: string,
+    failure: string,
+    action: () => Promise<boolean>,
+  ): Promise<void> => {
+    if (lifetime.signal.aborted) return;
+    const current = running.get(root);
+    // Probably a double click.
+    if (current === key) return;
+    if (current !== undefined) {
+      report(failure, 'another blood pkg command still runs for this project');
+      return;
     }
-    onChanged(root);
+    running.set(root, key);
+    try {
+      if (await action()) hasChanged = true;
+    } finally {
+      running.delete(root);
+      // The features start again after a change, which stops every command.
+      if (hasChanged && running.size === 0 && !lifetime.signal.aborted) {
+        hasChanged = false;
+        onChanged();
+      }
+    }
+  };
+
+  /** Runs a command, and again if the user approves what packages ask for. */
+  const change = async (
+    root: string,
+    failure: string,
+    title: string,
+    args: readonly string[],
+    added?: PackageInManifest,
+  ): Promise<boolean> => {
+    if (!(await saveManifests(root))) {
+      report(failure, 'a manifest could not be saved');
+      return false;
+    }
+    const folder = added ? dirname(join(root, added.manifest)) : root;
+    const first = await run(folder, title, args);
+    if (first._tag === 'Done') return true;
+    if (first._tag === 'Cancelled') return false;
+
+    // `lock` and `fetch` name only the first package that asks for more. A dry
+    // run of `update` lists all of them, and what would allow it.
+    const isUnclear =
+      /\bCapEscalation\b|exceeds its package\.blood edge/.test(first.message) &&
+      args[0] !== 'update';
+    const asked = isUnclear
+      ? await run(root, title, ['update', '--dry-run'])
+      : first;
+    if (asked._tag === 'Cancelled') return false;
+    const approval =
+      asked._tag === 'Refused' ? readApproval(asked.answer, added) : undefined;
+    if (!approval) {
+      report(failure, first.message);
+      return false;
+    }
+    const message =
+      added && approval.dependencies.length === 0
+        ? `${added.name} asks for more than Blood allows a new package.`
+        : 'Packages ask for more than the manifests of this project allow.';
+    if (!(await allow(message, approval)) || lifetime.signal.aborted) {
+      return false;
+    }
+    const plan = await planEdits(root, approval);
+    if (plan._tag === 'NoPlace') {
+      report(failure, `write ${plan.snippet} into the manifest yourself`);
+      return false;
+    }
+    let isDone = false;
+    try {
+      await writeEdits(plan.edits);
+      const second = await run(folder, title, [...args, ...approval.flags]);
+      isDone = second._tag === 'Done';
+      if (second._tag !== 'Done' && second._tag !== 'Cancelled') {
+        report(failure, second.message);
+      }
+    } finally {
+      if (!isDone) await undoEdits(plan.edits);
+    }
+    return isDone;
   };
 
   const add = async (
@@ -422,61 +661,25 @@ export const registerManifestFixes = (
     name: string,
     isForTests: boolean,
   ): Promise<void> => {
+    const manifest = join(folder, 'package.blood');
+    const root = (await rootFor(Uri.file(manifest))) ?? folder;
     const failure = `Blood cannot add ${name}`;
-    const root = await rootOf(folder);
-    if (!(await saveManifests())) {
-      return report(failure, 'a manifest could not be saved');
-    }
-    const args = ['add', name, ...(isForTests ? ['--test'] : [])];
-    const title = `Adding the package ${name}`;
-    const first = await run(folder, title, args);
-    if (first._tag === 'Cancelled') return undefined;
-    if (first._tag === 'Done') return finish(root);
-    const approval =
-      first._tag === 'Refused' ? readApproval(first.answer) : undefined;
-    if (!approval) return report(failure, first.message);
-    if (!(await allow(name, approval))) return undefined;
-
-    // `blood pkg add` checks the grants but does not write them.
-    const manifest =
-      approval.grants.length > 0 ? await rootManifest(root) : undefined;
-    const granted = manifest && insertGrants(manifest.text, approval.grants);
-    if (approval.grants.length > 0 && granted === undefined) {
-      return report(failure, `write ${approval.grants.join(', ')} yourself`);
-    }
-    if (manifest && granted !== undefined) {
-      await writeFile(manifest.file, granted);
-    }
-    const second = await run(folder, title, [...args, ...approval.flags]);
-    if (second._tag === 'Done') return finish(root);
-    if (manifest && (await readText(manifest.file)) === granted) {
-      await writeFile(manifest.file, manifest.text);
-    }
-    return second._tag === 'Cancelled'
-      ? undefined
-      : report(failure, second.message);
+    await exclusively(root, `add ${name} ${folder}`, failure, () =>
+      change(
+        root,
+        failure,
+        `Adding the package ${name}`,
+        ['add', name, ...(isForTests ? ['--test'] : [])],
+        { name, manifest: pathFrom(root, manifest) },
+      ),
+    );
   };
 
-  const repair = async (
-    root: string,
-    command: RepairCommand,
-  ): Promise<void> => {
+  const repair = (root: string, command: RepairCommand): Promise<void> => {
     const failure = `Blood cannot ${command} the packages`;
-    if (!(await saveManifests())) {
-      return report(failure, 'a manifest could not be saved');
-    }
-    const title = `Running blood pkg ${command}`;
-    const result = await run(root, title, [command]);
-    if (result._tag === 'Cancelled') return undefined;
-    if (result._tag === 'Done') return finish(root);
-
-    // One of Blood's own packages that a `Dep` does not allow enough: adding it
-    // again asks for the rest.
-    const name = /\bCapEscalation: \w+ in ([\w.]+)/.exec(result.message)?.[1];
-    const owner = name === undefined ? undefined : await ownerOf(root, name);
-    return owner && name !== undefined
-      ? add(owner.folder, name, owner.isForTests)
-      : report(failure, result.message);
+    return exclusively(root, command, failure, () =>
+      change(root, failure, `Running blood pkg ${command}`, [command]),
+    );
   };
 
   /** A command has nobody who would handle its error. */
@@ -540,15 +743,20 @@ export const registerManifestFixes = (
       const name = packageOfName(text, offset, names);
       return name === undefined ? [] : [{ name, diagnostic }];
     });
-    if (wanted.length === 0) return [];
+    const taken = await findTakenNames(
+      root,
+      new Set(wanted.map(({ name }) => name)),
+    );
+    if (wanted.every(({ name }) => taken.has(name))) return [];
 
     const manifest = await readText(join(folder, 'package.blood'));
     const present = new Set([
+      ...taken,
       ...readDependencies(manifest ?? '').map(({ name }) => name),
       // The packages of the project itself need no `Dep`.
       ...(await findPackages(root)).map(({ name }) => name),
     ]);
-    const isTest = isTestFile(document.uri.fsPath);
+    const isTest = isTestFile(pathFrom(folder, document.uri.fsPath));
     return wanted
       .filter(({ name }) => !present.has(name))
       .flatMap(({ name, diagnostic }) => [
@@ -596,7 +804,10 @@ export const registerManifestFixes = (
   );
 
   return {
-    dispose: () => subscriptions.dispose(),
+    dispose: () => {
+      lifetime.abort();
+      subscriptions.dispose();
+    },
     offerRepair: (root, message) => void logged(offerRepair)(root, message),
   };
 };
