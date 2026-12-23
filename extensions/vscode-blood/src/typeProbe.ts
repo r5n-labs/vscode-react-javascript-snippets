@@ -17,11 +17,13 @@ import type { CodeUnit } from './statements';
 import {
   askAboutBinders,
   askAboutCursor,
+  askAboutExpected,
   askAboutExpression,
   askAboutName,
   findBinders,
   findTypes,
   matchBinders,
+  readExpected,
   readHole,
   readSource,
   readValue,
@@ -64,6 +66,12 @@ export type TypeProbe = {
   readonly expressionType: (
     document: TextDocument,
     end: Position,
+    token: CancellationToken,
+  ) => Promise<string | undefined>;
+  /** The type that the code expects in the place of a range of offsets. */
+  readonly expectedType: (
+    document: TextDocument,
+    range: { readonly start: number; readonly end: number },
     token: CancellationToken,
   ) => Promise<string | undefined>;
   /**
@@ -248,7 +256,7 @@ export const createTypeProbe = (
     document: TextDocument,
     key: string,
     questions: (source: Source) => readonly Question[],
-    read: (locals: readonly VisibleLocal[]) => Answer | undefined,
+    read: (report: string) => Answer | undefined,
     token: CancellationToken,
   ): Promise<Answer | undefined> => {
     const id = `${document.uri} ${key}`;
@@ -267,8 +275,7 @@ export const createTypeProbe = (
         for (const question of questions(source)) {
           if (signal.aborted) return undefined;
           const report = await run(project, document, source, question, signal);
-          const locals = report === undefined ? undefined : readHole(report);
-          const answer = locals && read(locals);
+          const answer = report === undefined ? undefined : read(report);
           if (answer === undefined) continue;
           if (document.version === version) answers.set(id, answer);
           return answer;
@@ -290,8 +297,8 @@ export const createTypeProbe = (
         document,
         `name ${offset}`,
         (source) => askAboutName(source, offset, name),
-        (locals) =>
-          locals.findLast(
+        (report) =>
+          readHole(report)?.findLast(
             (local) => local.name === name && !local.type.startsWith('?'),
           ),
         token,
@@ -302,9 +309,14 @@ export const createTypeProbe = (
         document,
         `cursor ${offset}`,
         (source) => askAboutCursor(source, offset),
-        (locals) => [
-          ...new Map(locals.map((local) => [local.name, local])).values(),
-        ],
+        (report) => {
+          const locals = readHole(report);
+          return (
+            locals && [
+              ...new Map(locals.map((local) => [local.name, local])).values(),
+            ]
+          );
+        },
         token,
       );
     },
@@ -314,10 +326,18 @@ export const createTypeProbe = (
         document,
         `expression ${offset}`,
         (source) => askAboutExpression(source, offset),
-        readValue,
+        (report) => readValue(readHole(report) ?? []),
         token,
       );
     },
+    expectedType: (document, range, token) =>
+      ask(
+        document,
+        `expected ${range.start} ${range.end}`,
+        (source) => askAboutExpected(source, range),
+        readExpected,
+        token,
+      ),
     binderTypes: async (document, units, signal) => {
       const project = await projectOf(document);
       if (!project || project.isTooBig) return undefined;

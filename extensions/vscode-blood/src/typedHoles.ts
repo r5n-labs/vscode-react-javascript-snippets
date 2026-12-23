@@ -335,6 +335,20 @@ export const askAboutExpression = (source: Source, end: number): Question[] => {
   ];
 };
 
+/** Questions about the type that the code expects instead of a range. */
+export const askAboutExpected = (
+  source: Source,
+  { start, end }: { readonly start: number; readonly end: number },
+): Question[] => {
+  const hole = `({ ${statementHole(HOLE)} })`;
+  const cut = cutUnit(source, start, start, hole);
+  const symbol = unitAt(source, start)?.symbol;
+  return [
+    question(applyEdits(source.text, [{ start, end, text: hole }]), symbol),
+    ...(cut ? [cut] : []),
+  ];
+};
+
 /** A variable without a type in the source. */
 export type Binder = { readonly name: string; readonly offset: number };
 
@@ -436,11 +450,7 @@ const withoutPlace = (type: string): string => {
   return type;
 };
 
-/** The variables that a report lists for a hole, or undefined. */
-export const readHole = (
-  report: string,
-  hole = HOLE,
-): VisibleLocal[] | undefined => {
+const answerFor = (report: string, hole: string): string | undefined => {
   let diagnostics: unknown;
   try {
     diagnostics = (JSON.parse(report) as { diagnostics?: unknown }).diagnostics;
@@ -448,11 +458,20 @@ export const readHole = (
     return undefined;
   }
   if (!Array.isArray(diagnostics)) return undefined;
-  const start = `[check] rejected typed_hole: $${hole} :`;
+  const start = `[check] rejected typed_hole: $${hole} : `;
   const answer = diagnostics.find(
     (entry): entry is string =>
       typeof entry === 'string' && entry.startsWith(start),
   );
+  return answer?.slice(start.length);
+};
+
+/** The variables that a report lists for a hole, or undefined. */
+export const readHole = (
+  report: string,
+  hole = HOLE,
+): VisibleLocal[] | undefined => {
+  const answer = answerFor(report, hole);
   if (answer === undefined) return undefined;
 
   const locals: VisibleLocal[] = [];
@@ -467,6 +486,13 @@ export const readHole = (
     });
   }
   return locals;
+};
+
+/** The type in an answer to `askAboutExpected`. */
+export const readExpected = (report: string): string | undefined => {
+  const [line = ''] = answerFor(report, HOLE)?.split('\n') ?? [];
+  const type = withoutPlace(line);
+  return type === '' || type.startsWith('?') ? undefined : type;
 };
 
 /** The type of the value in an answer to `askAboutExpression`. */

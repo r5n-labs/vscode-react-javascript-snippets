@@ -125,7 +125,12 @@ const registerLanguage = (
     registerLocalTypes(session, probe, offers, {
       inlayHints: settings.inlayHintsEnabled,
     });
-  const names = registerNames(session, context.globalStorageUri, probe, offers);
+  const names = registerNames(
+    session,
+    { shared: context.globalStorageUri, own: storage },
+    probe,
+    offers,
+  );
   servers = registerServers(session, storage, {
     hover: async (...request) =>
       (await types?.hover(...request)) ?? names.hover(...request),

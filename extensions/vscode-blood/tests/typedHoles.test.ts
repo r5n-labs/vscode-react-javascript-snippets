@@ -25,7 +25,8 @@ const show = (question: Question | undefined, line: number): string =>
   (question?.textWith([]) ?? '')
     .replaceAll(/let blood_tools_types: .*? = \.None; /g, '')
     .split('\n')
-    [line - 1]?.trim() ?? '';
+    .at(line - 1)
+    ?.trim() ?? '';
 
 const nameQuestions = (marked: string, name: string): Question[] => {
   const { text, offset } = at(marked);
@@ -128,6 +129,8 @@ const REPORT = JSON.stringify({
   ],
 });
 
+const local = (type: string) => ({ mode: 'move', name: 'x', type }) as const;
+
 describe('an answer', () => {
   test('lists the variables without the place of the hole', () => {
     expect(readHole(REPORT)).toEqual([
@@ -155,8 +158,6 @@ describe('an answer', () => {
       { name: 'x', offset: 1 },
       { name: 'x', offset: 9 },
     ];
-    const local = (type: string) =>
-      ({ mode: 'move', name: 'x', type }) as const;
     expect(
       matchBinders(binders, [local('bool'), local('u64'), local('str')]),
     ).toEqual(['u64', 'str']);

@@ -6,7 +6,7 @@
  * All offsets belong to text from `maskLiterals`.
  */
 
-type Range = { readonly start: number; readonly end: number };
+export type Range = { readonly start: number; readonly end: number };
 
 /** A function, test or operation. `body` starts after `{` and ends at `}`. */
 export type CodeUnit = Range & {
@@ -66,7 +66,7 @@ const NAMESPACE = /^[ \t]*namespace[ \t]+([\w.]+)/gm;
 /** Lists in a signature that have braces too. */
 const CLAUSE = /\b(?:needs|fails|from|requires|ensures|where)\s*$/;
 
-const bodyAfter = (code: string, start: number): Range | undefined => {
+export const bodyAfter = (code: string, start: number): Range | undefined => {
   for (let offset = start; offset < code.length; offset += 1) {
     const character = code[offset] ?? '';
     if (character === ';' || character === '}') return undefined;
@@ -122,7 +122,7 @@ const isStatementEnd = (code: string, newline: number): boolean => {
 };
 
 /** Splits at `;`, at line ends and, for match arms, at commas. */
-const splitStatements = (
+export const splitStatements = (
   code: string,
   { start, end }: Range,
   separators: string,
@@ -228,6 +228,13 @@ export const findBlocks = (code: string, { body }: CodeUnit): Block[] => {
   return blocks.toSorted((a, b) => a.start - b.start || b.end - a.end);
 };
 
+export type OpenBracket = {
+  readonly bracket: string;
+  readonly offset: number;
+  /** Whether statements stand inside. */
+  readonly isBlock: boolean;
+};
+
 /**
  * The brackets that are still open at `end`, the innermost first. `start` is
  * the start of a function or of the `impl` or `layer` around it.
@@ -236,8 +243,8 @@ export const openBrackets = (
   code: string,
   start: number,
   end: number,
-): { readonly bracket: string; readonly isBlock: boolean }[] => {
-  const open: { bracket: string; isBlock: boolean }[] = [];
+): OpenBracket[] => {
+  const open: OpenBracket[] = [];
   const bodyDepth = /^[^{(\n]*\b(?:impl|layer)\b/.test(code.slice(start, end))
     ? 1
     : 0;
@@ -249,7 +256,7 @@ export const openBrackets = (
     const isBody = open.length === bodyDepth && !CLAUSE.test(before);
     const kind = bracket === '{' ? braceKind(code, offset, end) : 'other';
     const isBlock = isBody || kind === 'statements' || kind === 'closure';
-    open.push({ bracket, isBlock });
+    open.push({ bracket, isBlock, offset });
   }
   return open.toReversed();
 };

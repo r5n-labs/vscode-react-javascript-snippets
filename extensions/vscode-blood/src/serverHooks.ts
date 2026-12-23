@@ -50,7 +50,8 @@ export type ServerCapability =
   | 'inlayHintProvider'
   | 'referencesProvider'
   | 'signatureHelpProvider'
-  | 'codeActionProvider';
+  | 'codeActionProvider'
+  | 'typeDefinitionProvider';
 
 /**
  * Whether the server of a document has a feature itself. The extension then
