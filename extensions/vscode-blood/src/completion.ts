@@ -14,6 +14,7 @@ import {
   type CompletionContext,
   type Position,
   type TextDocument,
+  type Uri,
 } from 'vscode';
 
 import {
@@ -183,11 +184,17 @@ type LateNames = {
   readonly locals: readonly CompletionItem[] | undefined;
 };
 
-/** A word that is being typed. Everything around it stays the same. */
-type OpenWord = {
+/** What stands around a word. An answer is of use while it stays the same. */
+type Around = {
   readonly document: TextDocument;
   readonly before: string;
   readonly after: string;
+  /** Counts the changes in all other files. */
+  readonly revision: number;
+};
+
+/** A word that is being typed. */
+type OpenWord = Around & {
   /** Variables that the compiler listed further up in the block. */
   readonly earlier: readonly CompletionItem[];
   readonly atHand: readonly CompletionItem[];
@@ -412,6 +419,12 @@ export const registerCompletion = (
   };
 
   let current: OpenWord | undefined;
+  let revision = 0;
+  let asked: TextDocument | undefined;
+  const countChange = (uri: Uri): void => {
+    // The text around the word tells about changes in the document itself.
+    if (uri.fsPath !== asked?.uri.fsPath) revision += 1;
+  };
   /** The last answer. Its variables stay visible until their block ends. */
   let seen:
     | {
@@ -438,9 +451,9 @@ export const registerCompletion = (
     context: NameContext,
     position: Position,
     start: number,
-    around: { readonly before: string; readonly after: string },
+    around: Around,
   ): OpenWord => {
-    const { document } = context;
+    const { document } = around;
     const place = placeAt(context.source, start);
     const isStillVisible =
       seen?.document === document &&
@@ -461,7 +474,6 @@ export const registerCompletion = (
       });
     const word: OpenWord = {
       ...around,
-      document,
       earlier: isStillVisible ? (seen?.locals ?? []) : [],
       atHand: namesAtHand(context, start, place),
       question,
@@ -500,16 +512,23 @@ export const registerCompletion = (
     { triggerKind }: CompletionContext,
   ): Promise<CompletionItem[] | CompletionList> => {
     if (offers(document, 'completionProvider')) return [];
+    asked = document;
     const text = document.getText();
     const end = document.offsetAt(position);
     const typed =
       /\w*$/.exec(text.slice(Math.max(0, end - 200), end))?.[0] ?? '';
     const start = end - typed.length;
-    const around = { before: text.slice(0, start), after: text.slice(end) };
+    const around: Around = {
+      document,
+      before: text.slice(0, start),
+      after: text.slice(end),
+      revision,
+    };
     if (
       current?.document === document &&
       current.before === around.before &&
-      current.after === around.after
+      current.after === around.after &&
+      current.revision === revision
     ) {
       return listOf(current, typed, 0);
     }
@@ -540,6 +559,7 @@ export const registerCompletion = (
     lookup.contextOf(document).catch(() => undefined);
   };
   workspace.textDocuments.forEach(prepare);
+  const watcher = workspace.createFileSystemWatcher('**/*.blood');
 
   return Disposable.from(
     languages.registerCompletionItemProvider(
@@ -548,6 +568,13 @@ export const registerCompletion = (
       '.',
     ),
     workspace.onDidOpenTextDocument(prepare),
+    workspace.onDidChangeTextDocument(({ document }) => {
+      if (document.languageId === 'blood') countChange(document.uri);
+    }),
+    watcher,
+    watcher.onDidChange(countChange),
+    watcher.onDidCreate(countChange),
+    watcher.onDidDelete(countChange),
     {
       dispose: () => {
         current?.question.cancel();
