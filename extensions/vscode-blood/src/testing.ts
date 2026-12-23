@@ -78,7 +78,10 @@ type Project = {
   readonly listing: Coalesced;
   /** File items by their path in the project. */
   files: ReadonlyMap<string, TestItem>;
-  /** The test signature of each file at the last listing. */
+  /**
+   * The test signature of each file at the last listing, also of open files
+   * that blood did not list because they belong to no package.
+   */
   signatures: ReadonlyMap<string, string>;
   state: 'Unlisted' | 'Listed' | 'Refused';
   /** When the current listing started. */
@@ -110,13 +113,53 @@ const readText = async (path: string): Promise<string | undefined> => {
   }
 };
 
-const modifiedAt = async (path: string): Promise<number> => {
+/**
+ * When a file changed, in whole milliseconds like `Date.now()`. A file that
+ * was copied or unpacked can keep its old modification time.
+ */
+const changedAt = async (path: string): Promise<number> => {
   try {
-    return (await stat(path)).mtimeMs;
+    const { mtimeMs, ctimeMs } = await stat(path);
+    return Math.floor(Math.max(mtimeMs, ctimeMs));
   } catch {
     return 0;
   }
 };
+
+const pathInProject = (root: string, path: string): string =>
+  relative(root, path).split(sep).join('/');
+
+/** The test signatures of the saved files that are open below a folder. */
+const readOpenSignatures = async (
+  root: string,
+): Promise<ReadonlyMap<string, string>> => {
+  const paths = workspace.textDocuments
+    .filter(isBloodFile)
+    .map(({ uri }) => uri.fsPath)
+    .filter((path) => path.startsWith(`${root}${sep}`));
+  return new Map(
+    await Promise.all(
+      paths.map(async (path) => {
+        const text = (await readText(path)) ?? '';
+        return [pathInProject(root, path), testSignature(text)] as const;
+      }),
+    ),
+  );
+};
+
+/** Resolves early, with undefined, when the signal aborts. */
+const untilAborted = <T>(
+  signal: AbortSignal,
+  task: Promise<T>,
+): Promise<T | undefined> =>
+  new Promise((settle, fail) => {
+    const stop = (): void => settle(undefined);
+    if (signal.aborted) stop();
+    signal.addEventListener('abort', stop, { once: true });
+    task
+      .then(settle, fail)
+      .finally(() => signal.removeEventListener('abort', stop));
+  });
 
 const unsavedText = (path: string): string | undefined =>
   workspace.textDocuments
@@ -303,6 +346,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
     project: Project,
     listed: readonly ListedTest[],
     startedAt: number,
+    openSignatures: ReadonlyMap<string, string>,
   ): Promise<void> => {
     const namesByFile = new Map<string, string[]>();
     for (const { name, file } of listed) {
@@ -319,15 +363,18 @@ export const registerTesting = (session: BloodSession): Disposable => {
       [...namesByFile].map(async ([file, names]) => {
         const path = join(project.root, file);
         const saved = await readText(path);
-        // blood may have read the file before this change.
-        const isCertain = (await modifiedAt(path)) < startedAt;
+        // blood may have read the file before a later change. It starts more
+        // than a millisecond after this time.
+        const isCertain = (await changedAt(path)) <= startedAt;
         return { file, names, path, saved, isCertain };
       }),
     );
     if (lifetime.signal.aborted) return;
 
     const files = new Map<string, TestItem>();
-    const signatures = new Map<string, string>();
+    const signatures = new Map(
+      [...openSignatures].filter(([file]) => !namesByFile.has(file)),
+    );
     let pausedAt = Date.now();
     for (const { file, names, path, saved, isCertain } of sources) {
       if (Date.now() - pausedAt > MAX_BLOCK_MS) {
@@ -357,6 +404,8 @@ export const registerTesting = (session: BloodSession): Disposable => {
 
   const readTests = async (project: Project): Promise<void> => {
     const startedAt = Date.now();
+    // Read before blood reads, so that a later change still counts as one.
+    const openSignatures = await readOpenSignatures(project.root);
     const listing = readTestListing(
       await session.run(project.root, LIST_TESTS_ARGS, {
         signal: lifetime.signal,
@@ -366,7 +415,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
     if (lifetime.signal.aborted) return;
 
     if (listing._tag === 'Listed') {
-      await applyListing(project, listing.tests, startedAt);
+      await applyListing(project, listing.tests, startedAt, openSignatures);
       project.state = 'Listed';
       project.item.error = undefined;
     } else if (listing._tag === 'Refused') {
@@ -467,20 +516,20 @@ export const registerTesting = (session: BloodSession): Disposable => {
     await project.listing.join();
   };
 
-  const checkFile = async (
-    uri: Uri,
-    read: () => Promise<string | undefined>,
-  ): Promise<void> => {
+  const checkFile = async (uri: Uri, isNew: boolean): Promise<void> => {
     if (!isInProject(uri)) return;
     if (isManifest(uri)) {
       later('projects', LISTING_DELAY_MS, reloadProjects);
       return;
     }
-    const [root, text] = await Promise.all([session.rootFor(uri), read()]);
+    const [root, text] = await Promise.all([
+      session.rootFor(uri),
+      readText(uri.fsPath),
+    ]);
     const project = root === undefined ? undefined : projects.get(root);
     if (!project || lifetime.signal.aborted) return;
 
-    const file = relative(project.root, uri.fsPath).split(sep).join('/');
+    const file = pathInProject(project.root, uri.fsPath);
     const item = project.files.get(file);
     if (item) updatePositions(item, unsavedText(uri.fsPath) ?? text ?? '');
     const isSeen =
@@ -488,8 +537,10 @@ export const registerTesting = (session: BloodSession): Disposable => {
         ? project.state === 'Unlisted' ||
           (project.state === 'Listed' &&
             testSignature(text ?? '') === (project.signatures.get(file) ?? ''))
-        : text !== undefined &&
-          (await modifiedAt(uri.fsPath)) < project.listingSince;
+        : // The times of a file do not tell when its folder was moved here.
+          !isNew &&
+          text !== undefined &&
+          (await changedAt(uri.fsPath)) <= project.listingSince;
     if (isSeen) return;
     later(listingKey(project), LISTING_DELAY_MS, project.listing.rerun);
   };
@@ -540,18 +591,20 @@ export const registerTesting = (session: BloodSession): Disposable => {
     sources: readonly TextDocument[],
   ): Promise<void> => {
     if (project.listingSince !== undefined) await project.listing.join();
+    // blood reads the files, and an open one can be unsaved or deleted.
+    const saved = await Promise.all(
+      sources.map(async ({ uri: { fsPath } }) => ({
+        file: pathInProject(project.root, fsPath),
+        signature: testSignature((await readText(fsPath)) ?? ''),
+      })),
+    );
     const key = listingKey(project);
     const isBehind =
       timers.has(key) ||
-      sources.some((document) => {
-        const { fsPath } = document.uri;
-        const file = relative(project.root, fsPath).split(sep).join('/');
-        return (
-          !document.isDirty &&
-          testSignature(document.getText()) !==
-            (project.signatures.get(file) ?? '')
-        );
-      });
+      saved.some(
+        ({ file, signature }) =>
+          signature !== (project.signatures.get(file) ?? ''),
+      );
     if (!isBehind) return;
     clearTimeout(timers.get(key));
     timers.delete(key);
@@ -560,11 +613,12 @@ export const registerTesting = (session: BloodSession): Disposable => {
 
   /**
    * Prepares the projects of a request and returns the items to run, or
-   * undefined for all.
+   * undefined for all. It can outlive a cancelled run, whose output is closed.
    */
   const prepare = async (
     run: TestRun,
     { include }: TestRunRequest,
+    signal: AbortSignal,
   ): Promise<readonly TestItem[] | undefined> => {
     if (projects.size === 0) await findProjects.join();
     // A listing can detach an item from its file.
@@ -585,10 +639,12 @@ export const registerTesting = (session: BloodSession): Disposable => {
       Array.from(affected, async (project) => {
         if (!project) return;
         const sources = await saveSources(project);
+        if (signal.aborted) return;
         warnAboutUnsaved(run, project, sources);
         await catchUp(project, sources);
       }),
     );
+    if (signal.aborted) return [];
     return wanted?.flatMap(({ item, file }) => {
       const known = knownNames.get(file);
       const current = file && known ? findCurrent(file, item, known) : item;
@@ -618,7 +674,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
     if (!isBloodFile(document)) return;
     const path = document.uri.fsPath;
     for (const { root, files } of projects.values()) {
-      const item = files.get(relative(root, path).split(sep).join('/'));
+      const item = files.get(pathInProject(root, path));
       if (!item) continue;
       later(`type ${path}`, TYPING_DELAY_MS, () =>
         updatePositions(item, document.getText()),
@@ -849,8 +905,15 @@ export const registerTesting = (session: BloodSession): Disposable => {
     const signal = AbortSignal.any([lifetime.signal, cancellation.signal]);
 
     try {
-      const include = await prepare(run, request);
-      const selections = await select(include, request.exclude, mode);
+      // A listing can take long. It goes on without a cancelled run, because
+      // the tree needs it anyway.
+      const selections = await untilAborted(
+        signal,
+        prepare(run, request, signal).then((include) =>
+          select(include, request.exclude, mode),
+        ),
+      );
+      if (!selections || signal.aborted) return;
       for (const { items } of selections) {
         for (const item of items.values()) run.enqueued(item);
       }
@@ -1036,13 +1099,13 @@ export const registerTesting = (session: BloodSession): Disposable => {
 
   const watcher = workspace.createFileSystemWatcher('**/*.blood');
   const folderWatcher = workspace.createFileSystemWatcher('**', false, true);
-  const checkSaved = (uri: Uri): void =>
-    background(checkFile(uri, () => readText(uri.fsPath)));
+  const checkSaved = (uri: Uri): void => background(checkFile(uri, false));
+  const checkCreated = (uri: Uri): void => background(checkFile(uri, true));
   // A folder that was moved here is one event, without its files.
   const checkCreatedFolder = async (uri: Uri): Promise<void> => {
     if (!isInProject(uri)) return;
     for (const file of await listBloodFiles(uri.fsPath, isOwnSource)) {
-      checkSaved(Uri.file(file));
+      checkCreated(Uri.file(file));
     }
   };
   for (const document of workspace.textDocuments) {
@@ -1052,7 +1115,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
   return Disposable.from(
     actions,
     watcher,
-    watcher.onDidCreate(checkSaved),
+    watcher.onDidCreate(checkCreated),
     watcher.onDidChange(checkSaved),
     watcher.onDidDelete(checkSaved),
     folderWatcher,
