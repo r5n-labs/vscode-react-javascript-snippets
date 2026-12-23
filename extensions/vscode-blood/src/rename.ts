@@ -4,7 +4,7 @@
  * the copy and every definition in it still means the same.
  */
 
-import { join, relative, sep } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 
 import {
   languages,
@@ -118,6 +118,8 @@ export type RenameResult =
       readonly edits: ReadonlyMap<string, readonly TextEdit[]>;
       /** Derived traits whose output can contain the name. */
       readonly changedOutput: readonly string[];
+      /** Files with the old name that Blood does not load. */
+      readonly notLoaded: readonly string[];
     }
   | { readonly _tag: 'Refused'; readonly reason: string }
   | { readonly _tag: 'Cancelled' };
@@ -125,9 +127,42 @@ export type RenameResult =
 const lineAt = (text: string, offset: number): number =>
   text.slice(0, offset).split('\n').length;
 
+/** Line starts as VS Code counts them: there a lone CR ends a line too. */
+const lineStarts = (text: string): number[] => [
+  0,
+  ...Array.from(
+    text.matchAll(/\r\n?|\n/g),
+    ({ 0: lineBreak, index }) => index + lineBreak.length,
+  ),
+];
+
+/**
+ * VS Code gives an open file one kind of line break, so an offset in the file
+ * and one in the document can differ. Lines and characters are the same.
+ */
+export const positionIn = (
+  text: string,
+  offset: number,
+): Pick<Position, 'line' | 'character'> => {
+  const starts = lineStarts(text);
+  const line = starts.findLastIndex((start) => start <= offset);
+  return { line, character: offset - (starts[line] ?? 0) };
+};
+
+export const offsetIn = (
+  text: string,
+  { line, character }: Pick<Position, 'line' | 'character'>,
+): number => (lineStarts(text)[line] ?? text.length) + character;
+
+const isSameText = (a: string, b: string): boolean =>
+  a.replaceAll(/\r\n?/g, '\n') === b.replaceAll(/\r\n?/g, '\n');
+
 const refuse = (reason: string): RenameResult => ({ _tag: 'Refused', reason });
 
-/** Derived code that never shows a name to anybody. */
+/**
+ * Derived code that never shows a name to anybody. `Json` is not one of them:
+ * it writes no name of a type, but its errors do.
+ */
 const NAMELESS_TRAITS = new Set(
   'Eq Ord Hash Default Clone Copy Discard Storable Portable Shareable'.split(
     ' ',
@@ -149,6 +184,9 @@ const wordsIn = (code: string, name: string): number[] =>
   );
 
 const isInPackage = (file: string): boolean => file.startsWith(`.blood${sep}`);
+
+const isManifest = (file: string): boolean =>
+  ['package.blood', 'workspace.blood'].includes(basename(file));
 
 const targetName = ({ symbol, member }: RenameTarget): string =>
   member?.name ?? lastPart(symbol.name);
@@ -197,11 +235,40 @@ const barePattern = (
   return undefined;
 };
 
-/** Why a declaration cannot be renamed at all. */
+const isSamePlace = (a: Place, b: Place): boolean =>
+  a.file === b.file && a.start === b.start;
+
+const notSelected = ({ symbol, member }: RenameTarget): string => {
+  const name = member ? `${symbol.name}.${member.name}` : symbol.name;
+  return `The selected word is not \`${name}\`, so it is not clear what to rename.`;
+};
+
+/** The manifest that starts the program at a function with this name. */
+const entryWith = (
+  name: string,
+  sources: Sources,
+): { readonly file: string; readonly entry: string } | undefined => {
+  for (const [file, { code, text }] of sources) {
+    if (isInPackage(file) || !isManifest(file)) continue;
+    for (const { 0: label, index } of code.matchAll(/\bentry\s*:\s*(?=")/g)) {
+      const entry = /^"([^"]*)"/.exec(text.slice(index + label.length))?.[1];
+      // `@derive(cli.Command) fn resize` starts at `Command_for_resize`.
+      const isNamed = [entry, entry?.replace(/\w+_for_/, '')].some((path) =>
+        `${path}.`.startsWith(`${name}.`),
+      );
+      if (entry && isNamed) return { file, entry };
+    }
+  }
+  return undefined;
+};
+
+/** Why a declaration cannot be renamed at all from the selected word. */
 export const whyFixed = (
-  { symbol, member, declared }: RenameTarget,
+  target: RenameTarget,
+  selected: Place,
   sources: Sources,
 ): string | undefined => {
+  const { symbol, member, declared } = target;
   const source = sources.get(declared.file);
   if (!source || isInPackage(declared.file)) {
     return `\`${symbol.name}\` does not belong to this project.`;
@@ -209,6 +276,23 @@ export const whyFixed = (
   if (!member && lastPart(symbol.name) === 'main') {
     return 'Blood starts programs at `main`, so it keeps its name.';
   }
+  const entry = member ? undefined : entryWith(symbol.name, sources);
+  if (entry) {
+    return `The program starts at \`${entry.entry}\`, and Blood does not check that name in ${entry.file}. Write the new name there first.`;
+  }
+  // The lookup takes an operation in an `impl` for a function with its name,
+  // and one in a `layer` for a member of the layer.
+  const code = sources.get(selected.file)?.code ?? '';
+  const name = targetName(target);
+  const isInImpl =
+    member?.kind !== 'operation' &&
+    !isSamePlace(selected, declared) &&
+    /\bfn\s+(?:r#)?$/.test(code.slice(0, selected.start)) &&
+    code[selected.start + name.length] !== '.';
+  if (isInImpl || (member && symbol.kind === 'layer')) {
+    return `Rename \`${name}\` where its trait or service declares it.`;
+  }
+
   const declaration = declarationAt(source, declared.start);
   const header =
     declaration && source.code.slice(declaration.start, declaration.name.start);
@@ -497,10 +581,7 @@ const findPlaces = async (
       }
       if (!isAbout(error.message, fresh)) continue;
       const wrong = near.find((place) => hasPlace(before, place));
-      const isDeclared =
-        wrong?.file === target.declared.file &&
-        wrong.start === target.declared.start;
-      if (!wrong || isDeclared) continue;
+      if (!wrong || isSamePlace(wrong, target.declared)) continue;
       excluded = withPlace(excluded, wrong);
       const starts = new Set(places.get(wrong.file));
       starts.delete(wrong.start);
@@ -526,22 +607,37 @@ const textsWith = (
   );
 
 /**
- * Derived traits of the type that can print or read the name. The hashes are
- * silent about them, because derived code is not part of the project.
+ * Derived traits that can print or read the name, such as `cli.Command`, which
+ * makes a command of it. The hashes are silent about derived code.
  */
-const outputWith = (
-  { symbol, member, declared }: RenameTarget,
-  sources: Sources,
-): string[] => {
+const outputWith = ({ declared }: RenameTarget, sources: Sources): string[] => {
   const source = sources.get(declared.file);
   const declaration = source && declarationAt(source, declared.start);
-  if (!declaration || symbol.kind === 'fn') return [];
+  if (!declaration) return [];
   return derivedTraits(source, declaration)
     .map(lastPart)
-    .filter((trait) =>
-      // Of a type itself only its text shows the name.
-      member ? !NAMELESS_TRAITS.has(trait) : trait === 'Show',
-    );
+    .filter((trait) => !NAMELESS_TRAITS.has(trait));
+};
+
+/**
+ * Files with the old name in which Blood reads nothing, such as those that
+ * `package.blood` lists in `unloaded`. No error tells about a use in them.
+ */
+const notLoadedWith = (
+  name: string,
+  sources: Sources,
+  definitions: readonly Definition[],
+): string[] => {
+  const loaded = new Set(definitions.map(({ file }) => file));
+  return [...sources]
+    .filter(
+      ([file, { code }]) =>
+        !loaded.has(file) &&
+        !isInPackage(file) &&
+        !isManifest(file) &&
+        wordsIn(code, name).length > 0,
+    )
+    .map(([file]) => file);
 };
 
 /** Definitions whose hash the file no longer has. */
@@ -611,11 +707,14 @@ export const renameSymbol = async (
   target: RenameTarget,
   newName: string,
   {
+    selected,
     uses,
     sources,
     table,
     compiler,
   }: {
+    /** The word that the user wants to rename. */
+    readonly selected: Place;
     /** Places that seem to use the target. The compiler corrects them. */
     readonly uses: readonly Place[];
     readonly sources: Sources;
@@ -624,7 +723,8 @@ export const renameSymbol = async (
   },
 ): Promise<RenameResult> => {
   const reason =
-    whyFixed(target, sources) ?? whyNotName(target, newName, sources, table);
+    whyFixed(target, selected, sources) ??
+    whyNotName(target, newName, sources, table);
   if (reason !== undefined) return refuse(reason);
 
   const original = await compiler.check(textsWith(sources, new Map()));
@@ -640,6 +740,8 @@ export const renameSymbol = async (
 
   const proven = await findPlaces(target, uses, sources, compiler);
   if (proven._tag !== 'Proven') return proven;
+  // Otherwise the lookup took the word for something else with its name.
+  if (!hasPlace(proven.places, selected)) return refuse(notSelected(target));
 
   const edits = editsFor(proven.places, sources, target, newName);
   const checked = await compiler.check(textsWith(sources, edits));
@@ -671,6 +773,7 @@ export const renameSymbol = async (
     _tag: 'Renamed',
     edits,
     changedOutput: outputWith(target, sources),
+    notLoaded: notLoadedWith(targetName(target), sources, before.definitions),
   };
 };
 
@@ -738,10 +841,10 @@ const isDefinition = (value: unknown): value is Definition => {
 
 /** Reads `blood show --json`; undefined unless every hash is known. */
 export const parseDefinitions = (stdout: string): Definition[] | undefined => {
-  const answer = jsonOf(stdout);
-  // A single definition is not in a list and does not tell its file.
-  const { ok, items = [{ file: '', ...answer }], count = 1 } = answer;
-  if (ok !== true || !Array.isArray(items)) return undefined;
+  const { ok, items, count, missing } = jsonOf(stdout);
+  // A namespace that only files outside the build have is `missing`.
+  const isComplete = ok === true || Array.isArray(missing);
+  if (!isComplete || !Array.isArray(items)) return undefined;
   const definitions = items.filter(isDefinition);
   return definitions.length === count ? definitions : undefined;
 };
@@ -758,20 +861,21 @@ export const parseUsers = (stdout: string): string[] | undefined => {
     .toSorted();
 };
 
-/** Selects everything that the project declares. */
-const patternsFor = (sources: Sources): string[] => {
+/** Selects everything that the project declares, and its impls and tests. */
+export const patternsFor = (sources: Sources): string[] => {
   const names = [...sources]
     .filter(([file]) => !isInPackage(file))
     .flatMap(([, source]) =>
       findDeclarations(source).map(({ fullName }) => fullName),
     );
-  const patterns = names.map((name) =>
-    // A pattern would select the whole library.
-    /^(?:std|bind|cli|ws)\./.test(name)
-      ? name
-      : `${name.split('.')[0] ?? name}.*`,
+  // Without a namespace, or in one that the library has too, only everything
+  // is sure to include the impls and tests.
+  const isShared = names.some((name) =>
+    /^(?:(?:std|bind|cli|ws)\.|\w+$)/.test(name),
   );
-  return [...new Set(patterns)];
+  return isShared
+    ? ['*']
+    : [...new Set(names.map((name) => `${name.split('.')[0]}.*`))];
 };
 
 const createCompiler = (
@@ -804,6 +908,7 @@ const createCompiler = (
   };
   return {
     check: async (texts) => {
+      if (signal.aborted) return { _tag: 'Cancelled' };
       const files = await mirror.update(texts);
       if (!files) {
         return { _tag: 'Failed', message: 'The project is too big to copy.' };
@@ -820,7 +925,13 @@ const createCompiler = (
       if (used._tag !== 'Exited') return used;
       const definitions = parseDefinitions(shown.stdout);
       const users = parseUsers(used.stdout);
-      return definitions && users
+      if (!users) {
+        return {
+          _tag: 'Failed',
+          message: `Blood does not know \`${symbol}\`. Files that \`package.blood\` lists in \`unloaded\` cannot be checked.`,
+        };
+      }
+      return definitions
         ? { _tag: 'Known', definitions, users }
         : {
             _tag: 'Failed',
@@ -856,6 +967,8 @@ export type RenameParts = {
 const UNKNOWN =
   'Only functions, types, fields, variants and other declarations of the project can be renamed, and it must be clear which one this is.';
 
+const WORD = /[A-Za-z_]\w*/;
+
 export const registerRename = ({
   session,
   storage,
@@ -871,6 +984,21 @@ export const registerRename = ({
       mirrors.get(root) ?? createMirror(root, join(folderOf(root), 'project'));
     mirrors.set(root, mirror);
     return mirror;
+  };
+
+  const turns = new Map<string, Promise<unknown>>();
+  /** Runs one rename after another: they share the copy of the project. */
+  const inTurn = <Answer>(
+    root: string,
+    task: () => Promise<Answer>,
+  ): Promise<Answer> => {
+    const turn = (turns.get(root) ?? Promise.resolve()).then(task);
+    // A failed rename must not block the later ones.
+    turns.set(
+      root,
+      turn.catch(() => undefined),
+    );
+    return turn;
   };
 
   const readSources = async (root: string): Promise<Sources | undefined> => {
@@ -899,7 +1027,12 @@ export const registerRename = ({
     if (!found || context?.root === undefined) return undefined;
     const { root, table } = context;
     const sources = await readSources(root);
-    return sources && { root, table, sources, target: asTarget(found, root) };
+    const word = document.getWordRangeAtPosition(position, WORD);
+    if (!sources || !word) return undefined;
+    const file = relative(root, document.uri.fsPath);
+    const text = sources.get(file)?.text ?? '';
+    const selected = { file, start: offsetIn(text, word.start) };
+    return { root, table, sources, selected, target: asTarget(found, root) };
   };
 
   return languages.registerRenameProvider(
@@ -907,11 +1040,11 @@ export const registerRename = ({
     {
       prepareRename: async (document, position, token) => {
         if (isOffered(document)) return undefined;
-        const range = document.getWordRangeAtPosition(position, /[A-Za-z_]\w*/);
+        const range = document.getWordRangeAtPosition(position, WORD);
         const asked = range && (await targetAt(document, position, token));
         if (token.isCancellationRequested) return undefined;
         if (!asked) throw new Error(UNKNOWN);
-        const reason = whyFixed(asked.target, asked.sources);
+        const reason = whyFixed(asked.target, asked.selected, asked.sources);
         if (reason !== undefined) throw new Error(reason);
         return range;
       },
@@ -920,35 +1053,36 @@ export const registerRename = ({
         const asked = await targetAt(document, position, token);
         if (token.isCancellationRequested) return undefined;
         if (!asked) throw new Error(UNKNOWN);
-        const { root, table, sources, target } = asked;
+        const { root, table, sources, selected, target } = asked;
         const locations = await findUses(document, position, token);
         if (token.isCancellationRequested) return undefined;
 
-        const uses = await Promise.all(
-          (locations ?? []).map(async ({ uri, range }) => ({
-            file: relative(root, uri.fsPath),
-            start: (await workspace.openTextDocument(uri)).offsetAt(
-              range.start,
-            ),
-          })),
-        );
+        const uses = (locations ?? []).map(({ uri, range }) => {
+          const file = relative(root, uri.fsPath);
+          const text = sources.get(file)?.text ?? '';
+          return { file, start: offsetIn(text, range.start) };
+        });
         const controller = new AbortController();
         const listener = token.onCancellationRequested(() =>
           controller.abort(),
         );
         try {
-          const result = await renameSymbol(target, newName, {
-            uses,
+          const compiler = createCompiler(
+            session,
+            mirrorOf(root),
+            join(folderOf(root), 'store'),
             sources,
-            table,
-            compiler: createCompiler(
-              session,
-              mirrorOf(root),
-              join(folderOf(root), 'store'),
+            controller.signal,
+          );
+          const result = await inTurn(root, () =>
+            renameSymbol(target, newName, {
+              selected,
+              uses,
               sources,
-              controller.signal,
-            ),
-          });
+              table,
+              compiler,
+            }),
+          );
           if (result._tag === 'Cancelled') return undefined;
           if (result._tag === 'Refused') throw new Error(result.reason);
 
@@ -958,11 +1092,14 @@ export const registerRename = ({
             [...sources].some(
               ([file, { text }]) => current.get(file)?.text !== text,
             );
-          if (isStale) {
+          const edit = isStale
+            ? undefined
+            : await workspaceEdit(root, result.edits, sources);
+          if (!edit) {
             throw new Error('The project changed meanwhile. Rename it again.');
           }
-          reportOutput(target, result.changedOutput);
-          return await workspaceEdit(root, result.edits);
+          reportUnproven(target, result);
+          return edit;
         } finally {
           listener.dispose();
         }
@@ -987,32 +1124,50 @@ const asTarget = (
 const nameLength = (symbol: BloodSymbol, member: Member | undefined): number =>
   (member?.name ?? lastPart(symbol.name)).length;
 
+/** Undefined if a document does not have the text that was checked. */
 const workspaceEdit = async (
   root: string,
   edits: ReadonlyMap<string, readonly TextEdit[]>,
-): Promise<WorkspaceEdit> => {
+  sources: Sources,
+): Promise<WorkspaceEdit | undefined> => {
   const edit = new WorkspaceEdit();
   for (const [file, changes] of edits) {
     const uri = Uri.file(join(root, file));
     const document = await workspace.openTextDocument(uri);
-    for (const { start, end, text } of changes) {
+    const text = sources.get(file)?.text ?? '';
+    if (!isSameText(document.getText(), text)) return undefined;
+    for (const { start, end, text: added } of changes) {
+      const from = positionIn(text, start);
+      const to = positionIn(text, end);
       edit.replace(
         uri,
-        new Range(document.positionAt(start), document.positionAt(end)),
-        text,
+        new Range(from.line, from.character, to.line, to.character),
+        added,
       );
     }
   }
   return edit;
 };
 
-/** The code means the same, but what derived code prints does not. */
-const reportOutput = (
+/** What the check cannot see. The checked code itself means the same. */
+const reportUnproven = (
   target: RenameTarget,
-  traits: readonly string[],
+  {
+    changedOutput,
+    notLoaded,
+  }: {
+    readonly changedOutput: readonly string[];
+    readonly notLoaded: readonly string[];
+  },
 ): void => {
-  if (traits.length === 0) return;
-  void window.showInformationMessage(
-    `The derived ${traits.join(' and ')} of ${lastPart(target.symbol.name)} can contain the new name, so what it writes or reads may change.`,
-  );
+  if (changedOutput.length > 0) {
+    void window.showInformationMessage(
+      `The derived ${changedOutput.join(' and ')} of ${lastPart(target.symbol.name)} can contain the new name, so what it writes or reads may change.`,
+    );
+  }
+  if (notLoaded.length > 0) {
+    void window.showInformationMessage(
+      `Blood does not load ${notLoaded.join(' and ')}, so \`${targetName(target)}\` keeps its old name there.`,
+    );
+  }
 };
