@@ -29,6 +29,7 @@ const searchIn = (text: string, name: string) => {
     declared,
     new Map([[FILE, { source, table }]]),
   );
+  const settle = settleByRenaming(target, declared, words, () => source);
   /** The text before each word, from the start of its line. */
   const show = (found: Iterable<Word>): string[] =>
     [...found]
@@ -43,14 +44,7 @@ const searchIn = (text: string, name: string) => {
       check: (text: string) => string | undefined,
       limit = Number.POSITIVE_INFINITY,
     ): Promise<boolean> =>
-      settleByRenaming(
-        target,
-        declared,
-        words,
-        () => source,
-        (texts) => Promise.resolve(check(texts.get(FILE) ?? '')),
-        limit,
-      ),
+      settle((texts) => Promise.resolve(check(texts.get(FILE) ?? '')), limit),
   };
 };
 
@@ -274,4 +268,283 @@ fn other(count: u64, done: bool) -> u64 { if done { count } else { 0 } }
     'let Line {',
   ]);
   expect(words.open.size).toBe(0);
+});
+
+type Failure = {
+  /** The headline of blood 0.0.20, up to the place. */
+  readonly headline: string;
+  /** The text at the place, and what stands before it. */
+  readonly at: string;
+  readonly after?: string;
+};
+
+/** Gives the reports one after another, and at the end no errors. */
+const reportInTurn = (reports: readonly (readonly Failure[])[]) => {
+  const texts: string[] = [];
+  const check = (text: string): string => {
+    texts.push(text);
+    const failures = reports[texts.length - 1] ?? [];
+    const diagnostics = failures.map(({ headline, at, after = '' }) => {
+      const from = text.indexOf(after);
+      const offset = text.indexOf(at, from + after.length);
+      if (from < 0 || offset < 0) throw new Error(`No ${at} in: ${text}`);
+      const lines = text.slice(0, offset).split('\n');
+      const column = (lines.at(-1)?.length ?? 0) + 1;
+      const place = `${FILE}:${lines.length}:${column}`;
+      return `${headline} at ${place} (expr 1)\n --> ${place}\n  |`;
+    });
+    const ok = diagnostics.length === 0;
+    return JSON.stringify({ stage: 'check', ok, diagnostics });
+  };
+  return { check, texts };
+};
+
+test('an item that a refused impl can hide is not settled by silence', async () => {
+  const { words, show, settle } = searchIn(
+    `namespace app
+
+struct Line { n: u64 }
+struct Row { n: u64 }
+
+fn Line.total(l: Line) -> u64 { l.n }
+
+trait Sum { fn sum(x: Self) -> u64 }
+
+impl Sum for Row { }
+
+fn hidden(l: Line, r: Row) -> u64 { l.total() + r.sum() }
+
+fn seen(l: Line) -> u64 { l.total() }
+`,
+    'app.Line.total',
+  );
+  const refused = {
+    headline:
+      '[contract] rejected type_mismatch: impl is missing required method `sum` of trait `app.Sum` (Sum_for_Row)',
+    at: 'impl Sum',
+  };
+  const { check } = reportInTurn([
+    [
+      {
+        headline:
+          '[check] rejected dot_call: no method `.total` on `app.Line` (app.seen)',
+        at: 'l.total',
+        after: 'fn seen',
+      },
+      refused,
+    ],
+    [refused],
+  ]);
+  expect(await settle(check)).toBe(true);
+  expect(show(words.used)).toEqual(['fn seen(l: Line) -> u64 { l.']);
+  expect(show(words.open)).toEqual(['fn hidden(l: Line, r: Row) -> u64 { l.']);
+});
+
+const TWO_TOTALS = `namespace app
+
+struct Line { n: u64 }
+struct Row { n: u64 }
+
+fn Line.total(l: Line) -> u64 { l.n }
+fn Row.total(r: Row) -> u64 { r.n }
+
+`;
+
+test('a guess behind another error is no use', async () => {
+  const { words, show, settle } = searchIn(
+    `${TWO_TOTALS}fn f(ls: Vec<Line>, rs: Vec<Row>) -> u64 {
+    let a = ls.map { x => x.total() }
+    let b: u64 = "oops"
+    let c = rs.map { x => x.total() }
+    a.len() + b + c.len()
+}
+`,
+    'app.Line.total',
+  );
+  const { check } = reportInTurn([
+    [
+      {
+        headline:
+          '[check] rejected dot_call: no method `.total` on `app.Line` (app.f)',
+        at: 'x.total',
+      },
+    ],
+    ...Array.from({ length: 5 }, () => [
+      {
+        headline:
+          '[check] rejected type_mismatch: expected `u64`, found `str` (app.f)',
+        at: '"oops"',
+      },
+    ]),
+  ]);
+  expect(await settle(check)).toBe(true);
+  // The compiler had reported this one, and then came to the next error.
+  expect(show(words.used)).toEqual(['let a = ls.map { x => x.']);
+  expect(show(words.open)).toEqual(['let c = rs.map { x => x.']);
+});
+
+test('an error that a new name does not repair makes nothing else a use', async () => {
+  const { words, show, settle } = searchIn(
+    `${TWO_TOTALS}struct Foo { n: u64 }
+
+fn f(q: Foo, r: Row, l: Line) -> u64 { q.total() + r.total() + l.total() }
+`,
+    'app.Line.total',
+  );
+  await settle((text) => {
+    const name = /q\.(\w+)/.exec(text)?.[1] ?? '';
+    return reportInTurn([
+      [
+        {
+          headline: `[check] rejected dot_call: no method \`.${name}\` on \`app.Foo\` (app.f)`,
+          at: 'q.',
+          after: 'fn f',
+        },
+      ],
+    ]).check(text);
+  });
+  expect(words.used.size).toBe(0);
+  expect(show(words.open)).toHaveLength(3);
+});
+
+test('a variant without its dot is found in patterns', async () => {
+  const { words, show, settle } = searchIn(
+    `namespace app
+
+struct Paid { n: u64 }
+
+enum Status { Open, Paid(Paid) }
+
+fn a(s: Status) -> u64 {
+    match s {
+        Paid(p) => p.n
+        Open => 0
+    }
+}
+
+fn b(s: Status) -> bool { s is Open | Paid(_) }
+
+fn c(p: Paid) -> Status { .Paid(p) }
+`,
+    'app.Status#Paid',
+  );
+  const pattern =
+    '[check] rejected unsupported_pattern: a bare `Paid` is no variant of the matched type; a lowercase name binds, or `_` matches anything';
+  const { check, texts } = reportInTurn([
+    [
+      { headline: `${pattern} (app.a)`, at: 'match' },
+      { headline: `${pattern} (app.b)`, at: 's is' },
+      {
+        headline:
+          '[check] rejected unknown_field: no variant `Paid` on app.Status: it has `Open`, `BloodToolsRenamed` (app.c)',
+        at: '.Paid',
+        after: 'fn c',
+      },
+    ],
+  ]);
+  await settle(check);
+  expect(texts.at(-1)).toContain('  BloodToolsRenamed(p) =>');
+  expect(texts.at(-1)).toContain('Open | BloodToolsRenamed(_)');
+  expect(show(words.used)).toEqual([
+    '',
+    'fn b(s: Status) -> bool { s is Open |',
+    'fn c(p: Paid) -> Status { .',
+  ]);
+});
+
+test('a pattern can mean a variant with the name of a type', () => {
+  const { words, show } = searchIn(
+    `namespace app
+
+struct Paid { n: u64 }
+
+enum Status { Open, Paid(Paid) }
+
+fn a(s: Status) -> u64 { if s is Paid(p) { p.n } else { 0 } }
+
+fn b(p: Paid) -> Status { .Paid(Paid { n: p.n }) }
+
+fn c(n: u64) -> u64 { if n is Paid.LIMIT { 1 } else { 0 } }
+`,
+    'app.Paid',
+  );
+  expect(show(words.used)).toEqual([
+    'enum Status { Open, Paid(',
+    'fn b(p:',
+    'fn b(p: Paid) -> Status { .Paid(',
+    'fn c(n: u64) -> u64 { if n is',
+  ]);
+  expect(show(words.open)).toEqual(['fn a(s: Status) -> u64 { if s is']);
+});
+
+test('labels are found in all forms of a literal', async () => {
+  const { words, show, settle } = searchIn(
+    `namespace app
+
+struct Pair<T> { r#type: T, other: u64 }
+
+fn a() -> Pair<Vec<u64>> { Pair<Vec<u64>> { r#type: [], other: 1 } }
+
+fn b() -> u64 { take(.{ r#type: 1, other: 2 }) }
+
+fn c(r#type: u64) -> u64 { take(.{ r#type, other: 2 }) }
+
+fn d(r#type: u64) -> Pair<u64> {
+    Pair {
+        r#type
+        other: 2
+    }
+}
+
+fn e(p: Pair<u64>) -> u64 { p.r#type }
+`,
+    'app.Pair#type',
+  );
+  const extra = '[check] rejected extra_struct_field: type';
+  const { check, texts } = reportInTurn([
+    [
+      { headline: `${extra} (app.a)`, at: '[]' },
+      { headline: `${extra} (app.b)`, at: '1, other', after: 'fn b' },
+      { headline: `${extra} (app.c)`, at: 'r#type, other' },
+      { headline: `${extra} (app.d)`, at: 'r#type\n' },
+      {
+        headline:
+          '[check] rejected unknown_field: no `type` field on app.Pair: it has `blood_tools_renamed`, `other` (app.e)',
+        at: 'p.r#type',
+      },
+    ],
+  ]);
+  await settle(check);
+  expect(words.used.size).toBe(5);
+  expect(words.open.size).toBe(0);
+  const changed = texts.at(-1) ?? '';
+  expect(changed).toContain('struct Pair<T> { blood_tools_renamed: T,');
+  expect(changed).toContain('{ blood_tools_renamed: [], other');
+  expect(changed).toContain('.{ blood_tools_renamed: r#type, other');
+  expect(changed).toContain('        blood_tools_renamed: r#type\n');
+  expect(changed).toContain('p.blood_tools_renamed }');
+  expect(show(words.used)).toContain('fn e(p: Pair<u64>) -> u64 { p.r#');
+});
+
+test('an error with the old name at an unknown form is not kept back', async () => {
+  const { words, settle } = searchIn(
+    `namespace app
+
+struct Line { count: u64 }
+
+fn f(count: u64) -> u64 { count }
+`,
+    'app.Line#count',
+  );
+  const { check } = reportInTurn(
+    Array.from({ length: 9 }, () => [
+      {
+        headline: '[check] rejected unknown_field: no `count` field (app.f)',
+        at: 'fn f',
+      },
+    ]),
+  );
+  await settle(check);
+  expect(words.used.size).toBe(0);
+  expect(words.open.size).toBe(1);
 });

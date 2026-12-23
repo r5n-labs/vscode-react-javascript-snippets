@@ -9,7 +9,6 @@ import {
   window,
   type CancellationToken,
   type Disposable,
-  type Position,
   type TextDocument,
 } from 'vscode';
 
@@ -54,11 +53,23 @@ type Search = {
     isLimited: boolean,
     token: CancellationToken,
   ) => Promise<boolean>;
+  /** Whether the places still fit the text of the project. */
+  readonly isCurrent: () => Promise<boolean>;
   readonly locationsOf: (words: Iterable<Word>) => Location[];
 };
 
 /** Packages that blood has fetched cannot be changed. */
 const isOwn = (file: string): boolean => !file.startsWith(`.blood${sep}`);
+
+/** The text of a file with a name. Other files have no place in the list. */
+const textWith = (
+  name: string,
+  symbols: ProjectSymbols | undefined,
+  file: string,
+): string => {
+  const text = symbols?.sourceOf(file)?.text ?? '';
+  return text.includes(name) ? text : '';
+};
 
 export const registerReferences = (
   session: BloodSession,
@@ -157,20 +168,13 @@ export const registerReferences = (
   };
 
   const prepare = async (
-    document: TextDocument,
-    position: Position,
-    token: CancellationToken,
+    context: NameContext,
+    target: Found,
   ): Promise<Search | undefined> => {
-    const context = await lookup.contextOf(document);
-    if (context?.root === undefined) return undefined;
     const { root } = context;
-    const target = await lookup.find(
-      context,
-      document.offsetAt(position),
-      token,
-    );
-    const project = await lookup.projectOf(root);
-    if (!target || !project) return undefined;
+    const project =
+      root === undefined ? undefined : await lookup.projectOf(root);
+    if (root === undefined || !project) return undefined;
 
     const { sourceOf } = project;
     const name = targetName(target);
@@ -187,19 +191,15 @@ export const registerReferences = (
     };
     const words = readWords(target, declared, contexts);
     const isInProject = isOwn(file) && sourceOf(file) !== undefined;
+    const settleWords = settleByRenaming(target, declared, words, sourceOf);
     return {
       target,
       words,
       settle: async (isLimited, current) => {
-        if (words.open.size === 0) return true;
         const canRename =
           isInProject && !(await hasTwin(context, target, name));
         return canRename
-          ? settleByRenaming(
-              target,
-              declared,
-              words,
-              sourceOf,
+          ? settleWords(
               (texts) => check(root, project, texts, current),
               isLimited ? MAX_CHECKS : Number.POSITIVE_INFINITY,
             )
@@ -210,6 +210,14 @@ export const registerReferences = (
               isLimited ? MAX_QUESTIONS : Number.POSITIVE_INFINITY,
               current,
             );
+      },
+      isCurrent: async () => {
+        const now = await lookup.projectOf(root);
+        if (now === project) return true;
+        const files = new Set([...project.files, ...(now?.files ?? [])]);
+        return [...files].every(
+          (path) => textWith(name, project, path) === textWith(name, now, path),
+        );
       },
       locationsOf: (found) =>
         [...found].flatMap(({ file: path, start }) => {
@@ -222,6 +230,38 @@ export const registerReferences = (
     };
   };
 
+  /** The same search in the text as it is now. */
+  const renew = async (
+    document: TextDocument,
+    { target: { symbol, member } }: Search,
+  ): Promise<Search | undefined> => {
+    const context = await lookup.contextOf(document);
+    if (!context) return undefined;
+    const target = await lookup.open(
+      context,
+      member
+        ? { _tag: 'Member', owner: symbol, member: member.name }
+        : { _tag: 'Symbol', symbol },
+    );
+    return target && prepare(context, target);
+  };
+
+  /** Searches again when somebody has changed the text in the meantime. */
+  const complete = async (
+    document: TextDocument,
+    search: Search,
+    isLimited: boolean,
+    token: CancellationToken,
+  ): Promise<{ search: Search; isFinished: boolean } | undefined> => {
+    let current: Search | undefined = search;
+    while (current && !token.isCancellationRequested) {
+      const isFinished = await current.settle(isLimited, token);
+      if (await current.isCurrent()) return { search: current, isFinished };
+      current = await renew(document, current);
+    }
+    return undefined;
+  };
+
   return languages.registerReferenceProvider(
     { language: 'blood', scheme: 'file' },
     {
@@ -232,14 +272,16 @@ export const registerReferences = (
         token,
       ) => {
         if (offers(document, 'referencesProvider')) return undefined;
-        const search = await prepare(document, position, token);
-        if (!search) return undefined;
-        const { target, words, settle, locationsOf } = search;
-        const isFinished = await settle(true, token);
-        if (token.isCancellationRequested) return undefined;
+        const context = await lookup.contextOf(document);
+        const target =
+          context &&
+          (await lookup.find(context, document.offsetAt(position), token));
+        const search = target && (await prepare(context, target));
+        const first = search && (await complete(document, search, true, token));
+        if (!first || token.isCancellationRequested) return undefined;
 
-        const found = (): Location[] => [
-          ...(includeDeclaration ? [locationOf(target)] : []),
+        const found = ({ target: own, words, locationsOf }: Search) => [
+          ...(includeDeclaration ? [locationOf(own)] : []),
           ...locationsOf(words.used),
         ];
         const show = (locations: readonly Location[]): Thenable<unknown> =>
@@ -251,38 +293,54 @@ export const registerReferences = (
           );
         const name = `\`${targetName(target)}\``;
 
-        const reportOpen = async (): Promise<void> => {
-          const { size } = words.open;
-          if (size === 0) return;
-          const action = await window.showWarningMessage(
-            `The references to ${name} can be incomplete: the compiler gave no answer for ${size === 1 ? '1 place' : `${size} places`} with this name, mostly because of an error in the code there.`,
-            'Show Places',
-          );
-          if (action) await show(locationsOf(words.open));
-        };
-        const goOn = async (): Promise<void> => {
-          const action = await window.showWarningMessage(
-            `The list of references to ${name} is not complete yet: the search takes long.`,
-            'Continue',
-          );
-          if (!action) return;
-          const isCancelled = await window.withProgress(
+        /** Goes on until the list is complete, however long that takes. */
+        const goOn = async (last: Search): Promise<Search | undefined> => {
+          const done = await window.withProgress(
             {
               location: ProgressLocation.Notification,
               title: `Looking for references to ${name}`,
               cancellable: true,
             },
             async (_progress, current) => {
-              await settle(false, current);
-              return current.isCancellationRequested;
+              const result = await complete(document, last, false, current);
+              if (current.isCancellationRequested) return undefined;
+              if (!result) {
+                void window.showWarningMessage(
+                  `${name} is no longer in the code.`,
+                );
+              }
+              return result;
             },
           );
-          if (isCancelled) return;
-          await show(found());
-          await reportOpen();
+          return done?.search;
         };
-        void (isFinished ? reportOpen() : goOn());
-        return found();
+        const showAll = async (last: Search): Promise<void> => {
+          const now = await goOn(last);
+          if (!now) return;
+          await show(found(now));
+          await reportOpen(now);
+        };
+        const reportOpen = async (last: Search): Promise<void> => {
+          const { size } = last.words.open;
+          if (size === 0) return;
+          const action = await window.showWarningMessage(
+            `The references to ${name} can be incomplete: the compiler gave no answer for ${size === 1 ? '1 place' : `${size} places`} with this name, mostly because of an error in the code.`,
+            'Show Places',
+          );
+          if (!action) return;
+          // The code can be repaired by now.
+          if (!(await last.isCurrent())) return showAll(last);
+          await show(last.locationsOf(last.words.open));
+        };
+        const offerMore = async (last: Search): Promise<void> => {
+          const action = await window.showWarningMessage(
+            `The list of references to ${name} is not complete yet: the search takes long.`,
+            'Continue',
+          );
+          if (action) await showAll(last);
+        };
+        void (first.isFinished ? reportOpen : offerMore)(first.search);
+        return found(first.search);
       },
     },
   );
