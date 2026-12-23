@@ -1,134 +1,64 @@
 import { join, sep } from 'node:path';
 
 import {
+  commands,
   languages,
   Location,
-  Range,
+  ProgressLocation,
   Uri,
-  workspace,
+  window,
   type CancellationToken,
   type Disposable,
+  type Position,
+  type TextDocument,
 } from 'vscode';
 
+import { createMirror, type Mirror } from './mirror';
 import {
+  locationIn,
   locationOf,
-  pathStart,
   type Found,
+  type NameContext,
   type NameLookup,
 } from './nameLookup';
 import type { ProjectSymbols } from './projectSymbols';
 import type { ServerOffers } from './serverHooks';
 import { databaseFolder } from './serverMessages';
 import type { BloodSession } from './session';
-import { lastPart, resolvePath, type SymbolTable } from './symbols';
-import type { Source } from './typedHoles';
-import { namespaceAt } from './typeText';
+import { parentOf } from './symbols';
+import {
+  readWords,
+  settleByRenaming,
+  targetName,
+  type Word,
+  type Words,
+} from './uses';
 
 const TIMEOUT_MS = 60_000;
-/** Each question runs the compiler for about a fifth of a second. */
+/** Runs of the compiler before the list appears; the user can then go on. */
+const MAX_CHECKS = 20;
 const MAX_QUESTIONS = 100;
 
-type Caller = { readonly file: string; readonly line: number };
-
-type Place = {
-  readonly file: string;
-  readonly source: Source;
-  readonly start: number;
+/** A private copy of a project, for one check after another. */
+type Copy = {
+  readonly mirror: Mirror;
+  readonly database: string;
+  last: Promise<unknown>;
 };
 
-/** Reads `blood show --callers --kind all --json`. */
-export const parseCallers = (output: string): Caller[] | undefined => {
-  let callers: unknown;
-  try {
-    callers = (JSON.parse(output) as { callers?: unknown }).callers;
-  } catch {
-    return undefined;
-  }
-  if (!Array.isArray(callers)) return undefined;
-  return callers.filter(
-    (caller: Partial<Caller> | null): caller is Caller =>
-      typeof caller?.file === 'string' &&
-      typeof caller.line === 'number' &&
-      caller.line > 0,
-  );
+type Search = {
+  readonly target: Found;
+  readonly words: Words;
+  /** Resolves to false when it stopped at the limit. */
+  readonly settle: (
+    isLimited: boolean,
+    token: CancellationToken,
+  ) => Promise<boolean>;
+  readonly locationsOf: (words: Iterable<Word>) => Location[];
 };
 
-/** All words with this name, in code only. */
-export const findWords = (code: string, name: string): number[] =>
-  Array.from(
-    code.matchAll(new RegExp(`(?<![\\w])${name}(?!\\w)`, 'g')),
-    ({ index }) => index,
-  );
-
-const lineOf = (text: string, offset: number): number =>
-  text.slice(0, offset).split('\n').length;
-
-/** Whether a word belongs to one of the definitions that use the symbol. */
-const isInCaller = (
-  { file, source, start }: Place,
-  callers: readonly Caller[],
-): boolean => {
-  const { units, text } = source;
-  const own = callers.filter((caller) => caller.file === file);
-  if (own.length === 0) return false;
-  const unit = units.find((item) => item.start <= start && start < item.end);
-  // The compiler counts from the first comment line of a definition.
-  const line = lineOf(text, start);
-  const next = units.find((item) => item.start > start);
-  const last = unit ? lineOf(text, unit.start) : line;
-  const first = next ? lineOf(text, next.start) : Number.POSITIVE_INFINITY;
-  return own.some((caller) => caller.line <= last && caller.line <= first);
-};
-
-const isSame = (a: Found, b: Found): boolean =>
-  a.symbol.name === b.symbol.name && a.member?.name === b.member?.name;
-
-const placesOf = ({ files, sourceOf }: ProjectSymbols, name: string): Place[] =>
-  files
-    .filter((file) => !file.startsWith(`.blood${sep}`))
-    .flatMap((file) => {
-      const source = sourceOf(file);
-      return source
-        ? findWords(source.code, name).map((start) => ({
-            file,
-            source,
-            start,
-          }))
-        : [];
-    });
-
-/** What the text alone tells about a word with the name of the target. */
-const usedAs = (
-  { source: { code }, start }: Place,
-  { symbol, member }: Found,
-  table: SymbolTable,
-): 'Named' | 'Unclear' | 'Short' | 'Other' => {
-  const name = member?.name ?? lastPart(symbol.name);
-  const isShort =
-    /[{,]\s*$/.test(code.slice(0, start).slice(-200)) &&
-    /^\w+\s*[,}]/.test(code.slice(start, start + 200));
-  // `Line { count }` names the field and a variable at once.
-  if (member?.kind === 'field' && isShort) return 'Short';
-  const from = pathStart(code, start);
-  const isAfterDot = code[from - 1] === '.';
-  const path = code.slice(from, start + name.length);
-  const meaning = isAfterDot
-    ? undefined
-    : resolvePath(path, namespaceAt(code, start), table);
-  if (meaning?._tag === 'Symbol') {
-    return !member && meaning.symbol.name === symbol.name ? 'Named' : 'Other';
-  }
-  if (meaning) {
-    const isSameMember = meaning.member === member?.name;
-    return isSameMember && meaning.owner.name === symbol.name
-      ? 'Named'
-      : 'Other';
-  }
-  const isLabel = /^\w+\s*:(?!:)/.test(code.slice(start, start + 200));
-  return isAfterDot || path !== name || (member && isLabel)
-    ? 'Unclear'
-    : 'Other';
-};
+/** Packages that blood has fetched cannot be changed. */
+const isOwn = (file: string): boolean => !file.startsWith(`.blood${sep}`);
 
 export const registerReferences = (
   session: BloodSession,
@@ -136,32 +66,160 @@ export const registerReferences = (
   lookup: NameLookup,
   offers: ServerOffers,
 ): Disposable => {
-  const askCallers = async (
+  const copies = new Map<string, Copy>();
+
+  const copyOf = (root: string): Copy => {
+    const folder = databaseFolder(storage.fsPath, root, 'names');
+    const copy = copies.get(root) ?? {
+      mirror: createMirror(root, join(folder, 'project')),
+      database: join(folder, 'store'),
+      last: Promise.resolve(),
+    };
+    copies.set(root, copy);
+    return copy;
+  };
+
+  /** Checks the project with other texts for some of its files. */
+  const check = (
     root: string,
-    name: string,
+    { files, sourceOf }: ProjectSymbols,
+    changed: ReadonlyMap<string, string>,
     token: CancellationToken,
-  ): Promise<Caller[] | undefined> => {
-    const controller = new AbortController();
-    const listener = token.onCancellationRequested(() => controller.abort());
-    try {
-      const result = await session.run(
-        root,
-        [
-          'show',
-          '--callers',
-          '--kind',
-          'all',
-          '--json',
-          name,
-          '--db',
-          databaseFolder(storage.fsPath, root, 'names'),
-        ],
-        { signal: controller.signal, timeoutMs: TIMEOUT_MS },
+  ): Promise<string | undefined> => {
+    const copy = copyOf(root);
+    const run = async (): Promise<string | undefined> => {
+      if (token.isCancellationRequested) return undefined;
+      // All texts come from the same reading, unsaved changes included.
+      const texts = new Map(
+        files.map((file) => [
+          file,
+          changed.get(file) ?? sourceOf(file)?.text ?? '',
+        ]),
       );
-      return result._tag === 'Exited' ? parseCallers(result.stdout) : undefined;
-    } finally {
-      listener.dispose();
+      if (!(await copy.mirror.update(texts))) return undefined;
+      const controller = new AbortController();
+      const listener = token.onCancellationRequested(() => controller.abort());
+      try {
+        const result = await session.run(
+          copy.mirror.folder,
+          ['check', '--json', '--all-errors', '--db', copy.database],
+          { signal: controller.signal, timeoutMs: TIMEOUT_MS },
+        );
+        return result._tag === 'Exited' ? result.stdout : undefined;
+      } finally {
+        listener.dispose();
+      }
+    };
+    const turn = copy.last.catch(() => undefined).then(run);
+    copy.last = turn;
+    return turn;
+  };
+
+  /** Asks for the meaning of one word after another. */
+  const askEach = async (
+    contexts: ReadonlyMap<string, NameContext>,
+    target: Found,
+    { used, open }: Words,
+    limit: number,
+    token: CancellationToken,
+  ): Promise<boolean> => {
+    let questions = 0;
+    for (const word of open) {
+      if (token.isCancellationRequested) return true;
+      if (questions >= limit) return false;
+      questions += 1;
+      const context = contexts.get(word.file);
+      const meaning =
+        context && (await lookup.find(context, word.start, token));
+      if (!meaning) continue;
+      open.delete(word);
+      const isSame =
+        meaning.symbol.name === target.symbol.name &&
+        meaning.symbol.file === target.symbol.file &&
+        meaning.member?.name === target.member?.name;
+      if (isSame) used.add(word);
     }
+    return true;
+  };
+
+  /** A renamed method would leave its calls to a trait with the same name. */
+  const hasTwin = async (
+    context: NameContext,
+    { symbol, member }: Found,
+    name: string,
+  ): Promise<boolean> => {
+    if (member) return false;
+    const operations = await lookup.operationsOf(
+      context,
+      parentOf(symbol.name),
+    );
+    return operations.some((operation) => operation.member?.name === name);
+  };
+
+  const prepare = async (
+    document: TextDocument,
+    position: Position,
+    token: CancellationToken,
+  ): Promise<Search | undefined> => {
+    const context = await lookup.contextOf(document);
+    if (context?.root === undefined) return undefined;
+    const { root } = context;
+    const target = await lookup.find(
+      context,
+      document.offsetAt(position),
+      token,
+    );
+    const project = await lookup.projectOf(root);
+    if (!target || !project) return undefined;
+
+    const { sourceOf } = project;
+    const name = targetName(target);
+    const contexts = new Map<string, NameContext>();
+    for (const file of project.files.filter(isOwn)) {
+      const hasName = sourceOf(file)?.code.includes(name) === true;
+      const own = hasName ? await lookup.contextIn(context, file) : undefined;
+      if (own) contexts.set(file, own);
+    }
+    const { file } = target.symbol;
+    const declared = {
+      file,
+      end: (target.member?.at ?? target.declaration.name).end,
+    };
+    const words = readWords(target, declared, contexts);
+    const isInProject = isOwn(file) && sourceOf(file) !== undefined;
+    return {
+      target,
+      words,
+      settle: async (isLimited, current) => {
+        if (words.open.size === 0) return true;
+        const canRename =
+          isInProject && !(await hasTwin(context, target, name));
+        return canRename
+          ? settleByRenaming(
+              target,
+              declared,
+              words,
+              sourceOf,
+              (texts) => check(root, project, texts, current),
+              isLimited ? MAX_CHECKS : Number.POSITIVE_INFINITY,
+            )
+          : askEach(
+              contexts,
+              target,
+              words,
+              isLimited ? MAX_QUESTIONS : Number.POSITIVE_INFINITY,
+              current,
+            );
+      },
+      locationsOf: (found) =>
+        [...found].flatMap(({ file: path, start }) => {
+          const source = sourceOf(path);
+          const end = start + name.length;
+          return source
+            ? [locationIn(Uri.file(join(root, path)), source, { start, end })]
+            : [];
+        }),
+    };
   };
 
   return languages.registerReferenceProvider(
@@ -174,74 +232,57 @@ export const registerReferences = (
         token,
       ) => {
         if (offers(document, 'referencesProvider')) return undefined;
-        const context = await lookup.contextOf(document);
-        if (context?.root === undefined) return undefined;
-        const { root, table } = context;
-        const target = await lookup.find(
-          context,
-          document.offsetAt(position),
-          token,
-        );
-        const project = await lookup.projectOf(root);
-        if (!target || !project || token.isCancellationRequested) {
-          return undefined;
-        }
+        const search = await prepare(document, position, token);
+        if (!search) return undefined;
+        const { target, words, settle, locationsOf } = search;
+        const isFinished = await settle(true, token);
+        if (token.isCancellationRequested) return undefined;
 
-        const name = target.member?.name ?? lastPart(target.symbol.name);
-        const callers = target.member
-          ? undefined
-          : await askCallers(root, target.symbol.name, token);
-        const declared = locationOf(target);
-        const found: Location[] = includeDeclaration ? [declared] : [];
-        let questions = 0;
-        let isCut = false;
-
-        for (const place of placesOf(project, name)) {
-          if (token.isCancellationRequested) return undefined;
-          const { file, start } = place;
-          const uri = Uri.file(join(root, file));
-          const isDeclaration =
-            uri.toString() === target.uri.toString() &&
-            // The name of a function can have its type in front.
-            start + name.length ===
-              (target.member?.at ?? target.declaration.name).end;
-          const use = isDeclaration ? 'Other' : usedAs(place, target, table);
-          if (use === 'Other') continue;
-          if (use === 'Unclear' && callers && !isInCaller(place, callers)) {
-            continue;
-          }
-
-          if (questions >= MAX_QUESTIONS) {
-            isCut = true;
-            break;
-          }
-          const other = await workspace.openTextDocument(uri);
-          const otherContext = await lookup.contextOf(other);
-          if (use === 'Unclear') questions += 1;
-          if (!otherContext) continue;
-          if (use === 'Short') {
-            const owner = await lookup.labelOwner(otherContext, start, token);
-            if (owner?.name !== target.symbol.name) continue;
-          } else {
-            const meaning = await lookup.find(otherContext, start, token);
-            if (!meaning || !isSame(meaning, target)) continue;
-          }
-          found.push(
-            new Location(
-              uri,
-              new Range(
-                other.positionAt(start),
-                other.positionAt(start + name.length),
-              ),
-            ),
+        const found = (): Location[] => [
+          ...(includeDeclaration ? [locationOf(target)] : []),
+          ...locationsOf(words.used),
+        ];
+        const show = (locations: readonly Location[]): Thenable<unknown> =>
+          commands.executeCommand(
+            'editor.action.showReferences',
+            document.uri,
+            position,
+            locations,
           );
-        }
-        if (isCut) {
-          session.output.warn(
-            `Stopped looking for ${target.symbol.name} after ${MAX_QUESTIONS} questions to the compiler; the list of references is not complete.`,
+        const name = `\`${targetName(target)}\``;
+
+        const reportOpen = async (): Promise<void> => {
+          const { size } = words.open;
+          if (size === 0) return;
+          const action = await window.showWarningMessage(
+            `The references to ${name} can be incomplete: the compiler gave no answer for ${size === 1 ? '1 place' : `${size} places`} with this name, mostly because of an error in the code there.`,
+            'Show Places',
           );
-        }
-        return found;
+          if (action) await show(locationsOf(words.open));
+        };
+        const goOn = async (): Promise<void> => {
+          const action = await window.showWarningMessage(
+            `The list of references to ${name} is not complete yet: the search takes long.`,
+            'Continue',
+          );
+          if (!action) return;
+          const isCancelled = await window.withProgress(
+            {
+              location: ProgressLocation.Notification,
+              title: `Looking for references to ${name}`,
+              cancellable: true,
+            },
+            async (_progress, current) => {
+              await settle(false, current);
+              return current.isCancellationRequested;
+            },
+          );
+          if (isCancelled) return;
+          await show(found());
+          await reportOpen();
+        };
+        void (isFinished ? reportOpen() : goOn());
+        return found();
       },
     },
   );
