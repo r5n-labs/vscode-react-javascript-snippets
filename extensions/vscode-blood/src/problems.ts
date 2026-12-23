@@ -37,6 +37,14 @@ const MISSING_TEXTS: Partial<Record<string, (detail: string) => string>> = {
   reserved_copy: () =>
     '`copy` and `clone` belong to the language: rename the function.',
   unbound_name: (name) => `\`${name}\` is not bound, or it is private.`,
+  contract_violation_static: () =>
+    'This breaks a rule of the type, or a `requires` or `ensures`: change the value or the rule.',
+  service_wiring: (name) => `\`${name}\` uses a service that it does not hold.`,
+  invalid_operator: (found) => {
+    const type = found.replace(/^found /, '');
+    const isOwn = /^`(?!std\.)\w+\./.test(type);
+    return `The operator does not work for ${type}.${isOwn ? ' `<` and the like need `@derive(Ord)`.' : ''}`;
+  },
 };
 
 /** Splits the text of an error into the message and the places it names. */
@@ -44,7 +52,7 @@ export const explain = (code: string, raw: string): Explanation => {
   const [head = '', ...rest] = raw.split(/\n(?=(?:hint|note): )/);
   const plain = head.replace(/^(?:rejected|unsupported) [\w ]+?(?:: |$)/, '');
   const missing = MISSING_TEXTS[code];
-  const isBare = plain === '' || /^[\w.]+$/.test(plain);
+  const isBare = /^(?:[\w.]*|found `[^`]+`)$/.test(plain);
   const hint = rest.find((part) => part.startsWith('hint: '))?.slice(6);
   const message = missing && isBare ? missing(plain) : plain || (hint ?? raw);
 
@@ -278,6 +286,10 @@ export type ProjectError = {
   readonly column: number;
 };
 
+const PLACE = /^ *--> (.+\.blood):(\d+):(\d+)$/m;
+/** Errors in a signature have only this. */
+const PLACE_IN_HEADLINE = /^.* \(in (.+\.blood):(\d+):(\d+)\)$/;
+
 /**
  * Reads the errors in the answer of a command that refused a project. Only
  * errors of a check: the language server shows the others in every file.
@@ -287,16 +299,28 @@ export const parseCheckErrors = (
 ): ProjectError[] =>
   diagnostics.flatMap((diagnostic) => {
     const [headline = ''] = diagnostic.split('\n', 1);
-    const match =
-      /^\[(?!load\]|syntax\])\w+\] ((?:rejected|unsupported) (\w+)[\s\S]*?) \((?:in )?(?:[^()]*\) at )?([^\s()]+\.blood):(\d+):(\d+)/.exec(
+    const [, raw = '', kind, name] =
+      /^\[(?!load\]|syntax\])\w+\] ((rejected|unsupported) (\w+).*)$/.exec(
         headline,
-      );
-    if (!match) return [];
-    const [, raw = '', code = '', file = '', line, column] = match;
+      ) ?? [];
+    const [, file, line = '', column = ''] =
+      PLACE.exec(diagnostic) ?? PLACE_IN_HEADLINE.exec(headline) ?? [];
+    if (name === undefined || file === undefined) return [];
+    // `... (shop.total) at shop.blood:3:21 (expr 0)`
+    const text = raw
+      .slice(0, raw.lastIndexOf(`${file}:${line}:${column}`))
+      .replace(/ (?:at |\(in )$/, '')
+      .replace(/ \([^()]*\)$/, '');
+    const hints = Array.from(
+      diagnostic.matchAll(/^ +(hint: .+)$/gm),
+      ([, hint = '']) => hint,
+    );
+    // The language server gives the same codes.
+    const code = kind === 'unsupported' ? `unsupported:${name}` : name;
     return [
       {
         code,
-        message: explain(code, raw.replace(/ \([^()]*\)$/, '')).message,
+        message: explain(code, [text, ...hints].join('\n')).message,
         file,
         line: Math.max(0, Number(line) - 1),
         column: Math.max(0, Number(column) - 1),
@@ -304,12 +328,58 @@ export const parseCheckErrors = (
     ];
   });
 
-/** Reads an error in `package.blood` or `blood-lint.json`. */
+/** An error that `blood pkg lock` or `blood pkg fetch` can repair. */
+export const LOCK_ERROR = 'package_lock';
+
+/** The command that the message of a `LOCK_ERROR` names. */
+export const lockCommand = (message: string): 'lock' | 'fetch' | undefined =>
+  /`blood pkg lock`/.test(message)
+    ? 'lock'
+    : /`blood pkg fetch`/.test(message)
+      ? 'fetch'
+      : undefined;
+
+/** Reads an error about dependencies, which has a file but no position. */
+const parseDependencyError = (
+  message: string,
+  readText: (file: string) => string | undefined,
+): ProjectError | undefined => {
+  const [, folder = '', kind, detail = ''] =
+    /^((?:[^:]*\/)?)package\.(blood|lock): (.+)$/s.exec(message) ?? [];
+  if (kind === undefined) return undefined;
+  const isLock = kind === 'lock';
+  const file =
+    ['package.blood', 'workspace.blood']
+      .map((name) => `${folder}${name}`)
+      .find((name) => readText(name) !== undefined) ?? `${folder}package.blood`;
+  const text = readText(file) ?? '';
+  const name = /^(?:[^`']*[`'])?([\w.-]+)(?:[`']| \()/.exec(detail)?.[1];
+  const named =
+    name === undefined
+      ? null
+      : new RegExp(
+          `(?<=\\bname\\s*:\\s*)"${name.replaceAll('.', '\\.')}"`,
+        ).exec(text);
+  const offset = (named ?? /\bdeps\b/.exec(text))?.index ?? 0;
+  const before = text.slice(0, offset).split('\n');
+  const command = /\bblood pkg (\w+)/.exec(detail)?.[1] ?? 'lock';
+  return {
+    code: isLock ? LOCK_ERROR : 'manifest',
+    message: isLock ? `${message}\nhint: run \`blood pkg ${command}\`` : detail,
+    file,
+    line: before.length - 1,
+    column: [...(before.at(-1) ?? '')].length,
+  };
+};
+
+/** Reads an error in a manifest, in `package.lock` or in `blood-lint.json`. */
 export const parseManifestError = (
   message: string,
   readText: (file: string) => string | undefined,
 ): ProjectError | undefined => {
-  const placed = /^(\/.+?\.blood): (\d+):(\d+): (.+)$/s.exec(message);
+  const placed = /^(\/.+?\.blood|package\.lock): (\d+):(\d+): (.+)$/s.exec(
+    message,
+  );
   if (placed) {
     return {
       code: 'manifest',
@@ -320,7 +390,7 @@ export const parseManifestError = (
     };
   }
   const settings = /(\/.+\/blood-lint\.json)/.exec(message)?.[1];
-  if (settings === undefined) return undefined;
+  if (settings === undefined) return parseDependencyError(message, readText);
   const rule = /unknown lint rule (\w+)/.exec(message)?.[1];
   const lines = (readText(settings) ?? '').split('\n');
   const line =

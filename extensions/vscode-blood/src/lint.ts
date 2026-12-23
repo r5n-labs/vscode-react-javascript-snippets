@@ -11,8 +11,11 @@ import {
   DiagnosticTag,
   Disposable,
   languages,
+  ProcessExecution,
   Range,
+  Task,
   tasks,
+  TaskScope,
   Uri,
   window,
   workspace,
@@ -20,10 +23,10 @@ import {
 } from 'vscode';
 
 import { readSettings } from './config';
-import { allowRule, fixesForLint, type Fix, type FixEdit } from './fixes';
+import { allowRule, fixesForLint, type FixEdit } from './fixes';
 import {
+  createRangeMover,
   indexDeclarations,
-  moveRange,
   parseLintReport,
   scanQualifiedDeclarations,
   spanRange,
@@ -34,6 +37,8 @@ import {
 } from './lintFindings';
 import {
   focusLint,
+  LOCK_ERROR,
+  lockCommand,
   parseCheckErrors,
   parseManifestError,
   UNNECESSARY,
@@ -43,8 +48,9 @@ import type { ProcessResult } from './process';
 import { toAction, toEdit } from './quickFixes';
 import { findProjectRoot } from './roots';
 import { ERROR_SOURCE } from './serverDiagnostics';
-import { databaseFolder } from './serverMessages';
+import { databaseFolder, isProjectSource } from './serverMessages';
 import type { BloodSession } from './session';
+import { findDeclarations } from './symbols';
 import {
   findProjectFiles,
   isBloodFile,
@@ -59,10 +65,15 @@ const COLLECTION = 'blood-lint';
 const SOURCE = 'blood lint';
 const SETTINGS = 'blood-lint.json';
 const ALLOW_COMMAND = 'bloodTools.lint.allowRule';
+const PACKAGES_COMMAND = 'bloodTools.runPackageCommand';
 const FIX_ALL = CodeActionKind.SourceFixAll.append('blood');
 const DEBOUNCE_MS = 300;
+/** A checkout or a tool changes many files, one after another. */
+const DISK_DEBOUNCE_MS = 1000;
 // A lint that hangs would hold up every other command for the project.
 const TIMEOUT_MS = 5 * 60_000;
+
+const MANIFEST_CODES = new Set(['manifest', 'lint_settings', LOCK_ERROR]);
 
 const SEVERITIES: Readonly<Record<LintSeverity, DiagnosticSeverity>> = {
   error: DiagnosticSeverity.Error,
@@ -76,16 +87,24 @@ type PlacedFinding = {
   readonly finding: LintFinding;
 };
 
-/** What was published for a file, and the text that it is about. */
+type PublishedFinding = {
+  readonly finding: LintFinding;
+  /** All that blood marked. */
+  readonly range: TextRange;
+  readonly diagnostic: Diagnostic;
+};
+
+/** What was published for a file, and the text that blood read. */
 type PublishedFile = {
   readonly root: string;
   readonly text: string;
-  readonly findings: readonly {
-    readonly finding: LintFinding;
-    /** All that blood marked. */
-    readonly range: TextRange;
-    readonly diagnostic: Diagnostic;
-  }[];
+  readonly findings: readonly PublishedFinding[];
+};
+
+type PlacedError = {
+  readonly file: string;
+  readonly isInManifest: boolean;
+  readonly diagnostic: Diagnostic;
 };
 
 type ScannedFile = {
@@ -107,6 +126,15 @@ const readText = async (file: string): Promise<string | undefined> => {
   }
 };
 
+/** When the content or the place of a file changed. */
+const changeTime = async (file: string): Promise<number | undefined> => {
+  try {
+    return (await stat(file)).ctimeMs;
+  } catch {
+    return undefined;
+  }
+};
+
 const readNow = (file: string): string | undefined => {
   try {
     return readFileSync(file, 'utf8');
@@ -116,11 +144,35 @@ const readNow = (file: string): string | undefined => {
 };
 
 const findDocument = (file: string): TextDocument | undefined =>
-  workspace.textDocuments.find(({ uri }) => uri.fsPath === file);
+  // One side of a diff has the same path, but the text of another commit.
+  workspace.textDocuments.find(
+    ({ uri }) => uri.scheme === 'file' && uri.fsPath === file,
+  );
 
-/** The server reports nothing for these files. */
-const isInManifest = ({ code }: ProjectError): boolean =>
-  code === 'manifest' || code === 'lint_settings';
+const placeErrors = (
+  root: string,
+  errors: readonly ProjectError[],
+): PlacedError[] => {
+  const byFile = Map.groupBy(errors, ({ file }) => resolve(root, file));
+  return [...byFile].flatMap(([file, inFile]) => {
+    const lines = (readNow(file) ?? '').split('\n');
+    return inFile.map(({ code, message, line, column }) => {
+      const text = lines[line] ?? '';
+      const start = toUtf16Column(text, column);
+      const word = /^(?:[\w.]+|"[^"]*"|\S)/.exec(text.slice(start))?.[0];
+      const diagnostic = new Diagnostic(
+        new Range(line, start, line, start + (word?.length ?? 1)),
+        message,
+        DiagnosticSeverity.Error,
+      );
+      diagnostic.source = ERROR_SOURCE;
+      diagnostic.code = code;
+      // The server reports nothing for these files.
+      const isInManifest = MANIFEST_CODES.has(code);
+      return { file, isInManifest, diagnostic };
+    });
+  });
+};
 
 const scanFile = async (
   file: string,
@@ -167,6 +219,34 @@ const toRange = (
     last,
     end - (starts[last] ?? 0),
   );
+};
+
+/**
+ * The lines of the definition around an offset, and the line above, where an
+ * attribute can be. A finding is certain only while all of these stay.
+ */
+const definitionAround = (
+  source: Source,
+  starts: readonly number[],
+  offset: number,
+): TextRange => {
+  const { start, end } = [
+    ...findDeclarations(source).map(({ start: from, name, body }) => ({
+      start: from,
+      end: body?.end ?? name.end,
+    })),
+    ...source.units,
+  ].find((range) => range.start <= offset && offset <= range.end) ?? {
+    start: offset,
+    end: offset,
+  };
+  const range = toRange(starts, { start, end });
+  return {
+    startLine: Math.max(0, range.start.line - 1),
+    startColumn: 0,
+    endLine: range.end.line,
+    endColumn: range.end.character,
+  };
 };
 
 const toDiagnostic = (
@@ -224,28 +304,9 @@ const placeSpans = async (
   return { placed, skipped };
 };
 
-const followEdits = async (
-  placed: readonly PlacedFinding[],
-): Promise<readonly PlacedFinding[]> => {
-  const edited = new Map(
-    workspace.textDocuments
-      .filter((document) => document.isDirty && isBloodFile(document))
-      .map((document) => [document.uri.fsPath, document] as const),
-  );
-  if (edited.size === 0) return placed;
-
-  const texts = await readTexts(edited.keys());
-  return placed.flatMap((item) => {
-    const document = edited.get(item.file);
-    const saved = texts.get(item.file);
-    if (!document || saved === undefined) return [item];
-    const range = moveRange(item.range, saved, document.getText());
-    return range ? [{ ...item, range }] : [];
-  });
-};
-
 /**
- * Runs `blood lint` for a project after a save and publishes its findings.
+ * Runs `blood lint` for a project and publishes its findings: when its first
+ * file is opened, after a save, and after something else changed its files.
  *
  * Findings stay while the user types. VS Code moves them along with the text,
  * and most edits do not touch the code they are about, so removing them would
@@ -264,7 +325,12 @@ export const registerLint = (
   const published = new Map<string, PublishedFile>();
   const errorCollection = languages.createDiagnosticCollection('blood-errors');
   /** Errors of the last run, by project. */
-  const errors = new Map<string, readonly ProjectError[]>();
+  const errors = new Map<string, readonly PlacedError[]>();
+  const shownErrors = new Map<string, readonly PlacedError[]>();
+  /** All errors from here, to know them among those of other sources. */
+  const ownErrors = new WeakSet<Diagnostic>();
+  /** When the last run was planned. It reads all that was written before. */
+  const planned = new Map<string, number>();
   const scans = new Map<string, ReadonlyMap<string, ScannedFile>>();
   let isDisposed = false;
 
@@ -284,8 +350,10 @@ export const registerLint = (
       file === fsPath || file.startsWith(`${fsPath}${sep}`);
     forget(isInside);
     for (const [root, found] of errors) {
-      const kept = found.filter(({ file }) => !isInside(resolve(root, file)));
-      errors.set(root, kept);
+      errors.set(
+        root,
+        found.filter(({ file }) => !isInside(file)),
+      );
     }
     showErrors();
   };
@@ -352,55 +420,83 @@ export const registerLint = (
     signal: AbortSignal,
   ): Promise<void> => {
     const byFile = Map.groupBy(placed, ({ file }) => file);
-    const saved = await readTexts(byFile.keys());
+    const texts = await readTexts(byFile.keys());
     if (signal.aborted) return;
     forget((file, owner) => owner === root && !byFile.has(file));
     for (const [file, items] of byFile) {
-      const text = findDocument(file)?.getText() ?? saved.get(file) ?? '';
+      const document = findDocument(file);
+      const saved = texts.get(file) ?? document?.getText() ?? '';
+      const text = document?.getText() ?? saved;
       const source = readSource(text);
       const starts = lineStarts(text);
-      const findings = items.map((item) => ({
-        finding: item.finding,
-        range: item.range,
-        diagnostic: toDiagnostic(item, source, starts),
-      }));
+      // The user can have typed while blood was running.
+      const move = createRangeMover(saved, text);
+      const findings = items.flatMap(({ finding, range }) => {
+        const moved = move(range);
+        if (!moved) return [];
+        const placement = { file, finding, range: moved };
+        const diagnostic = toDiagnostic(placement, source, starts);
+        return [{ finding, range, diagnostic }];
+      });
       collection.set(
         Uri.file(file),
         findings.map(({ diagnostic }) => diagnostic),
       );
-      published.set(file, { root, text, findings });
+      published.set(file, { root, text: saved, findings });
     }
   };
 
-  /** The server shows the errors of open files, so these are the others. */
+  /** Whether another source shows an error, with other words or another end. */
+  const isReported = ({ file, diagnostic }: PlacedError): boolean =>
+    languages
+      .getDiagnostics(Uri.file(file))
+      .some(
+        (other) =>
+          !ownErrors.has(other) &&
+          other.source === ERROR_SOURCE &&
+          other.code === diagnostic.code &&
+          other.range.start.line === diagnostic.range.start.line,
+      );
+
+  /**
+   * The server shows the errors of open files and of the code that they use,
+   * so these are the others.
+   */
   const showErrors = (): void => {
-    errorCollection.clear();
     const { serverEnabled } = readSettings();
-    for (const [root, found] of errors) {
-      const closed = Map.groupBy(found, ({ file }) => resolve(root, file));
-      for (const [file, inFile] of closed) {
-        const isShown =
-          serverEnabled && findDocument(file) && !inFile.some(isInManifest);
-        if (isShown) continue;
-        const lines = (readNow(file) ?? '').split('\n');
-        errorCollection.set(
-          Uri.file(file),
-          inFile.map(({ code, message, line, column }) => {
-            const text = lines[line] ?? '';
-            const start = toUtf16Column(text, column);
-            const word = /^(?:[\w.]+|"[^"]*"|\S)/.exec(text.slice(start))?.[0];
-            const diagnostic = new Diagnostic(
-              new Range(line, start, line, start + (word?.length ?? 1)),
-              message,
-              DiagnosticSeverity.Error,
-            );
-            diagnostic.source = ERROR_SOURCE;
-            diagnostic.code = code;
-            return diagnostic;
-          }),
-        );
-      }
+    const visible = Map.groupBy(
+      [...errors.values()]
+        .flat()
+        .filter(
+          (error) =>
+            error.isInManifest ||
+            !((serverEnabled && findDocument(error.file)) || isReported(error)),
+        ),
+      ({ file }) => file,
+    );
+    for (const file of new Set([...shownErrors.keys(), ...visible.keys()])) {
+      const [before = [], after = []] = [
+        shownErrors.get(file),
+        visible.get(file),
+      ];
+      // Each change here is reported back as a change of the problems.
+      const isSame =
+        before.length === after.length &&
+        before.every((error, index) => error === after[index]);
+      if (isSame) continue;
+      errorCollection.set(
+        Uri.file(file),
+        after.map(({ diagnostic }) => diagnostic),
+      );
+      if (after.length > 0) shownErrors.set(file, after);
+      else shownErrors.delete(file);
     }
+  };
+
+  const setErrors = (root: string, found: readonly ProjectError[]): void => {
+    const placed = placeErrors(root, found);
+    for (const { diagnostic } of placed) ownErrors.add(diagnostic);
+    errors.set(root, placed);
   };
 
   /** Without an answer the last findings stay: the next save tries again. */
@@ -424,8 +520,10 @@ export const registerLint = (
     }
     if (report._tag === 'Refused') {
       output.info(`blood lint skipped ${root}: ${report.reason}`);
-      const inManifest = parseManifestError(report.reason, readNow);
-      errors.set(root, [
+      const inManifest = parseManifestError(report.reason, (file) =>
+        readNow(resolve(root, file)),
+      );
+      setErrors(root, [
         ...(inManifest ? [inManifest] : []),
         ...parseCheckErrors(report.errors),
       ]);
@@ -456,14 +554,13 @@ export const registerLint = (
       placeSpans(root, findings),
       placeNames(root, findings),
     ]);
-    const placed = await followEdits([...spans.placed, ...names.placed]);
     // A newer save makes this result outdated.
     if (signal.aborted) return;
 
     for (const reason of [...spans.skipped, ...names.skipped]) {
       output.info(`blood lint cannot place a finding: ${reason}`);
     }
-    await publish(root, placed, signal);
+    await publish(root, [...spans.placed, ...names.placed], signal);
   };
 
   const cancel = (root: string): void => {
@@ -473,10 +570,11 @@ export const registerLint = (
     runs.delete(root);
   };
 
-  const schedule = (root: string): void => {
+  const schedule = (root: string, delay = DEBOUNCE_MS): void => {
     // Finding the root takes time, in which the session can end.
     if (isDisposed) return;
     cancel(root);
+    planned.set(root, Date.now());
     timers.set(
       root,
       setTimeout(() => {
@@ -490,61 +588,100 @@ export const registerLint = (
           .finally(() => {
             if (runs.get(root) === run) runs.delete(root);
           });
-      }, DEBOUNCE_MS),
+      }, delay),
     );
   };
 
-  /** The present findings of a document, moved along with later edits. */
-  const findingsIn = (
-    document: TextDocument,
-  ): {
-    readonly fixes: readonly Fix[];
-    readonly diagnostic: Diagnostic;
-    readonly range: Range;
-  }[] => {
-    const file = published.get(document.uri.fsPath);
-    if (!file) return [];
-    const text = document.getText();
-    const source = readSource(text);
-    const starts = lineStarts(text);
-    return file.findings.flatMap(({ finding, range, diagnostic }) => {
-      const moved = moveRange(range, file.text, text);
-      if (!moved) return [];
-      const marked = toOffsets(starts, moved);
-      const focused = focusLint(finding, source, marked);
-      const fixes = fixesForLint(source, finding, marked, focused);
-      return [{ fixes, diagnostic, range: toRange(starts, focused) }];
-    });
+  /** The errors of closed files are of interest from the first open one. */
+  const startProject = async (document: TextDocument): Promise<void> => {
+    if (!isBloodFile(document)) return;
+    // Go to definition opens files of packages that blood has fetched.
+    if (!isProjectSource(document.uri.fsPath)) return;
+    const root = await session.rootFor(document.uri);
+    if (root !== undefined && !planned.has(root)) {
+      schedule(root, DISK_DEBOUNCE_MS);
+    }
   };
 
-  const actionsFor = (
-    document: TextDocument,
-    diagnostics: readonly Diagnostic[],
-    isFixAll: boolean,
-  ): CodeAction[] => {
-    const found = findingsIn(document);
-    if (isFixAll) {
-      const edits: FixEdit[] = [];
-      for (const fix of found.flatMap(({ fixes }) => fixes)) {
+  /** Such as a checkout or a tool in a terminal. */
+  const followDisk = async (uri: Uri): Promise<void> => {
+    if (planned.size === 0 || !isProjectSource(uri.fsPath)) return;
+    const root = await session.rootFor(uri);
+    const last = root === undefined ? undefined : planned.get(root);
+    if (root === undefined || last === undefined) return;
+    // A save arrives here too, after its own run was planned.
+    const changed = await changeTime(uri.fsPath);
+    if (changed !== undefined && Math.floor(changed) <= last) return;
+    if (isManifest(uri.fsPath)) await forgetMoved();
+    schedule(root, DISK_DEBOUNCE_MS);
+  };
+
+  const fixAll = (document: TextDocument): CodeAction[] => {
+    const file = published.get(document.uri.fsPath);
+    const text = document.getText();
+    // A new line anywhere can be the reason why a clone is needed after all.
+    if (!file || file.text !== text) return [];
+    const source = readSource(text);
+    const starts = lineStarts(text);
+    const edits: FixEdit[] = [];
+    for (const { finding, range } of file.findings) {
+      const marked = toOffsets(starts, range);
+      const focused = focusLint(finding, source, marked);
+      for (const fix of fixesForLint(source, finding, marked, focused)) {
         const isFree = fix.edits.every(({ start, end }) =>
           edits.every((edit) => end < edit.start || edit.end < start),
         );
         if (fix.isPreferred && isFree) edits.push(...fix.edits);
       }
-      if (edits.length === 0) return [];
-      const action = new CodeAction('Fix all lint findings', FIX_ALL);
-      action.edit = toEdit(document, { edits });
-      return [action];
     }
-    return diagnostics.flatMap((diagnostic) => {
-      const { code, message, source } = diagnostic;
-      if (source !== SOURCE) return [];
-      const same = found.find(
-        ({ diagnostic: own, range }) =>
-          own.code === code &&
-          own.message === message &&
-          range.start.isEqual(diagnostic.range.start),
-      );
+    if (edits.length === 0) return [];
+    const action = new CodeAction('Fix all lint findings', FIX_ALL);
+    action.edit = toEdit(document, { edits });
+    return [action];
+  };
+
+  /** Reads the texts once for all findings that a request is about. */
+  const createFixer = (
+    document: TextDocument,
+  ): ((diagnostic: Diagnostic) => CodeAction[]) => {
+    const file = published.get(document.uri.fsPath);
+    if (!file) return () => [];
+    const text = document.getText();
+    const source = readSource(text);
+    const starts = lineStarts(text);
+    const move = createRangeMover(file.text, text);
+    const linted = file.text === text ? source : readSource(file.text);
+    const lintedStarts = lineStarts(file.text);
+    return (diagnostic) => {
+      for (const { finding, range, diagnostic: own } of file.findings) {
+        if (own.code !== diagnostic.code) continue;
+        if (own.message !== diagnostic.message) continue;
+        const moved = move(range);
+        if (!moved) continue;
+        const marked = toOffsets(starts, moved);
+        const focused = focusLint(finding, source, marked);
+        const { start } = toRange(starts, focused);
+        if (!start.isEqual(diagnostic.range.start)) continue;
+        const { start: offset } = toOffsets(lintedStarts, range);
+        return move(definitionAround(linted, lintedStarts, offset))
+          ? fixesForLint(source, finding, marked, focused).map((fix) =>
+              toAction(document, diagnostic, fix),
+            )
+          : [];
+      }
+      return [];
+    };
+  };
+
+  const fixesFor = (
+    document: TextDocument,
+    diagnostics: readonly Diagnostic[],
+  ): CodeAction[] => {
+    const found = diagnostics.filter(({ source }) => source === SOURCE);
+    if (found.length === 0) return [];
+    const fixesOf = createFixer(document);
+    return found.flatMap((diagnostic) => {
+      const { code } = diagnostic;
       const allow = new CodeAction(
         `Turn off \`${String(code)}\` in ${SETTINGS}`,
         CodeActionKind.QuickFix,
@@ -555,13 +692,47 @@ export const registerLint = (
         title: allow.title,
         arguments: [document.uri, code],
       };
-      return [
-        ...(same?.fixes ?? []).map((fix) =>
-          toAction(document, diagnostic, fix),
-        ),
-        allow,
-      ];
+      return [...fixesOf(diagnostic), allow];
     });
+  };
+
+  const packageActions = (
+    { uri }: TextDocument,
+    diagnostics: readonly Diagnostic[],
+  ): CodeAction[] =>
+    diagnostics.flatMap((diagnostic) => {
+      if (diagnostic.code !== LOCK_ERROR) return [];
+      const command = lockCommand(diagnostic.message);
+      if (command === undefined) return [];
+      const title = `Run \`blood pkg ${command}\``;
+      const action = new CodeAction(title, CodeActionKind.QuickFix);
+      action.diagnostics = [diagnostic];
+      action.command = {
+        command: PACKAGES_COMMAND,
+        title,
+        arguments: [uri, command],
+      };
+      return [action];
+    });
+
+  /** As a task, because it can use the network: the terminal shows it. */
+  const runPackageCommand = async (
+    uri: Uri,
+    command: 'lock' | 'fetch',
+  ): Promise<void> => {
+    const root = await session.rootFor(uri);
+    if (root === undefined) return;
+    const name = `pkg ${command}`;
+    const task = new Task(
+      { type: TASK_TYPE, command: name },
+      workspace.getWorkspaceFolder(uri) ?? TaskScope.Workspace,
+      name,
+      TASK_TYPE,
+      new ProcessExecution(session.binary.path, ['pkg', command], {
+        cwd: root,
+      }),
+    );
+    await tasks.executeTask(task);
   };
 
   const allow = async (uri: Uri, rule: string): Promise<void> => {
@@ -580,28 +751,46 @@ export const registerLint = (
   };
 
   const watcher = workspace.createFileSystemWatcher(
-    '**/*.blood',
-    true,
-    true,
-    false,
+    `**/{*.blood,package.lock,${SETTINGS}}`,
   );
 
   const listeners = Disposable.from(
     collection,
     errorCollection,
     commands.registerCommand(ALLOW_COMMAND, allow),
+    commands.registerCommand(PACKAGES_COMMAND, runPackageCommand),
     languages.registerCodeActionsProvider(
       { language: 'blood', scheme: 'file' },
       {
         provideCodeActions: (document, _range, { diagnostics, only }) =>
-          actionsFor(document, diagnostics, only?.contains(FIX_ALL) === true),
+          only?.contains(FIX_ALL)
+            ? fixAll(document)
+            : [
+                ...fixesFor(document, diagnostics),
+                ...packageActions(document, diagnostics),
+              ],
       },
       { providedCodeActionKinds: [CodeActionKind.QuickFix, FIX_ALL] },
     ),
     watcher,
-    workspace.onDidOpenTextDocument(showErrors),
+    languages.onDidChangeDiagnostics(({ uris }) => {
+      const files = new Set(uris.map(({ fsPath }) => fsPath));
+      const isKnown = [...errors.values()]
+        .flat()
+        .some(({ file }) => files.has(file));
+      if (isKnown) showErrors();
+    }),
+    workspace.onDidOpenTextDocument((document) => {
+      showErrors();
+      void startProject(document);
+    }),
     workspace.onDidCloseTextDocument(showErrors),
-    watcher.onDidDelete(forgetPath),
+    watcher.onDidCreate(followDisk),
+    watcher.onDidChange(followDisk),
+    watcher.onDidDelete((uri) => {
+      forgetPath(uri);
+      void followDisk(uri);
+    }),
     // The watcher reports neither folders nor files outside the workspace.
     workspace.onDidDeleteFiles(({ files }) => files.forEach(forgetPath)),
     workspace.onDidRenameFiles(({ files }) =>
@@ -618,14 +807,21 @@ export const registerLint = (
       if (root !== undefined) schedule(root);
     }),
     // A lint task has no matcher for its findings while lint on save is on.
-    tasks.onDidEndTaskProcess(async ({ execution: { task } }) => {
+    tasks.onDidEndTaskProcess(async ({ execution: { task }, exitCode }) => {
       const { type, command } = task.definition;
+      if (type === TASK_TYPE && /^pkg (?:lock|fetch)$/.test(command)) {
+        // The language server could not read the project until now.
+        if (exitCode === 0) await commands.executeCommand('bloodTools.restart');
+        return;
+      }
       if (type !== TASK_TYPE || command !== 'lint') return;
       const directory = taskDirectory(task);
       const root = directory && (await findProjectRoot(directory));
       if (root) schedule(root);
     }),
   );
+
+  for (const document of workspace.textDocuments) void startProject(document);
 
   return new Disposable(() => {
     isDisposed = true;

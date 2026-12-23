@@ -13,12 +13,26 @@ import {
 } from 'vscode';
 
 import { explain, narrow, UNNECESSARY } from './problems';
-import type { ServerHooks } from './serverHooks';
 import { toUtf16Column } from './testResults';
 import { readSource, type Source } from './typedHoles';
 
 /** The source name of errors, whether they come from the server or not. */
 export const ERROR_SOURCE = 'blood';
+
+/** The ranges of blood itself, and the version of the text that it checked. */
+const originals = new WeakMap<
+  Diagnostic,
+  { readonly range: Range; readonly version: number }
+>();
+
+/** What blood marked, before it was made more exact, unless the text changed. */
+export const originalRange = (
+  diagnostic: Diagnostic,
+  { version }: TextDocument,
+): Range | undefined => {
+  const original = originals.get(diagnostic);
+  return original?.version === version ? original.range : undefined;
+};
 
 const openDocument = (uri: Uri): TextDocument | undefined =>
   workspace.textDocuments.find(
@@ -30,6 +44,7 @@ const improve = (
   diagnostic: Diagnostic,
   document: TextDocument | undefined,
   source: Source | undefined,
+  version: number | undefined,
 ): Diagnostic => {
   const code = String(diagnostic.code ?? '');
   const { message, notes } = explain(code, diagnostic.message);
@@ -61,19 +76,29 @@ const improve = (
       return new DiagnosticRelatedInformation(new Location(uri, start), text);
     }),
   ];
+  if (version !== undefined) {
+    originals.set(improved, { range: diagnostic.range, version });
+  }
   return improved;
 };
 
-/** Makes the errors of `blood lsp` easier to read and to act on. */
-export const improveDiagnostics: ServerHooks['diagnostics'] = (
-  root,
-  uri,
-  diagnostics,
-) => {
+/**
+ * Makes the errors of `blood lsp` easier to read and to act on.
+ *
+ * Errors come long after a change, when the document can have a newer version
+ * than the one that they name. Without that version there are no quick fixes,
+ * because their place would be a guess.
+ */
+export const improveDiagnostics = (
+  root: string,
+  uri: Uri,
+  diagnostics: readonly Diagnostic[],
+  version?: number,
+): Diagnostic[] => {
   if (diagnostics.length === 0) return [];
   const document = openDocument(uri);
   const source = document && readSource(document.getText());
   return diagnostics.map((diagnostic) =>
-    improve(root, diagnostic, document, source),
+    improve(root, diagnostic, document, source, version),
   );
 };

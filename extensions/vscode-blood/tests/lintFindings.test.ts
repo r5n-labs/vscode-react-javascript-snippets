@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 
 import {
+  createRangeMover,
   indexDeclarations,
-  moveRange,
   parseLintReport,
   scanQualifiedDeclarations,
   spanRange,
@@ -11,7 +11,7 @@ import {
   type TextRange,
 } from '../src/lintFindings';
 
-/** Output of blood 0.0.19 for the project in fixtures/lint/project. */
+/** Output of blood 0.0.20 for the project in fixtures/lint/project. */
 const FIXTURES = join(import.meta.dir, 'fixtures', 'lint');
 const SOURCES = ['main.blood', 'names.blood', 'sub/text.blood'] as const;
 
@@ -177,22 +177,23 @@ describe('declarations', () => {
   });
 });
 
-describe('moveRange', () => {
+describe('createRangeMover', () => {
   const saved = 'a\nb\nc\nd\n';
 
   test('moves a range below new lines and leaves one above them', () => {
-    const current = 'a\nb\nnew\nnew\nc\nd\n';
-    expect(moveRange(line(3), saved, current)).toEqual(line(5));
-    expect(moveRange(line(0), saved, current)).toEqual(line(0));
+    const move = createRangeMover(saved, 'a\nb\nnew\nnew\nc\nd\n');
+    expect(move(line(3))).toEqual(line(5));
+    expect(move(line(0))).toEqual(line(0));
   });
 
   test('drops a range on an edited or deleted line', () => {
-    expect(moveRange(line(1), saved, 'a\nb!\nc\nd\n')).toBeUndefined();
-    expect(moveRange(line(1), saved, 'a\nc\nd\n')).toBeUndefined();
-    expect(moveRange(line(2), saved, 'a\nc\nd\n')).toEqual(line(1));
+    expect(createRangeMover(saved, 'a\nb!\nc\nd\n')(line(1))).toBeUndefined();
+    const move = createRangeMover(saved, 'a\nc\nd\n');
+    expect(move(line(1))).toBeUndefined();
+    expect(move(line(2))).toEqual(line(1));
   });
 
   test('does not count repeated lines twice', () => {
-    expect(moveRange(line(2), 'x\nx\nx\n', 'x\nx\n')).toBeUndefined();
+    expect(createRangeMover('x\nx\nx\n', 'x\nx\n')(line(2))).toBeUndefined();
   });
 });

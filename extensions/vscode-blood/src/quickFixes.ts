@@ -10,7 +10,7 @@ import {
 } from 'vscode';
 
 import { fixesForError, type Fix } from './fixes';
-import { ERROR_SOURCE } from './serverDiagnostics';
+import { ERROR_SOURCE, originalRange } from './serverDiagnostics';
 import type { ServerOffers } from './serverHooks';
 import { readSource } from './typedHoles';
 import { namespaceAt } from './typeText';
@@ -55,9 +55,11 @@ export const registerQuickFixes = (offers: ServerOffers): Disposable =>
         if (offers(document, 'codeActionProvider')) return [];
         const source = readSource(document.getText());
         return errors.flatMap((diagnostic) => {
+          const original = originalRange(diagnostic, document);
+          if (!original) return [];
           const range = {
-            start: document.offsetAt(diagnostic.range.start),
-            end: document.offsetAt(diagnostic.range.end),
+            start: document.offsetAt(original.start),
+            end: document.offsetAt(original.end),
           };
           const related = (diagnostic.relatedInformation ?? [])
             .filter(
