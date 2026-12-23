@@ -42,13 +42,22 @@ export type ServerStatus = {
 export const databaseFolder = (
   storage: string,
   root: string,
-  owner: 'lsp' | 'lint',
+  owner: 'lsp' | 'lint' | 'types',
 ): string =>
   join(
     storage,
     owner,
     createHash('sha256').update(root).digest('hex').slice(0, 16),
   );
+
+/**
+ * The full name in a hover of the server, such as `std.Vec.push` in
+ * `pub fn std.Vec.push<T>(mut v: Vec<T>, item: move T)`.
+ */
+export const hoverSubject = (markdown: string): string | undefined =>
+  /^(?:[a-z]+ )*?(?:fn|struct|enum|trait|type|const|service|layer|bundle|impl)(?:<[^>\n]*>)? ([\w.#]+)/m.exec(
+    markdown,
+  )?.[1];
 
 /** Allows `limit` restarts within any period of `windowMs`. */
 export const createRestartBudget = (

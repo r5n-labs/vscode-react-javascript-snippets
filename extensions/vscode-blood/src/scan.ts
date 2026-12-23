@@ -7,6 +7,7 @@
 
 export type DeclarationKind =
   | 'test'
+  | 'prop'
   | 'fn'
   | 'struct'
   | 'enum'
@@ -34,7 +35,7 @@ const SKIPPED =
 const SKIPPED_START = /["'/]|(?<![A-Za-z0-9_])(?:r#*|[bc])"/g;
 
 const DECLARATION =
-  /^[ \t]*(?:@[\w.]+(?:\([^()\n]*\))?[ \t]+)*(?:(?:pub|priv|linear|shareable|extern|default|suspend)[ \t]+)*(test|fn|struct|enum|trait|type|const|service|layer|bundle)[ \t]+(?:"((?:\\.|[^"\\\n])*)"|(?:r#)?([A-Za-z_][A-Za-z0-9_]*))/gm;
+  /^[ \t]*(?:@[\w.]+(?:\([^()\n]*\))?[ \t]+)*(?:(?:pub|priv|linear|shareable|extern|default|suspend)[ \t]+)*(test|prop|fn|struct|enum|trait|type|const|service|layer|bundle)[ \t]+(?:"((?:\\.|[^"\\\n])*)"|(?:r#)?([A-Za-z_][A-Za-z0-9_]*))/gm;
 
 const SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
   '0': '\0',
@@ -99,7 +100,7 @@ const stringEnd = (text: string, start: number): number => {
 };
 
 /** Blanks comments and strings but keeps every offset and line break. */
-const maskSkipped = (text: string): string => {
+export const maskSkipped = (text: string): string => {
   const parts: string[] = [];
   let copied = 0;
   SKIPPED_START.lastIndex = 0;
@@ -154,7 +155,7 @@ export const scanDeclarations = (text: string): Declaration[] => {
     }
     if (depth > 0) continue;
 
-    const isTest = kind === 'test';
+    const isTest = kind === 'test' || kind === 'prop';
     const rawName = isTest ? testName : identifier;
     if (rawName === undefined) continue;
 

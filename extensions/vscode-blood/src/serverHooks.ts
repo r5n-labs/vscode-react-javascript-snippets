@@ -1,0 +1,62 @@
+import type {
+  CancellationToken,
+  Definition,
+  Diagnostic,
+  Hover,
+  LocationLink,
+  Position,
+  TextDocument,
+  Uri,
+} from 'vscode';
+
+export type DefinitionResult = Definition | LocationLink[];
+
+/**
+ * What the extension adds to the answers of `blood lsp`. VS Code shows the
+ * hovers of all providers below each other and merges definitions badly, so
+ * additions go through the language client instead of a second provider. A
+ * hook never throws; without an answer it returns undefined.
+ */
+export type ServerHooks = {
+  /**
+   * Asked after the server. The hover of the server is undefined when it has
+   * no answer or only describes the declaration around the position.
+   */
+  readonly hover: (
+    document: TextDocument,
+    position: Position,
+    answer: Hover | undefined,
+    token: CancellationToken,
+  ) => Promise<Hover | undefined>;
+  /** Asked only when the server knows no definition. */
+  readonly definition: (
+    document: TextDocument,
+    position: Position,
+    /** The hover of the server for the same position. */
+    askHover: () => Promise<Hover | undefined>,
+    token: CancellationToken,
+  ) => Promise<DefinitionResult | undefined>;
+  /** Improves what the server reports. It must be fast: it runs on each edit. */
+  readonly diagnostics: (
+    root: string,
+    uri: Uri,
+    diagnostics: readonly Diagnostic[],
+  ) => Diagnostic[];
+};
+
+/** Features that a newer `blood lsp` can have, by their protocol name. */
+export type ServerCapability =
+  | 'completionProvider'
+  | 'inlayHintProvider'
+  | 'referencesProvider'
+  | 'signatureHelpProvider'
+  | 'codeActionProvider';
+
+/**
+ * Whether the server of a document has a feature itself. The extension then
+ * keeps its own version of that feature quiet.
+ */
+export type ServerOffers = (
+  document: TextDocument,
+  capability: ServerCapability,
+) => boolean;

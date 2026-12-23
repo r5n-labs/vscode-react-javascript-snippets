@@ -10,12 +10,18 @@ import {
 } from 'vscode';
 
 import { findBinary, isSupportedPlatform, type BinaryLookup } from './binary';
-import { CONFIGURATION_SECTION, readSettings } from './config';
+import { CONFIGURATION_SECTION, readSettings, type Settings } from './config';
 import { registerLint } from './lint';
-import { registerServers } from './server';
-import { createSession } from './session';
+import { registerLocalTypes } from './localTypes';
+import { registerNames } from './names';
+import { registerQuickFixes } from './quickFixes';
+import { registerServers, type ServerRegistration } from './server';
+import { improveDiagnostics } from './serverDiagnostics';
+import type { ServerOffers } from './serverHooks';
+import { createSession, type BloodSession } from './session';
 import { registerTasks } from './tasks';
 import { registerTesting } from './testing';
+import { createTypeProbe } from './typeProbe';
 
 const INSTALL_GUIDE = 'https://github.com/anomalyco/blood#get-started';
 const MISSING_BINARY_MUTED = 'missingBinaryMuted';
@@ -34,6 +40,8 @@ const RESTART_SETTINGS = [
   'server.enabled',
   'lint.onSave',
   'testing.enabled',
+  'types.enabled',
+  'inlayHints.enabled',
 ].map((name) => `${CONFIGURATION_SECTION}.${name}`);
 
 type Feature = { readonly dispose: () => unknown };
@@ -98,6 +106,41 @@ const reportOverlappingExtensions = async (
   if (action) await openSettings(`${CONFIGURATION_SECTION}.server.enabled`);
 };
 
+/** The language server together with everything that adds to its answers. */
+const registerLanguage = (
+  session: BloodSession,
+  context: ExtensionContext,
+  settings: Settings,
+): Feature[] => {
+  const storage = context.storageUri ?? context.globalStorageUri;
+  let servers: ServerRegistration | undefined;
+  const offers: ServerOffers = (document, capability) =>
+    servers?.offers(document, capability) ?? false;
+
+  const probe = settings.typesEnabled
+    ? createTypeProbe(session, storage)
+    : undefined;
+  const types =
+    probe &&
+    registerLocalTypes(session, probe, offers, {
+      inlayHints: settings.inlayHintsEnabled,
+    });
+  const names = registerNames(session, context.globalStorageUri, probe, offers);
+  servers = registerServers(session, storage, {
+    hover: async (...request) =>
+      (await types?.hover(...request)) ?? names.hover(...request),
+    definition: names.definition,
+    diagnostics: improveDiagnostics,
+  });
+  return [
+    servers,
+    names,
+    registerQuickFixes(session, offers),
+    ...(types ? [types] : []),
+    ...(probe ? [probe] : []),
+  ];
+};
+
 let stopFeatures: () => Promise<void> = () => Promise.resolve();
 
 export const activate = async (context: ExtensionContext): Promise<void> => {
@@ -130,7 +173,9 @@ export const activate = async (context: ExtensionContext): Promise<void> => {
     const storage = context.storageUri ?? context.globalStorageUri;
     features = [
       registerTasks(session),
-      ...(settings.serverEnabled ? [registerServers(session, storage)] : []),
+      ...(settings.serverEnabled
+        ? registerLanguage(session, context, settings)
+        : []),
       ...(settings.testingEnabled ? [registerTesting(session)] : []),
       ...(settings.lintOnSave ? [registerLint(session, storage)] : []),
     ];

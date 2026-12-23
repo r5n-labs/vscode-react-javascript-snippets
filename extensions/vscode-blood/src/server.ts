@@ -21,7 +21,9 @@ import {
   workspace,
   type CancellationToken,
   type Command,
+  type Hover,
   type LogOutputChannel,
+  type Position,
   type TextDocument,
 } from 'vscode';
 import {
@@ -30,6 +32,7 @@ import {
   DidOpenTextDocumentNotification,
   DidSaveTextDocumentNotification,
   ErrorAction,
+  HoverRequest,
   LanguageClient,
   RevealOutputChannelOn,
   State,
@@ -41,11 +44,17 @@ import {
 import { CONFIGURATION_SECTION } from './config';
 import { bloodEnvironment } from './process';
 import { readToolchainPin } from './roots';
+import type {
+  ServerCapability,
+  ServerHooks,
+  ServerOffers,
+} from './serverHooks';
 import {
   createRestartBudget,
   databaseFolder,
   describeFailure,
   describeState,
+  hoverSubject,
   explainExit,
   isManifest,
   isProjectSource,
@@ -89,6 +98,7 @@ const ACTIONS: Readonly<Record<NonNullable<ServerStatus['action']>, Command>> =
   };
 
 export type ServerRegistration = {
+  readonly offers: ServerOffers;
   /** Resolves when every server process has ended. It never rejects. */
   readonly dispose: () => Promise<void>;
 };
@@ -103,6 +113,7 @@ type ServerHost = {
   readonly session: BloodSession;
   readonly database: string;
   readonly traceChannel: LogOutputChannel;
+  readonly hooks: ServerHooks;
   /** Whether this server is the one for the document. */
   readonly owns: (uri: string) => boolean;
   /** Settles when it is known which server the document belongs to. */
@@ -113,6 +124,7 @@ type ServerHost = {
 
 type ProjectServer = {
   readonly state: () => ServerState;
+  readonly has: (capability: ServerCapability) => boolean;
   readonly open: (document: TextDocument) => Promise<void>;
   readonly close: (document: TextDocument) => Promise<void>;
   /** Makes the server read the project from disk again. */
@@ -124,6 +136,24 @@ type ProjectServer = {
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+/**
+ * Without a better answer the server describes the declaration around the
+ * position, for example the whole function for one of its parameters.
+ */
+const describesWord = (
+  document: TextDocument,
+  position: Position,
+  hover: Hover,
+): boolean => {
+  const range = document.getWordRangeAtPosition(position);
+  if (!range) return true;
+  const word = document.getText(range);
+  const text = hover.contents
+    .map((part) => (typeof part === 'string' ? part : part.value))
+    .join('\n');
+  return hoverSubject(text)?.split('.').includes(word) ?? true;
+};
 
 const canBeFolder = (uri: Uri): boolean =>
   isSourceFolder(workspace.asRelativePath(uri, false));
@@ -321,6 +351,36 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       // Every document request of the protocol may be answered with null.
       return opened.has(uri) ? next(type, params, token) : (null as R);
     },
+    provideHover: async (document, position, token, next) => {
+      const answer = (await next(document, position, token)) ?? undefined;
+      if (!opened.has(document.uri.toString())) return answer;
+      const known =
+        answer && describesWord(document, position, answer)
+          ? answer
+          : undefined;
+      return (
+        (await host.hooks.hover(document, position, known, token)) ?? answer
+      );
+    },
+    provideDefinition: async (document, position, token, next) => {
+      const answer = await next(document, position, token);
+      const isKnown = Array.isArray(answer) ? answer.length > 0 : answer;
+      if (isKnown || !opened.has(document.uri.toString())) return answer;
+      const askHover = async (): Promise<Hover | undefined> => {
+        const hover = await client.sendRequest(
+          HoverRequest.type,
+          client.code2ProtocolConverter.asTextDocumentPositionParams(
+            document,
+            position,
+          ),
+          token,
+        );
+        return client.protocol2CodeConverter.asHover(hover);
+      };
+      return host.hooks.definition(document, position, askHover, token);
+    },
+    handleDiagnostics: (uri, diagnostics, next) =>
+      next(uri, host.hooks.diagnostics(root, uri, diagnostics)),
   };
 
   // The settings `<id>.trace.server` belong to the first argument.
@@ -373,6 +433,8 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
 
   return {
     state: () => state,
+    has: (capability) =>
+      Boolean(client.initializeResult?.capabilities[capability]),
     // Before the server is ready there is no provider. The client then opens
     // the documents of this root itself, through the same gate.
     open: async (document) =>
@@ -442,6 +504,7 @@ const installToolchain = async (
 export const registerServers = (
   session: BloodSession,
   storage: Uri,
+  hooks: ServerHooks,
 ): ServerRegistration => {
   const { output, binary } = session;
   const servers = new Map<string, ProjectServer>();
@@ -517,6 +580,7 @@ export const registerServers = (
       session,
       database: databaseFolder(storage.fsPath, root, 'lsp'),
       traceChannel: trace.channel,
+      hooks,
       owns: (uri) => routes.get(uri) === root,
       placed: (uri) => placing.get(uri),
       onStateChange: updateStatus,
@@ -670,6 +734,10 @@ export const registerServers = (
   void placeAll();
 
   return {
+    offers: (document, capability) => {
+      const root = routes.get(document.uri.toString());
+      return root !== undefined && servers.get(root)?.has(capability) === true;
+    },
     dispose: async () => {
       disposed = true;
       clearTimeout(diskTimer);

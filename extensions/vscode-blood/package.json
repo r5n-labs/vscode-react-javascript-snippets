@@ -112,6 +112,18 @@
           "scope": "window",
           "markdownDescription": "Run `blood lsp` for diagnostics, hover, go to definition, symbols and folding. Turn this off if another Blood extension already runs it."
         },
+        "bloodTools.types.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "Ask the compiler for the types of local variables and expressions. Hover, inlay hints and completion after a dot need this. It checks a private copy of the project with your unsaved text."
+        },
+        "bloodTools.inlayHints.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "Show the types of variables without a type annotation as inlay hints. `#editor.inlayHints.enabled#` hides the hints of all languages."
+        },
         "bloodTools.lint.onSave": {
           "type": "boolean",
           "default": true,
@@ -123,6 +135,22 @@
           "default": true,
           "scope": "window",
           "markdownDescription": "Show Blood tests in the Test Explorer."
+        },
+        "bloodTools.testing.seeds": {
+          "type": "integer",
+          "default": 200,
+          "minimum": 1,
+          "maximum": 1000000,
+          "scope": "window",
+          "markdownDescription": "How many seeds the test profile **Run with More Seeds** tries for each test."
+        },
+        "bloodTools.testing.fuzzSeconds": {
+          "type": "integer",
+          "default": 10,
+          "minimum": 1,
+          "maximum": 3600,
+          "scope": "window",
+          "markdownDescription": "How many seconds the test profile **Fuzz** searches for a failing input for each test."
         },
         "bloodTools.trace.server": {
           "type": "string",
