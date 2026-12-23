@@ -21,6 +21,7 @@ This version needs Blood 0.0.20 or newer. With an older version, highlighting an
 
 ### Changed
 
+- New icons: a drop of blood for the extension and for `.blood` files.
 - Errors and lint findings underline the code they are about instead of a whole block, and their text no longer repeats the error code.
 - Unused code and code that never runs is faded.
 - Lint findings stay while the project has an error.

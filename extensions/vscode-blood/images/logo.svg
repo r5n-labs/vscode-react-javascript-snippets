@@ -5,5 +5,6 @@
     <path d="M84 52H76Q58 52 58 70V104Q58 128 36 128Q58 128 58 152V186Q58 204 76 204H84"/>
     <path d="M172 52H180Q198 52 198 70V104Q198 128 220 128Q198 128 198 152V186Q198 204 180 204H172"/>
   </g>
-  <circle cx="128" cy="128" r="35" fill="none" stroke="#e5484d" stroke-width="22"/>
+  <path d="M128 54C117 79 84 110 84 148A44 44 0 0 0 172 148C172 110 139 79 128 54Z" fill="#e5484d"/>
+  <path d="M105 150A23 23 0 0 0 126 172" fill="none" stroke="#f4e9e6" stroke-width="10" stroke-linecap="round"/>
 </svg>
