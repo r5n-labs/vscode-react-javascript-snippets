@@ -7,18 +7,26 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
+
+import { isReadByBlood, listBloodFiles } from './sources';
 
 /** Above these, copying takes longer than an answer is worth. */
-const MAX_FILES = 10_000;
-const MAX_BYTES = 200 * 1024 * 1024;
+export type MirrorLimits = { readonly files: number; readonly bytes: number };
+export const MIRROR_LIMITS: MirrorLimits = {
+  files: 20_000,
+  bytes: 500 * 1024 * 1024,
+};
 
-const NOT_COPIED = new Set(['.git', 'node_modules', 'target']);
+const LOCK_FILE = 'package.lock';
+/** Packages that blood has fetched. It checks that they are complete. */
+const PACKAGES = '.blood/pkgs';
+/** Where a copy was that also had files which blood does not read. */
+const OLD_COPY_FOLDER = 'project';
 
+type FileState = { readonly size: number; readonly mtimeMs: number };
 /** Text that replaces a file, or the state in which the file was copied. */
-export type MirroredFile =
-  | string
-  | { readonly size: number; readonly mtimeMs: number };
+export type MirroredFile = string | FileState;
 
 export type Mirror = {
   /** The root of the copy. */
@@ -32,87 +40,165 @@ export type Mirror = {
   readonly update: (
     texts: ReadonlyMap<string, string>,
   ) => Promise<ReadonlyMap<string, MirroredFile> | undefined>;
+  /** Only replaces texts, for one more question about the same files. */
+  readonly write: (texts: ReadonlyMap<string, string>) => Promise<void>;
+  readonly remove: () => Promise<void>;
 };
 
-/** Blood refuses symbolic links in a project, so they are not copied. */
-const listFiles = async (
-  root: string,
-  folder: string,
-  files: string[],
-): Promise<void> => {
+/** The path of a file in its project, as blood writes it. */
+export const projectPath = (root: string, file: string): string =>
+  relative(root, file).split(sep).join('/');
+
+/** Whether blood reads a path as a source or a manifest of the project. */
+export const isSourcePath = (path: string): boolean =>
+  path.endsWith('.blood') &&
+  path.split('/').every((name) => isReadByBlood(name, false));
+
+const listAll = async (folder: string): Promise<string[]> => {
   const entries = await readdir(folder, { withFileTypes: true }).catch(
     () => [],
   );
-  for (const entry of entries) {
-    if (files.length > MAX_FILES) return;
-    const path = join(folder, entry.name);
-    if (entry.isFile()) files.push(relative(root, path));
-    if (!entry.isDirectory() || NOT_COPIED.has(entry.name)) continue;
-    // Of its own folder blood only needs the packages it has fetched.
-    const inner = entry.name === '.blood' ? join(path, 'pkgs') : path;
-    await listFiles(root, inner, files);
-  }
+  const files = await Promise.all(
+    entries.map((entry) => {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) return listAll(path);
+      return entry.isFile() ? [path] : [];
+    }),
+  );
+  return files.flat();
 };
 
-/** A private copy of a project, so that questions never touch the real one. */
-export const createMirror = (root: string, folder: string): Mirror => {
-  let copied = new Map<string, MirroredFile>();
+const stateOf = async (file: string): Promise<FileState | undefined> => {
+  const found = await stat(file).catch(() => undefined);
+  return found?.isFile()
+    ? { size: found.size, mtimeMs: found.mtimeMs }
+    : undefined;
+};
+
+/**
+ * A private copy of a project, so that questions never touch the real one. It
+ * holds only what blood reads for a check: a project also has passwords, keys
+ * and other people's data.
+ */
+export const createMirror = (
+  root: string,
+  folder: string,
+  limits: MirrorLimits = MIRROR_LIMITS,
+): Mirror => {
+  const copied = new Map<string, FileState>();
+  const replaced = new Map<string, string>();
   let isPrepared = false;
 
-  const copy = async (file: string): Promise<void> => {
-    const target = join(folder, file);
+  /** Makes room for a file. A copy of a read-only one refuses new text. */
+  const placeFor = async (path: string): Promise<string> => {
+    const target = join(folder, path);
     await mkdir(dirname(target), { recursive: true });
-    await copyFile(join(root, file), target, constants.COPYFILE_FICLONE);
+    await rm(target, { force: true });
+    return target;
+  };
+  const copy = async (path: string): Promise<void> =>
+    copyFile(
+      join(root, path),
+      await placeFor(path),
+      constants.COPYFILE_FICLONE,
+    );
+  const remove = (): Promise<void> =>
+    rm(folder, { recursive: true, force: true });
+
+  /** Copies what changed in the project. Tells whether it is small enough. */
+  const refresh = async (): Promise<boolean> => {
+    // Windows without a folder share their storage, and one can be closed.
+    if (!isPrepared || !(await stat(folder).catch(() => undefined))) {
+      copied.clear();
+      replaced.clear();
+      await remove();
+    }
+    isPrepared = true;
+
+    const lists = await Promise.all([
+      listBloodFiles(root, isReadByBlood),
+      listAll(join(root, PACKAGES)),
+      [join(root, LOCK_FILE)],
+    ]);
+    const files = lists.flat();
+    if (files.length > limits.files) return false;
+    const states = await Promise.all(
+      files.map(async (file) => ({
+        path: projectPath(root, file),
+        state: await stateOf(file),
+      })),
+    );
+    const bytes = states.reduce(
+      (sum, { state }) => sum + (state?.size ?? 0),
+      0,
+    );
+    if (bytes > limits.bytes) return false;
+
+    const current = new Set<string>();
+    for (const { path, state } of states) {
+      if (!state) continue;
+      current.add(path);
+      const known = copied.get(path);
+      const isSame =
+        known?.size === state.size && known.mtimeMs === state.mtimeMs;
+      if (isSame) continue;
+      if (!replaced.has(path)) await copy(path);
+      copied.set(path, state);
+    }
+    for (const path of copied.keys()) {
+      if (current.has(path)) continue;
+      await rm(join(folder, path), { force: true });
+      copied.delete(path);
+      replaced.delete(path);
+    }
+    return true;
+  };
+
+  const write: Mirror['write'] = async (texts) => {
+    for (const path of replaced.keys()) {
+      if (texts.has(path)) continue;
+      await (copied.has(path)
+        ? copy(path)
+        : rm(join(folder, path), { force: true }));
+      replaced.delete(path);
+    }
+    for (const [path, text] of texts) {
+      if (replaced.get(path) === text || !isSourcePath(path)) continue;
+      await writeFile(await placeFor(path), text);
+      replaced.set(path, text);
+    }
   };
 
   return {
     folder,
     update: async (texts) => {
-      if (!isPrepared) await rm(folder, { recursive: true, force: true });
-      isPrepared = true;
-
-      const files: string[] = [];
-      await listFiles(root, root, files);
-      if (files.length > MAX_FILES) return undefined;
-
-      const previous = copied;
-      const current = new Map<string, MirroredFile>();
-      // An interrupted update must not count as done.
-      copied = new Map();
-      let bytes = 0;
-      for (const file of new Set([...files, ...texts.keys()])) {
-        const text = texts.get(file);
-        const known = previous.get(file);
-        if (text !== undefined) {
-          if (known !== text) {
-            await mkdir(dirname(join(folder, file)), { recursive: true });
-            await writeFile(join(folder, file), text);
-          }
-          current.set(file, text);
-          continue;
-        }
-        const state = await stat(join(root, file)).catch(() => undefined);
-        if (!state) continue;
-        bytes += state.size;
-        if (bytes > MAX_BYTES) return undefined;
-        const isSame =
-          typeof known === 'object' &&
-          known.size === state.size &&
-          known.mtimeMs === state.mtimeMs;
-        if (isSame) {
-          current.set(file, known);
-          continue;
-        }
-        await copy(file);
-        current.set(file, { size: state.size, mtimeMs: state.mtimeMs });
-      }
-      await Promise.all(
-        [...previous.keys()]
-          .filter((file) => !current.has(file))
-          .map((file) => rm(join(folder, file), { force: true })),
-      );
-      copied = current;
-      return current;
+      if (!(await refresh())) return undefined;
+      await write(texts);
+      return new Map<string, MirroredFile>([...copied, ...replaced]);
     },
+    write,
+    remove,
   };
+};
+
+/**
+ * Removes copies that an older version left in our storage. They could hold any
+ * file of a project, passwords included.
+ */
+export const removeOldCopies = async (storage: string): Promise<void> => {
+  const entries = await readdir(storage, { withFileTypes: true }).catch(
+    () => [],
+  );
+  await Promise.all(
+    entries
+      .filter(
+        (entry) => entry.isDirectory() && /^[\da-f]{16}$/.test(entry.name),
+      )
+      .map(({ name }) =>
+        rm(join(storage, name, OLD_COPY_FOLDER), {
+          recursive: true,
+          force: true,
+        }),
+      ),
+  );
 };
