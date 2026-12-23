@@ -4,6 +4,8 @@ import {
   readFile,
   rename,
   rm,
+  stat,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -19,6 +21,10 @@ import {
 /** Changes when the saved files get another form. */
 const FORMAT = 'v1';
 const TIMEOUT_MS = 120_000;
+/** Somebody who types must not start a compiler that fails on every key. */
+const RETRY_MS = 10_000;
+/** Another window can still use an index, so only its age tells. */
+const UNUSED_MS = 30 * 24 * 60 * 60 * 1000;
 const INDEX = 'index.json';
 const SOURCES = ['std.*', 'bind.*', 'cli.*', 'ws.*'];
 
@@ -112,7 +118,14 @@ export const createLibraries = (
   const { output } = session;
   const parent = join(storage, 'standard-library');
   const lifetime = new AbortController();
-  const libraries = new Map<string, Promise<StandardLibrary | undefined>>();
+  const libraries = new Map<
+    string,
+    {
+      readonly library: Promise<StandardLibrary | undefined>;
+      retryAt: number;
+    }
+  >();
+  const reported = new Set<string>();
   const folderOf = (version: string): string =>
     join(parent, `${version.replaceAll(/[^\w.-]/g, '_')}-${FORMAT}`);
 
@@ -145,13 +158,14 @@ export const createLibraries = (
       const all = parseSymbols(
         await ask(['map', '--json', '--all', '--limit', '1000000']),
       );
-      const files = joinSources(
-        await ask(['show', '--json', ...SOURCES]),
-        version,
-      );
+      const files =
+        all && joinSources(await ask(['show', '--json', ...SOURCES]), version);
       if (lifetime.signal.aborted) return undefined;
       if (!all || !files) {
-        output.warn(`Blood ${version} did not list its standard library.`);
+        if (!reported.has(version)) {
+          output.warn(`Blood ${version} did not list its standard library.`);
+        }
+        reported.add(version);
         return undefined;
       }
       const symbols = all.filter(
@@ -165,6 +179,9 @@ export const createLibraries = (
       await writeFile(join(work, INDEX), JSON.stringify(symbols));
       await rm(join(work, 'project'), { recursive: true, force: true });
       await rm(join(work, 'store'), { recursive: true, force: true });
+      // Another window can have finished the same index in the meantime.
+      const finished = await readIndex(folder);
+      if (finished) return finished;
       await rm(folder, { recursive: true, force: true });
       await rename(work, folder);
       return symbols;
@@ -175,13 +192,14 @@ export const createLibraries = (
 
   /** Libraries of compilers that no longer exist are only in the way. */
   const removeOld = async (): Promise<void> => {
-    const kept = new Set([...libraries.keys()].map(folderOf));
     const names = await readdir(parent).catch(() => []);
     await Promise.all(
-      names
-        .map((name) => join(parent, name))
-        .filter((path) => !kept.has(path) && !path.endsWith(`-${process.pid}`))
-        .map((path) => rm(path, { recursive: true, force: true })),
+      names.map(async (name) => {
+        const path = join(parent, name);
+        const used = (await stat(path).catch(() => undefined))?.mtimeMs;
+        if (used === undefined || Date.now() - used < UNUSED_MS) return;
+        await rm(path, { recursive: true, force: true });
+      }),
     );
   };
 
@@ -191,7 +209,9 @@ export const createLibraries = (
     const folder = folderOf(version);
     const symbols = (await readIndex(folder)) ?? (await build(version, folder));
     if (!symbols) return undefined;
-    if (version === session.binary.version) await removeOld();
+    const now = new Date();
+    await utimes(folder, now, now).catch(() => undefined);
+    await removeOld();
     return {
       version,
       symbols: createSymbolTable(symbols),
@@ -205,12 +225,17 @@ export const createLibraries = (
   return {
     get: (version) => {
       const known = libraries.get(version);
-      if (known) return known;
+      if (known && Date.now() < known.retryAt) return known.library;
       const library = load(version).catch((error: unknown) => {
         output.warn(`Cannot read the standard library: ${String(error)}`);
         return undefined;
       });
-      libraries.set(version, library);
+      const entry = { library, retryAt: Number.POSITIVE_INFINITY };
+      libraries.set(version, entry);
+      // The compiler can be installed later, or the failure was a chance.
+      void library.then((found) => {
+        if (!found) entry.retryAt = Date.now() + RETRY_MS;
+      });
       return library;
     },
     dispose: () => lifetime.abort(),
