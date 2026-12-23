@@ -94,12 +94,10 @@ test('finds the document of a message and passes everything else', () => {
 });
 
 test('only folders that can hold sources make a server read again', () => {
-  for (const path of ['lib', 'app/lib', 'targets']) {
+  for (const path of ['lib', 'app/lib', 'targets', 'geo.v2', 'app/v1.0']) {
     expect(isSourceFolder(path)).toBe(true);
   }
   for (const path of [
-    'notes.txt',
-    'app/main.blood',
     '.blood/store',
     'app/.b2-link-1',
     'target/debug',

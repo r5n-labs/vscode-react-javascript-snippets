@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { basename, extname, join } from 'node:path';
+import { basename, join } from 'node:path';
 
 export type ServerExit = {
   readonly code: number | null;
@@ -193,11 +193,10 @@ export const isProjectSource = (path: string): boolean =>
   !/(?:^|[\\/])\.blood(?:[\\/]|$)/.test(path);
 
 /**
- * Whether a created or deleted path, relative to its workspace folder, can be
- * a folder of sources. VS Code reports such a folder without its files.
+ * Whether a path, relative to its workspace folder, can be a folder that the
+ * user writes sources in. VS Code reports a new folder without its files.
  */
 export const isSourceFolder = (path: string): boolean =>
-  extname(path) === '' &&
   !/(?:^|[\\/])(?:\.|(?:target|node_modules)(?:[\\/]|$))/.test(path);
 
 export const isManifest = (path: string): boolean =>

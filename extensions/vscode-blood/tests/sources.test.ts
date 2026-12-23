@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 
 import {
+  createSourceFolders,
   isOwnSource,
   isReadByBlood,
   isSearchedByMatchers,
@@ -78,4 +79,17 @@ test('a file or a missing folder has no sources', async () => {
     [],
   );
   expect(await listBloodFiles(join(base, 'gone'), isOwnSource)).toEqual([]);
+});
+
+test('tells a deleted folder with sources from a deleted file', () => {
+  const folders = createSourceFolders();
+  folders.add(['/work/app/main.blood', '/work/app/geo.v2/shape/area.blood']);
+
+  expect(folders.remove('/work/app/notes.txt')).toBe(false);
+  expect(folders.remove('/work/app/geo.v2')).toBe(true);
+  // Its folders went with it, but the project is still there.
+  expect(folders.remove('/work/app/geo.v2/shape')).toBe(false);
+  folders.add(['/work/app/geo.v2/area.blood']);
+  expect(folders.remove('/work/app/geo.v2')).toBe(true);
+  expect(folders.remove('/work/app')).toBe(true);
 });

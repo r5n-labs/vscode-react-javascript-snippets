@@ -71,7 +71,7 @@ import {
   type ServerStatus,
 } from './serverMessages';
 import type { BloodSession } from './session';
-import { isOwnSource, listBloodFiles } from './sources';
+import { createSourceFolders, isOwnSource, listBloodFiles } from './sources';
 
 const LANGUAGE = 'blood';
 const TRACE_SETTING = `${CONFIGURATION_SECTION}.trace.server`;
@@ -588,6 +588,7 @@ export const registerServers = (
     language: LANGUAGE,
   });
   status.name = 'Blood Lang Tools';
+  const folders = createSourceFolders();
   let disposed = false;
   let diskTimer: NodeJS.Timeout | undefined;
   let unusedTimer: NodeJS.Timeout | undefined;
@@ -661,6 +662,7 @@ export const registerServers = (
       },
     });
     servers.set(root, server);
+    void listBloodFiles(root, isOwnSource).then(folders.add);
     return server;
   };
 
@@ -766,24 +768,16 @@ export const registerServers = (
     }, DISK_CHANGE_DELAY_MS);
   };
 
-  // Programs also write files without an extension, such as the data files of
-  // a database, and a refresh makes blood check the whole project again.
-  const plainFiles = new Set<string>();
   const onFolderCreated = async (uri: Uri): Promise<void> => {
     if (!canBeFolder(uri)) return;
     const entry = await stat(uri.fsPath).catch(() => undefined);
-    if (entry?.isFile()) {
-      plainFiles.add(uri.toString());
-      return;
-    }
+    if (!entry?.isDirectory()) return;
     const sources = await listBloodFiles(uri.fsPath, isOwnSource);
+    folders.add(sources);
     if (sources.length > 0) onDiskChange(uri);
   };
   const onFolderDeleted = (uri: Uri): void => {
-    // Nobody can tell any more what else a deleted path was.
-    if (!plainFiles.delete(uri.toString()) && canBeFolder(uri)) {
-      onDiskChange(uri);
-    }
+    if (folders.remove(uri.fsPath)) onDiskChange(uri);
   };
 
   const watcher = workspace.createFileSystemWatcher('**/*.blood');
@@ -793,7 +787,10 @@ export const registerServers = (
     status,
     trace,
     watcher,
-    watcher.onDidCreate(onDiskChange),
+    watcher.onDidCreate((uri) => {
+      folders.add([uri.fsPath]);
+      onDiskChange(uri);
+    }),
     watcher.onDidChange(onDiskChange),
     watcher.onDidDelete(onDiskChange),
     folderWatcher,
