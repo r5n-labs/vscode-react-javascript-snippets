@@ -99,8 +99,12 @@ const stringEnd = (text: string, start: number): number => {
   return text.length;
 };
 
-/** Blanks comments and strings but keeps every offset and line break. */
-export const maskSkipped = (text: string): string => {
+const blank = (text: string): string => text.replaceAll(/[^\n]/g, ' ');
+
+const maskText = (
+  text: string,
+  maskLiteral: (literal: string) => string,
+): string => {
   const parts: string[] = [];
   let copied = 0;
   SKIPPED_START.lastIndex = 0;
@@ -116,7 +120,9 @@ export const maskSkipped = (text: string): string => {
     }
     parts.push(
       text.slice(copied, start.index),
-      text.slice(start.index, end).replaceAll(/[^\n]/g, ' '),
+      (text[start.index] === '/' ? blank : maskLiteral)(
+        text.slice(start.index, end),
+      ),
     );
     copied = end;
     SKIPPED_START.lastIndex = end;
@@ -124,6 +130,52 @@ export const maskSkipped = (text: string): string => {
   parts.push(text.slice(copied));
   return parts.join('');
 };
+
+/** Blanks comments and strings but keeps every offset and line break. */
+export const maskSkipped = (text: string): string => maskText(text, blank);
+
+const HOLE_NAME = /[A-Za-z_]\w*/y;
+
+/** Blanks a literal except for its ends and the code in `${...}` and `$name`. */
+const maskContent = (text: string): string => {
+  if (text[0] !== '"') return `"${blank(text.slice(2))}"`;
+  const parts: string[] = ['"'];
+  let copied = 1;
+  const keep = (start: number, end: number, code: string): void => {
+    parts.push(blank(text.slice(copied, start)), code);
+    copied = end;
+  };
+  for (let offset = 1; offset < text.length;) {
+    if (text[offset] === '\\' || text.startsWith('$$', offset)) {
+      offset += 2;
+      continue;
+    }
+    if (text[offset] !== '$') {
+      offset += 1;
+      continue;
+    }
+    if (text[offset + 1] === '{') {
+      const end = holeEnd(text, offset + 2);
+      keep(
+        offset + 2,
+        end - 1,
+        maskText(text.slice(offset + 2, end - 1), maskContent),
+      );
+      offset = end;
+      continue;
+    }
+    HOLE_NAME.lastIndex = offset + 1;
+    const name = HOLE_NAME.exec(text)?.[0];
+    if (name !== undefined) keep(offset + 1, offset + 1 + name.length, name);
+    offset += 1 + (name?.length ?? 0);
+  }
+  parts.push(blank(text.slice(copied, -1)), '"');
+  return parts.join('');
+};
+
+/** Like `maskSkipped`, but a literal keeps its ends and the code inside it. */
+export const maskLiterals = (text: string): string =>
+  maskText(text, maskContent);
 
 const lineStarts = (text: string): number[] => {
   const starts = [0];
