@@ -84,6 +84,7 @@ const names = new Proxy({}, { get: (_, name) => name });
 const openDocuments: TextDocument[] = [];
 const completions = new Set<CompletionProvider>();
 let help: HelpProvider | undefined;
+const edited = new Set<(event: { document: unknown }) => void>();
 /** VS Code asks for an open list again when a provider comes or goes. */
 let changes = 0;
 
@@ -109,7 +110,7 @@ await mock.module('vscode', () => ({
     constructor(readonly value: string) {}
   },
   ParameterInformation: class {
-    constructor(readonly label: string) {}
+    constructor(readonly label: readonly [number, number]) {}
   },
   Position: class {
     constructor(
@@ -148,7 +149,12 @@ await mock.module('vscode', () => ({
       onDidCreate: noEvent,
       onDidDelete: noEvent,
     }),
-    onDidChangeTextDocument: noEvent,
+    onDidChangeTextDocument: (
+      listener: (event: { document: unknown }) => void,
+    ) => {
+      edited.add(listener);
+      return noEvent();
+    },
     onDidOpenTextDocument: noEvent,
     textDocuments: openDocuments,
   },
@@ -171,6 +177,10 @@ pub fn plus(
     sep: str = "//",
 ) -> u64 { a }
 pub fn put(m: Map<str, u64>, key: str, size: u64) -> u64 { size }
+pub fn draw(min_x: u64 = 0, x: u64 = 0) -> u64 { min_x + x }
+pub fn link(a: u64, url: str = "https://x.y", // where, (to)
+    z: u64 = 3) -> u64 { a + z }
+pub fn wrap(a: str = ", (", b: str = ")") -> str { "$a$b" }
 pub trait Priced { fn price(x: Self, rate: u64 = 2) -> u64 { rate } }
 
 pub fn size(count: u64) -> u64 {
@@ -290,6 +300,7 @@ const openFile = (): {
       text = marked.replace('‸', '');
       version += 1;
       cursor = document.positionAt(marked.indexOf('‸'));
+      for (const tell of edited) tell({ document });
     },
     ask: async (triggerKind = 0) => {
       const [provider] = completions;
@@ -443,6 +454,23 @@ describe('while the compiler works', () => {
     expect(labelsOf(await list)).toContain('xq_total');
   });
 
+  test('a change in another file makes the answer old', async () => {
+    const answer = answerLater();
+    const file = openFile();
+    file.write(appWith('    f‸'));
+    expect((await file.ask()).isIncomplete).toBe(true);
+    await answer(COUNT);
+
+    const path = join(root, 'more.blood');
+    await writeFile(path, 'namespace shop.app\n\npub fn fresh() { }\n');
+    const uri = FakeUri.file(path);
+    for (const tell of edited) tell({ document: { languageId: 'blood', uri } });
+    expect(labelsOf(await file.ask())).toContain('fresh');
+    expect(questions).toBe(2);
+    await rm(path);
+    for (const tell of edited) tell({ document: { languageId: 'blood', uri } });
+  });
+
   test('variables from further up stay until their block ends', async () => {
     const file = openFile();
     const inBlock = '    if count > 1 {\n        let inner = 2\n';
@@ -464,11 +492,22 @@ const EVERY_WORD = `namespace words
 
 @derive(Eq) @repr(C) @align(8)
 pub struct Pair { priv left: u64, pub right: u64 }
+struct Rule { strict: bool = false, apply: fn(u64) -> u64 }
 struct Named { text: str, part: view str }
 linear struct Ticket { id: u64 }
-enum Side { Left, Right }
+enum Side { Left, Right { pub far: bool = true } }
 type Port = u16 where self > 0
 const LIMIT: u64 = 3
+const STRICT: bool = true
+const LOOSE: bool =
+    false
+const LEAST: u64 = if STRICT { 1 } else { 2 }
+const NONE: Option<u64> = .None
+const HAS: bool = NONE is .Some(_)
+const MOST: u64 = match STRICT { true => 1, false => 2 }
+const FIRST: u64 = loop { break (1) }
+const SAFE: u64 = try { check(1)? } catch { std.NotFound {} => 0 }
+const SMALL: u64 = provide { std.mem.Arena } { 1 }
 
 trait Sized { fn size(x: Self) -> u64 }
 impl Sized for Pair { fn size(x: Self) -> u64 { x.left } }
@@ -477,11 +516,16 @@ shareable extern service Host { fn getpid() -> i32 = "getpid" }
 service Clock default Clock.Fixed { fn now() -> u64 }
 priv layer Clock.Fixed: Clock { let start: u64 = 1; fn now() -> u64 { start } }
 bundle Live = { Clock.Fixed }
+service Switch { fn on() -> bool fails { std.NotFound } }
+layer Switch.On: Switch { let state: bool = true; defer nothing(); fn on() -> bool fails { std.NotFound } { state } }
 
 @inline @overflow(wrap) fn half(n: u64) -> u64 requires n > 0 { n }
 @cold @budget(max_steps: 9) fn nothing() { }
 @export("words_one") @target(os = "linux", os = "macos") fn one() -> u32 { 1 }
 fn text(x: Named) -> view str from x { x.text }
+
+fn twice(apply: fn(u64) -> u64, n: u64) -> u64 { apply(apply(n)) }
+fn code(mut b: std.meta.Builder) -> std.meta.Expr { quote { 1u64 } }
 
 fn check(n: u64) -> u64 fails { std.NotFound } {
     if n == 0 { fail std.NotFound {} } else { return n }
@@ -510,6 +554,15 @@ fn run(o: Option<u64>) -> u64 needs { std.tasks.Tasks } fails { std.tasks.Timeou
 @trials(20) @seed(4) prop "small" (n: u64) where n < 5 { assert n < 5 }
 `;
 
+/** The words in the lexer of Blood 0.0.20, without those that it refuses. */
+const LANGUAGE = new Set(
+  `Self all assert break bundle catch const continue default defer else enum
+  errdefer extern fail fails false fn for fork from if impl in is layer let
+  linear loop match move mut namespace needs priv prop provide pub quote race
+  race_ok requires return scope self service shareable struct test trait true
+  try type view where while with_timeout`.split(/\s+/),
+);
+
 const installed = await findBinary('');
 const binary = installed._tag === 'Found' ? installed.binary : undefined;
 
@@ -523,18 +576,54 @@ describe('the words of the language', () => {
   );
 
   test('are offered where they can be used, and no others', () => {
-    const all = new Set(used.flatMap(({ offered }) => offered));
     expect(
       used.flatMap(({ word, offered }) =>
-        all.has(word) && !offered.includes(word) ? [word] : [],
+        LANGUAGE.has(word) && !offered.includes(word) ? [word] : [],
       ),
     ).toEqual([]);
+    const all = new Set(used.flatMap(({ offered }) => offered));
+    expect([...all].toSorted()).toEqual([...LANGUAGE].toSorted());
     const words = new Set(used.map(({ word }) => word));
-    expect([...all].filter((word) => !words.has(word))).toEqual([]);
+    expect([...LANGUAGE].filter((word) => !words.has(word))).toEqual([]);
     const attributes = [...source.code.matchAll(/@(\w+)/g)];
     expect(attributes.map(([, name]) => name).toSorted()).toEqual([
       ...ATTRIBUTES,
     ]);
+  });
+
+  test.each([
+    ['the default of a field', 'pub struct Opt { on: bool = ‸ }', 'true'],
+    ['a field', 'pub struct Opt { on: bool = false, f: ‸ }', 'fn'],
+    ['a parameter', 'pub fn zed(f: ‸) -> u64 { 0 }', 'fn'],
+    ['a result', 'pub fn zed() -> ‸ { 0 }', 'fn'],
+    ['a constant', 'const DEBUG: bool = ‸', 'if'],
+    ['a layer', 'layer C.F: C { let on: bool = tr‸; fn a() { } }', 'true'],
+  ])('start the value or type of %s', async (_, code, word) => {
+    const file = openFile();
+    file.write(`${appWith('    0')}\n${code}\n`);
+    const labels = labelsOf(await file.ask());
+    expect(labels).toContain(word);
+    expect(labels).not.toContain('pub');
+  });
+
+  test('start a member after the value of another one', async () => {
+    const file = openFile();
+    const code = 'pub struct Opt {\n    on: bool = false\n    ‸\n}';
+    file.write(`${appWith('    0')}\n${code}\n`);
+    const labels = labelsOf(await file.ask());
+    expect(labels).toContain('pub');
+    expect(labels).not.toContain('true');
+  });
+
+  test.each([
+    ['test', 'pub struct Pair { left: u64 }\n  test "a" {'],
+    ['function', 'const LEAST: u64 = 1\n  fn g(n: u64) -> u64 {'],
+  ])('and variables are offered in an indented %s', async (_, start) => {
+    const file = openFile();
+    file.write(`${appWith('    0')}\n${start}\n    ‸\n    0\n  }\n`);
+    expect(labelsOf(await file.ask())).toEqual(
+      expect.arrayContaining(['count', 'assert', 'let', 'return']),
+    );
   });
 
   test('start declarations only outside functions', async () => {
@@ -579,20 +668,31 @@ describe('the words of the language', () => {
 });
 
 test.each([
-  ['first(‸)', 'pub fn first(n: u64 = 1) -> u64', 0],
-  ['plus(1, ‸)', 'pub fn plus(a: u64, sep: str = "//") -> u64', 1],
-  ['plus(1, ‸', 'pub fn plus(a: u64, sep: str = "//") -> u64', 1],
+  ['first(‸)', 'pub fn first([n: u64 = 1]) -> u64'],
+  ['plus(1, ‸)', 'pub fn plus(a: u64, [sep: str = "//"]) -> u64'],
+  ['plus(1, ‸', 'pub fn plus(a: u64, [sep: str = "//"]) -> u64'],
   [
     'put(Map.new<str, u64>(), ‸)',
-    'pub fn put(m: Map<str, u64>, key: str, size: u64) -> u64',
-    1,
+    'pub fn put(m: Map<str, u64>, [key: str], size: u64) -> u64',
   ],
-  ['Priced.price(‸)', 'fn price(x: Self, rate: u64 = 2) -> u64', 0],
-  ['std.dbg_site(‸)', 'pub fn std.dbg_site(tag: u64) -> u64', 0],
-])('parameters are shown for %s', async (call, label, active) => {
+  ['Priced.price(‸)', 'fn price([x: Self], rate: u64 = 2) -> u64'],
+  ['std.dbg_site(‸)', 'pub fn std.dbg_site([tag: u64]) -> u64'],
+  // The text of the second parameter is also a part of the first one.
+  ['draw(1, ‸)', 'pub fn draw(min_x: u64 = 0, [x: u64 = 0]) -> u64'],
+  [
+    'link(1, "a", ‸)',
+    'pub fn link(a: u64, url: str = "https://x.y", [z: u64 = 3]) -> u64',
+  ],
+  ['wrap("a", ‸)', 'pub fn wrap(a: str = ", (", [b: str = ")"]) -> str'],
+])('parameters are shown for %s', async (call, expected) => {
   const file = openFile();
   file.write(appWith(`    let x = ${call}\n    count`));
   const found = await file.help();
-  expect(found?.signatures[0]?.label).toBe(label);
-  expect(found?.activeParameter).toBe(active);
+  const [signature] = found?.signatures ?? [];
+  const label = signature?.label ?? '';
+  const active = signature?.parameters[found?.activeParameter ?? -1]?.label;
+  const [start = 0, end = 0] = typeof active === 'string' ? [] : (active ?? []);
+  expect(
+    `${label.slice(0, start)}[${label.slice(start, end)}]${label.slice(end)}`,
+  ).toBe(expected);
 });
