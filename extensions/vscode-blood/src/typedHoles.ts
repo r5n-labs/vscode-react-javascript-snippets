@@ -1,11 +1,19 @@
 import { maskLiterals } from './scan';
 import {
+  bracketAround,
+  closingBracket,
   expressionStart,
   findBlocks,
   findUnits,
+  isFinished,
   openBrackets,
+  splitStatements,
+  startsStatement,
+  symbolsIn,
   type Block,
   type CodeUnit,
+  type OpenBracket,
+  type Range,
 } from './statements';
 
 /**
@@ -50,6 +58,7 @@ type Edit = {
 const PREFIX = 'blood_tools';
 const HOLE = `${PREFIX}_hole`;
 const VALUE = `${PREFIX}_value`;
+const OPEN = `${PREFIX}_open`;
 /** Stands for the names of types until they are known. */
 const TYPES_MARK = '\u0000';
 
@@ -66,6 +75,15 @@ const COMMON_TYPES = [
 
 const statementHole = (hole: string): string => `${TYPES_MARK}$${hole}`;
 
+/**
+ * The code that is taken out may have been the only place that decides the type
+ * of `let i = 0` or `let out = Vec.new()`. `blood` then complains about the
+ * first open literal and answers no hole, unless a hole shares the type of that
+ * literal. So the first one is ours, and a second hole shares its type.
+ */
+const OPEN_LITERAL = ` let ${OPEN} = 0; `;
+const SHARED_HOLE = `if true { ${OPEN} } else { $${OPEN} }`;
+
 const question = (text: string, symbol: string | undefined): Question => ({
   symbol,
   textWith: (types) =>
@@ -77,7 +95,7 @@ const question = (text: string, symbol: string | undefined): Question => ({
 
 export const readSource = (text: string): Source => {
   const code = maskLiterals(text);
-  return { text, code, units: findUnits(code) };
+  return { text, code, units: findUnits(code, text) };
 };
 
 export const applyEdits = (text: string, edits: readonly Edit[]): string =>
@@ -131,6 +149,21 @@ const assignmentIn = (code: string, start: number, end: number): number => {
   return end;
 };
 
+/** The list with a `for` around an offset, as in `[x + 1 for x in xs]`. */
+const comprehensionAt = (
+  code: string,
+  start: number,
+  offset: number,
+): number | undefined => {
+  let open = bracketAround(code, start, offset);
+  while (open !== undefined) {
+    const inside = code.slice(open, closingBracket(code, open) ?? offset);
+    if (/^\[[\s\S]*(?<![\w.])for\b/.test(inside)) return open;
+    open = bracketAround(code, start, open);
+  }
+  return undefined;
+};
+
 /**
  * Questions about the variable `name` at `offset`, the best one first. The
  * answer counts only if it has the name.
@@ -150,15 +183,21 @@ export const askAboutName = (
   const blocks = findBlocks(code, unit);
   const [body] = blocks;
   if (!body) return [];
+  const after = code.slice(offset + name.length, unit.end);
+  const isTyped = /^\s*:/.test(after);
   if (offset < unit.body.start) {
-    const isParameter = /^\s*:/.test(code.slice(offset + name.length));
-    return isParameter ? [ask(holeBefore(body, 0, HOLE))] : [];
+    return isTyped ? [ask(holeBefore(body, 0, HOLE))] : [];
   }
 
   const declaring = blocks.find(
     ({ header }) => header && contains(header, offset),
   );
-  if (declaring) return [ask(holeBefore(declaring, 0, HOLE))];
+  if (declaring) {
+    // `at:` in `.Paid { at: number }` is a field, not a variable.
+    const around = bracketAround(code, declaring.header?.start ?? 0, offset);
+    const isLabel = isTyped && around !== undefined && code[around] === '{';
+    return isLabel ? [] : [ask(holeBefore(declaring, 0, HOLE))];
+  }
 
   const block = blocks.findLast((candidate) => contains(candidate, offset));
   const index = block?.statements.findIndex((range) => contains(range, offset));
@@ -166,66 +205,146 @@ export const askAboutName = (
   if (!block || index === undefined || !statement) return [];
 
   const head = code.slice(statement.start, offset);
+  const around = bracketAround(code, statement.start, offset);
+  const bodyOf = (word: number): Question[] => {
+    const found = blocks.find(({ heading }) => heading?.offset === word);
+    return found ? [ask(holeBefore(found, 0, HOLE))] : [];
+  };
+  if (/^let\b/.test(head)) {
+    const assignment = assignmentIn(code, statement.start, statement.end);
+    if (isTyped && around !== undefined && code[around] === '{') return [];
+    if (offset < assignment) return [ask(holeBefore(block, index + 1, HOLE))];
+  }
+  const loop = /\bloop\s*$/.exec(code.slice(statement.start, around));
+  if (around !== undefined && loop && /^\s*(?::[^=,)]*)?=(?!=)/.test(after)) {
+    return bodyOf(statement.start + loop.index);
+  }
+
+  /** Only a hole in the same place sees what a statement binds inside. */
+  const askInPlace = (at: number): Question => {
+    const wrapped = `({ ${statementHole(HOLE)}; ${name} })`;
+    return ask([
+      {
+        start: at,
+        end: at + name.length,
+        text: text[at - 1] === '$' ? `{${wrapped}}` : wrapped,
+      },
+    ]);
+  };
+  const list = comprehensionAt(code, statement.start, offset);
+  const bound = /(?<![\w.])for\b(?!.*\bin\b)/s.exec(head);
+  if (bound) {
+    if (list === undefined) return bodyOf(statement.start + bound.index);
+    const start = list + 1;
+    const end = statement.start + bound.index;
+    return [
+      ask([
+        { start, end: start, text: `({ ${statementHole(HOLE)}; ` },
+        { start: end, end, text: '}) ' },
+      ]),
+    ];
+  }
+  if (isTyped) return [];
+
   const inNextBlock = (): Question[] => {
     const next = blocks.find(
       ({ start }) => start > offset && start < statement.end,
     );
     return next ? [ask(holeBefore(next, 0, HOLE))] : [];
   };
-  // `at:` in `Status.Paid { at: number }` is a field, not a variable.
-  const isLabel = /^\s*:/.test(code.slice(offset + name.length));
-  if (/^let\b/.test(head)) {
-    const assignment = assignmentIn(code, statement.start, statement.end);
-    if (isLabel && head.includes('{')) return [];
-    if (offset < assignment) return [ask(holeBefore(block, index + 1, HOLE))];
+  // After `is` comes a pattern, up to the next part of the condition. What it
+  // binds is visible where it is used.
+  if (/\bis\b(?!.*(?:&&|\|\|))/s.test(head)) {
+    const use = new RegExp(`(?<![\\w.])${name}\\b(?!\\s*:)`).exec(after)?.index;
+    const isUsed =
+      use !== undefined && offset + name.length + use < statement.end;
+    return [
+      ...inNextBlock(),
+      askInPlace(isUsed ? offset + name.length + use : offset),
+    ];
   }
-  if (/^for\b(?!.*\bin\b)/s.test(head) || /^loop\s*\([^)]*$/.test(head)) {
-    return inNextBlock();
-  }
+  if (/\bis\b/.test(head)) return [askInPlace(offset), ...inNextBlock()];
+  if (list !== undefined) return [askInPlace(offset)];
+  return [ask(holeBefore(block, index, HOLE))];
+};
 
-  if (isLabel) return [];
+/** `blood` refuses a `try` whose block has nothing that can fail. */
+const canFail = (code: string, { offset }: OpenBracket, end: number): boolean =>
+  /(?<!\?)\?(?!\?)|\bfail\b/.test(code.slice(offset, end));
 
-  // `is` and comprehensions bind names in the middle of a statement. Only a
-  // hole in the same place sees those.
-  const whole = code.slice(statement.start, statement.end);
-  const bindsInside =
-    /\bis\b/.test(head) || /(?<!^)\bfor\b/.test(whole.replace(/^for\b/, '   '));
-  if (!bindsInside) return [ask(holeBefore(block, index, HOLE))];
-  const wrapped = `({ ${statementHole(HOLE)}; ${name} })`;
-  const isInString = text[offset - 1] === '$';
-  return [
-    ask([
-      {
-        start: offset,
-        end: offset + name.length,
-        text: isInString ? `{${wrapped}}` : wrapped,
-      },
-    ]),
-    ...inNextBlock(),
-  ];
+/** The value of a block whose code was taken out. */
+const valueOf = (
+  code: string,
+  open: OpenBracket | undefined,
+  end: number,
+  hole: string,
+): string => {
+  if (open?.heading?.word === 'loop') return `break ${hole}`;
+  // Without a `catch` the type of the value has to be known.
+  const isTry = open?.heading?.word === 'try' && canFail(code, open, end);
+  return isTry ? '()' : hole;
 };
 
 /**
- * Ends the code at `offset`: closes all brackets of the unit and gives every
- * open block a value. The code there may be unfinished.
+ * Ends the code at `statementStart`: closes all brackets of the unit and gives
+ * every open block a value. The code there may be unfinished. `isValue` means
+ * that the replacement is itself the value of its block.
  */
 const cutUnit = (
-  { text, code }: Source,
-  offset: number,
+  source: Source,
   statementStart: number,
   replacement: string,
+  isValue = false,
 ): Question | undefined => {
-  const { start, symbol, nextStart } = findUnitStart(code, offset);
+  const { text, code } = source;
+  const { start, symbol, nextStart } = findUnitStart(source, statementStart);
   if (start === undefined) return undefined;
-  const closers = openBrackets(code, start, statementStart).map(
-    ({ bracket, isBlock }, index) => {
-      if (bracket !== '{') return bracket === '(' ? ')' : ']';
-      return isBlock && index > 0 ? `\n$${HOLE}_rest${index}\n}` : ' }';
-    },
-  );
+  const brackets = openBrackets(code, start, statementStart);
+  const body = brackets.findLast(({ isBlock }) => isBlock);
+  const hasOpenLiteral =
+    body !== undefined && !(isValue && body === brackets[0]);
+  const armsAbove: Edit[] = [];
+  const closers = brackets.map((open, index) => {
+    const { bracket, isBlock, heading } = open;
+    if (bracket !== '{') return bracket === '(' ? ')' : ']';
+    const rest = `$${HOLE}_rest${index}`;
+    if (heading?.word === 'match') {
+      const end = brackets[index - 1]?.offset ?? statementStart;
+      const arms = splitStatements(code, { start: open.start, end }, ',');
+      const arm = arms.at(-1)?.start ?? end;
+      // The arms above only add errors: a literal without a type, or cases that
+      // leave nothing for the `_` below. A value takes its type from them.
+      if (!isValue) armsAbove.push({ start: open.start, end: arm, text: ' ' });
+      const isDefault = /^(?:_|[a-z]\w*)\s*=>/.test(code.slice(arm, end));
+      return isDefault ? '\n}' : `\n_ => ${rest}\n}`;
+    }
+    if (!isBlock || (isValue && index === 0)) return ' }';
+    const value = valueOf(code, open, statementStart, rest);
+    // `let price: u64 = if isNew {` needs the other value too.
+    const needsElse =
+      heading?.word === 'if' && !startsStatement(code, heading.offset);
+    return [
+      `\n${open === body ? `${SHARED_HOLE}; ` : ''}${value}\n}`,
+      needsElse ? ` else { ${rest}_else }` : '',
+    ].join('');
+  });
+  const isArm =
+    brackets[0]?.hasArms && /=>\s*$/.test(code.slice(0, statementStart));
+  const before = applyEdits(text.slice(0, statementStart), [
+    ...armsAbove,
+    ...brackets.flatMap((open) => {
+      if (open.heading?.word !== 'try') return [];
+      if (canFail(code, open, statementStart)) return [];
+      const { offset } = open.heading;
+      return [{ start: offset, end: offset + 3, text: '   ' }];
+    }),
+    ...(hasOpenLiteral
+      ? [{ start: body.start, end: body.start, text: OPEN_LITERAL }]
+      : []),
+  ]);
   const parts = [
-    text.slice(0, statementStart),
-    replacement,
+    before,
+    isArm ? `{ ${replacement} }` : replacement,
     ...closers,
     '\n',
     text.slice(nextStart),
@@ -240,66 +359,97 @@ const NAMESPACE = /^[ \t]*namespace[ \t]+([\w.]+)/gm;
 
 /** Like `findUnits`, for code with brackets that do not match. */
 const findUnitStart = (
-  code: string,
+  { code, text }: Source,
   offset: number,
 ): {
   readonly start: number | undefined;
   readonly symbol: string | undefined;
   readonly nextStart: number;
 } => {
-  const before = code.slice(0, offset);
-  const unit = [...before.matchAll(UNIT_START)].at(-1);
-  const namespace = [...before.matchAll(NAMESPACE)].at(-1)?.[1];
+  const unit = [...code.slice(0, offset).matchAll(UNIT_START)].at(-1);
   NEXT_ITEM.lastIndex = offset;
   const next = NEXT_ITEM.exec(code);
-  const name = unit?.[1];
   return {
     start: unit?.index,
-    symbol: name && namespace ? `${namespace}.${name}` : undefined,
+    symbol: unit && symbolsIn(code, text)(unit[1], unit.index + unit[0].length),
     nextStart: next ? next.index + 1 : code.length,
   };
 };
 
-/** Where the unfinished statement around `offset` starts. */
-const statementStartAt = (
-  source: Source,
-  offset: number,
-): { readonly start: number; readonly block: Block | undefined } => {
+type Place = {
+  /** Where the unfinished statement starts. */
+  readonly start: number;
+  readonly block: Block | undefined;
+  readonly statement: Range | undefined;
+};
+
+const placeAt = (source: Source, offset: number): Place => {
   const { code } = source;
   const unit = unitAt(source, offset);
   const block =
     unit &&
     findBlocks(code, unit).findLast((candidate) => contains(candidate, offset));
   const statement = block?.statements.findLast(({ start }) => start <= offset);
-  if (statement) return { start: statement.start, block };
+  if (statement) return { start: statement.start, block, statement };
   const lineStart = code.lastIndexOf('\n', offset - 1) + 1;
-  const indent = /^\s*/.exec(code.slice(lineStart, offset))?.[0].length ?? 0;
-  return { start: lineStart + indent, block };
+  const before = /^(?:.*=>)?\s*/.exec(code.slice(lineStart, offset))?.[0];
+  return { start: lineStart + (before?.length ?? 0), block, statement };
 };
 
-/** Replaces the rest of the block from the unfinished statement on. */
+/** Replaces the rest of the block from `start` on. */
 const replaceRest = (
   source: Source,
-  offset: number,
+  { start, block }: Place,
   replacement: string,
 ): Question[] => {
-  const { start, block } = statementStartAt(source, offset);
-  const cut = cutUnit(source, offset, start, replacement);
-  const unit = unitAt(source, offset);
-  if (!block || !unit) return cut ? [cut] : [];
-  const text = block.isBare ? `{ ${replacement} }` : `${replacement}\n`;
+  const { code, text } = source;
+  const cut = cutUnit(source, start, replacement);
+  const cuts = cut ? [cut] : [];
+  const unit = unitAt(source, start);
+  if (!block || !unit) return cuts;
+
+  const brackets = openBrackets(code, unit.start, start);
+  const isRefused = brackets.some(
+    (open) => open.heading?.word === 'try' && !canFail(code, open, start),
+  );
+  if (isRefused) return cuts;
+  const rest = `$${HOLE}_rest`;
+  const isCaught = /^\}\s*catch\b/.test(code.slice(block.end));
+  const value = isCaught ? rest : valueOf(code, brackets[0], start, rest);
+  const whole = `${replacement}\n${SHARED_HOLE}; ${value}`;
+  const body = unit.body.start;
   return [
     question(
-      applyEdits(source.text, [{ start, end: block.end, text }]),
+      applyEdits(text, [
+        {
+          start,
+          end: block.end,
+          text: block.isBare ? `{ ${whole} }` : `${whole}\n`,
+        },
+        { start: body, end: body, text: OPEN_LITERAL },
+      ]),
       unit.symbol,
     ),
-    ...(cut ? [cut] : []),
+    ...cuts,
   ];
 };
 
 /** Questions about all variables at a cursor in unfinished code. */
-export const askAboutCursor = (source: Source, offset: number): Question[] =>
-  replaceRest(source, offset, statementHole(HOLE));
+export const askAboutCursor = (source: Source, offset: number): Question[] => {
+  const place = placeAt(source, offset);
+  const hole = statementHole(HOLE);
+  const above = place.statement;
+  const isBelow =
+    above !== undefined &&
+    isFinished(source.code, { start: above.end, end: offset });
+  if (!isBelow) return replaceRest(source, place, hole);
+  // An error in the statement above hides the answer, so the last question
+  // leaves it out.
+  return [
+    ...replaceRest(source, { ...place, start: offset }, hole),
+    ...replaceRest(source, place, hole).slice(0, 1),
+  ];
+};
 
 /** Questions about the type of the expression that ends at `end`. */
 export const askAboutExpression = (source: Source, end: number): Question[] => {
@@ -307,20 +457,19 @@ export const askAboutExpression = (source: Source, end: number): Question[] => {
   const start = expressionStart(code, end);
   if (start === undefined) return [];
   const value = `let ${VALUE} = ${text.slice(start, end)}; ${statementHole(HOLE)}`;
-  const { start: statementStart } = statementStartAt(source, start);
-  const head = code.slice(statementStart, start);
-  const isComprehension = /\S.*\bfor\b/s.test(head);
-  if (!/\bis\b/.test(head) && !isComprehension) {
-    return replaceRest(source, start, value);
+  const place = placeAt(source, start);
+  const head = code.slice(place.start, start);
+  const isInList = comprehensionAt(code, place.start, start) !== undefined;
+  if (!/\bis\b/.test(head) && !isInList) {
+    return replaceRest(source, place, value);
   }
 
   // Names that are bound earlier in the statement are only visible inside it.
   const inPlace = `({ ${value} })`;
   const member = /^\s*\.\s*\w*(?:\([^()\n]*\))?/.exec(code.slice(end))?.[0];
-  const needsBody = /^(?:if|while)\b/.test(head);
+  const needsBody = /\b(?:if|while)\b[^{}]*$/.test(head);
   const cut = cutUnit(
     source,
-    start,
     start,
     needsBody ? `${inPlace} { $${HOLE}_body }` : inPlace,
   );
@@ -340,17 +489,30 @@ export const askAboutExpected = (
   source: Source,
   { start, end }: { readonly start: number; readonly end: number },
 ): Question[] => {
+  const { code, text } = source;
   const hole = `({ ${statementHole(HOLE)} })`;
-  const cut = cutUnit(source, start, start, hole);
-  const symbol = unitAt(source, start)?.symbol;
+  const isAssigned =
+    !startsStatement(code, start) &&
+    /^(?:let\b|[\w.[\]]+\s*=(?!=))/.test(
+      code.slice(placeAt(source, start).start, start),
+    );
+  const cut = cutUnit(source, start, hole, !isAssigned);
   return [
-    question(applyEdits(source.text, [{ start, end, text: hole }]), symbol),
+    question(
+      applyEdits(text, [{ start, end, text: hole }]),
+      unitAt(source, start)?.symbol,
+    ),
     ...(cut ? [cut] : []),
   ];
 };
 
-/** A variable without a type in the source. */
-export type Binder = { readonly name: string; readonly offset: number };
+/** A variable that a `let`, a closure or a loop declares. */
+export type Binder = {
+  readonly name: string;
+  readonly offset: number;
+  /** Its type is written, so it only helps to find the others by order. */
+  readonly isTyped?: boolean;
+};
 
 /** A place for a hole that shows the types of some binders. */
 export type BinderGroup = {
@@ -373,54 +535,43 @@ const bindersIn = (code: string, start: number, end: number): Binder[] =>
     return isType ? [] : [{ name, offset: start + match.index }];
   });
 
-/** The variables of a unit that have no written type, by block. */
+/** The variables of a unit by block, if one of them has no written type. */
 export const findBinders = (code: string, unit: CodeUnit): BinderGroup[] => {
   const blocks = findBlocks(code, unit);
   return blocks.flatMap((block): BinderGroup[] => {
-    const { statements, header, isBare } = block;
-    const groups: BinderGroup[] = [];
+    const { statements, header, heading, isBare } = block;
     const lets = statements.flatMap(({ start, end }, index) => {
       if (!/^let\b/.test(code.slice(start, end))) return [];
       const assignment = assignmentIn(code, start, end);
       // An annotation after a pattern covers all of its names.
-      const isAnnotated = /^let\s+(?:\w+|\([^)]*\))\s*:/.test(
+      const annotated = /^let\s+(?:\w+|\([^)]*\))\s*(?=:)/.exec(
         code.slice(start, assignment),
       );
-      const binders = isAnnotated ? [] : bindersIn(code, start, assignment);
-      return binders.length > 0 ? [{ binders, index }] : [];
+      const found = annotated
+        ? bindersIn(code, start, start + annotated[0].length)
+        : bindersIn(code, start, assignment);
+      const isTyped = annotated !== null;
+      return found.map((binder) => ({ ...binder, isTyped, index }));
     });
-    const last = lets.at(-1);
-    if (last) {
-      const at = Math.max(last.index + 1, statements.length - 1);
-      groups.push({
-        binders: lets.flatMap(({ binders }) => binders),
-        edits: (hole) => holeBefore(block, at, hole),
-      });
-    }
+    const at = Math.max((lets.at(-1)?.index ?? 0) + 1, statements.length - 1);
     // The pattern of a match arm often has many names of little interest.
     const isClosure =
       header !== undefined && !isBare && code[header.start - 1] === '{';
-    const loop = blocks
-      .flatMap((outer) => outer.statements)
-      .find(
-        ({ start, end }) =>
-          /^for\b/.test(code.slice(start, start + 4)) &&
-          code.indexOf('{', start) === block.start - 1 &&
-          block.end < end,
-      );
+    const loop = heading?.word === 'for' ? heading.offset : undefined;
+    const loopEnd = loop === undefined ? -1 : code.slice(loop).search(/\sin\s/);
     const headerRange = isClosure
       ? header
-      : loop && { start: loop.start, end: code.indexOf(' in ', loop.start) };
+      : loop !== undefined && { start: loop, end: loop + loopEnd };
     const named = headerRange
       ? bindersIn(code, headerRange.start, headerRange.end)
       : [];
-    if (named.length > 0) {
-      groups.push({
-        binders: named,
-        edits: (hole) => holeBefore(block, 0, hole),
-      });
-    }
-    return groups;
+    const groups: BinderGroup[] = [
+      { binders: lets, edits: (hole) => holeBefore(block, at, hole) },
+      { binders: named, edits: (hole) => holeBefore(block, 0, hole) },
+    ];
+    return groups.filter(({ binders }) =>
+      binders.some(({ isTyped }) => !isTyped),
+    );
   });
 };
 
@@ -478,7 +629,8 @@ export const readHole = (
   for (const line of answer.split('\n').slice(1)) {
     const match = LOCAL.exec(line);
     if (!match) break;
-    if (match[2]?.startsWith(`${PREFIX}_types`)) continue;
+    // Everything of ours but the value that was asked for.
+    if (match[2]?.startsWith(PREFIX) && match[2] !== VALUE) continue;
     locals.push({
       mode: match[1] as VisibleLocal['mode'],
       name: match[2] ?? '',
@@ -504,8 +656,9 @@ export const readValue = (
 };
 
 /**
- * The types of binders in an answer. The compiler lists variables in the order
- * of their declaration, so those of the block come last.
+ * The types of binders in an answer; undefined for those that have it written.
+ * The compiler lists variables in the order of their declaration, so those of
+ * the block come last.
  */
 export const matchBinders = (
   binders: readonly Binder[],
@@ -515,8 +668,9 @@ export const matchBinders = (
   const isInOrder = binders.every(
     ({ name }, index) => tail[index]?.name === name,
   );
-  if (isInOrder) return tail.map(({ type }) => type);
-  return binders.map(({ name }) => {
+  return binders.map(({ name, isTyped }, index) => {
+    if (isTyped) return undefined;
+    if (isInOrder) return tail[index]?.type;
     const found = locals.filter((local) => local.name === name);
     const isCertain =
       found.length === 1 && binders.filter((b) => b.name === name).length === 1;
