@@ -1,0 +1,46 @@
+namespace fixture.capitals
+
+pub const MAX_ITEMS: u64 = 64
+//        ^^^^^^^^^ variable.other.constant !entity.name.type
+pub const X86_FLAGS: u64 = 1
+//        ^^^^^^^^^ variable.other.constant
+
+pub struct Pair<T, K2> { left: T, right: K2 }
+//         ^^^^ entity.name.type
+//              ^ entity.name.type !variable.other.constant
+//                 ^^ entity.name.type !variable.other.constant
+
+pub struct URL { raw: str }
+//         ^^^ entity.name.type !variable.other.constant
+fn parse_url() -> URL { URL { raw: "" } }
+//                ^^^ entity.name.type !variable.other.constant
+
+@derive(Eq, std.Json)
+//      ^^ entity.name.type
+//              ^^^^ entity.name.type
+pub enum Reply { Answered, Refused }
+
+fn capitals(code: i32, r: http.Answered) -> uint.U256 {
+//                        ^^^^ !entity.name.type
+//                             ^^^^^^^^ entity.name.type !variable.other.enummember
+//                                               ^^^^ entity.name.type !variable.other.constant
+    if code == std.os.EINTR { return u64.MAX }
+//                    ^^^^^ variable.other.constant !variable.other.enummember
+//                                   ^^^ support.type
+//                                       ^^^ variable.other.constant
+    let limit = MAX_ITEMS
+//              ^^^^^^^^^ variable.other.constant
+    let child = std.r#test.TrapChild.fork()
+//                  ^^^^^^ variable.other
+//                         ^^^^^^^^^ entity.name.type !variable.other.enummember
+    match r.reply() {
+        .Refused => limit,
+//       ^^^^^^^ variable.other.enummember
+        Reply.Answered => limit,
+//      ^^^^^ entity.name.type
+//            ^^^^^^^^ variable.other.enummember
+        http.Reply.Answered => limit,
+//           ^^^^^ entity.name.type !variable.other.enummember
+//                 ^^^^^^^^ variable.other.enummember
+    }
+}

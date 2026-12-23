@@ -1,0 +1,739 @@
+{
+  "route": "query-v2",
+  "scope": "Workspace",
+  "head": "03fea77852eb79b296d51cf477d3cc8188825f775cb6e1556d541c9d5e873f27",
+  "generation": 1,
+  "evaluated": "4c88426ee2c64996efe731c97453097e042c619f6dedf13f4e645f19bcef6afa",
+  "target": "aarch64-apple-darwin",
+  "compiler_hash": "1464cd872a1ac5a2164481d079ab25ade7203a72b29a2649a3a1663119b3033b",
+  "source": "Default",
+  "search_seconds": 0,
+  "replay": "",
+  "requested_engine": "vm",
+  "release": false,
+  "guard": "off",
+  "sanitizer": "none",
+  "trace": false,
+  "listing": false,
+  "choices": [
+    {
+      "name": "shop.adds prices",
+      "id": "7:2",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "a5f87b87ce36c53e8e4e6d7dc40c881977100d6c8adf68ea6b56e7c43c7bafcd",
+      "tier": "Pure",
+      "process": false,
+      "engine": "vm",
+      "limit_ms": 30000,
+      "first": 0,
+      "cases": 1,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "",
+      "observation": {
+        "engine": "vm",
+        "stop": "Complete",
+        "ran": 1,
+        "budget_reached": false,
+        "detail": "",
+        "seed": null,
+        "stdout": "",
+        "stderr": "",
+        "rerun": "",
+        "original": "",
+        "reduced": "",
+        "confirmations": 0,
+        "probes": 0,
+        "probe_limit": 0,
+        "steps": 93,
+        "edges": 0,
+        "milestones": 0,
+        "corpus": 0,
+        "events": 0,
+        "history": [],
+        "frames": [],
+        "cutover": ""
+      },
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.compares lists",
+      "id": "7:3",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "86d5cfd773a2467ba7f02167b4a7cd496bfd6362f94546d64dddf932f3874c8d",
+      "tier": "Pure",
+      "process": false,
+      "engine": "vm",
+      "limit_ms": 30000,
+      "first": 0,
+      "cases": 1,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "",
+      "observation": {
+        "engine": "vm",
+        "stop": "Failed",
+        "ran": 1,
+        "budget_reached": false,
+        "detail": "assertion_failed",
+        "seed": null,
+        "stdout": "",
+        "stderr": "",
+        "rerun": "blood test 'shop.compares lists' --engine vm",
+        "original": "",
+        "reduced": "",
+        "confirmations": 0,
+        "probes": 0,
+        "probe_limit": 0,
+        "steps": 0,
+        "edges": 0,
+        "milestones": 0,
+        "corpus": 0,
+        "events": 0,
+        "history": [],
+        "frames": [
+          {
+            "symbol": "shop:shop.compares lists",
+            "span": null,
+            "locals": [
+              { "name": "local0", "value": "[2 items]" },
+              { "name": "local1", "value": "[2 items]" },
+              { "name": "arg2", "value": "[2 items]" },
+              { "name": "arg3", "value": "[2 items]" }
+            ]
+          },
+          {
+            "symbol": "entry.report",
+            "span": null,
+            "locals": [{ "name": "idx", "value": "0" }]
+          }
+        ],
+        "cutover": ""
+      },
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.divides by zero",
+      "id": "7:4",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "2721d0e3b2b0b9d5527013792cf6994b4fcec5638e4edf413b8b8d255868fd0e",
+      "tier": "Pure",
+      "process": false,
+      "engine": "vm",
+      "limit_ms": 30000,
+      "first": 0,
+      "cases": 1,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "",
+      "observation": {
+        "engine": "vm",
+        "stop": "Failed",
+        "ran": 1,
+        "budget_reached": false,
+        "detail": "division_by_zero",
+        "seed": null,
+        "stdout": "",
+        "stderr": "",
+        "rerun": "blood test 'shop.divides by zero' --engine vm",
+        "original": "",
+        "reduced": "",
+        "confirmations": 0,
+        "probes": 0,
+        "probe_limit": 0,
+        "steps": 0,
+        "edges": 0,
+        "milestones": 0,
+        "corpus": 0,
+        "events": 0,
+        "history": [],
+        "frames": [
+          {
+            "symbol": "shop:shop.divides by zero",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "0" }]
+          },
+          {
+            "symbol": "entry.report",
+            "span": null,
+            "locals": [{ "name": "idx", "value": "0" }]
+          }
+        ],
+        "cutover": ""
+      },
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.fails with a message",
+      "id": "7:5",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "e6dd6068435eb88f078e8f66a93ed7a873d4ce6b1b4c13bc60940483d72218d2",
+      "tier": "Pure",
+      "process": false,
+      "engine": "vm",
+      "limit_ms": 30000,
+      "first": 0,
+      "cases": 1,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "",
+      "observation": {
+        "engine": "vm",
+        "stop": "Failed",
+        "ran": 1,
+        "budget_reached": false,
+        "detail": "assertion_failed: \"no stock\" != \"\"",
+        "seed": null,
+        "stdout": "",
+        "stderr": "",
+        "rerun": "blood test 'shop.fails with a message' --engine vm",
+        "original": "",
+        "reduced": "",
+        "confirmations": 0,
+        "probes": 0,
+        "probe_limit": 0,
+        "steps": 0,
+        "edges": 0,
+        "milestones": 0,
+        "corpus": 0,
+        "events": 0,
+        "history": [],
+        "frames": [
+          {
+            "symbol": "std.test.fail_msg#fecaeb6e645961695422344942fff731a67e088a18728881cdc6f48013ef5f79",
+            "span": null,
+            "locals": [
+              { "name": "local0", "value": "str(len=8)" },
+              { "name": "local1", "value": "str(len=8)" }
+            ]
+          },
+          {
+            "symbol": "shop:shop.fails with a message",
+            "span": null,
+            "locals": [{ "name": "arg0", "value": "str(len=8)" }]
+          },
+          {
+            "symbol": "entry.report",
+            "span": null,
+            "locals": [{ "name": "idx", "value": "0" }]
+          }
+        ],
+        "cutover": ""
+      },
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.is not empty",
+      "id": "7:6",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "0c40aedc01d253c74f07ac1ec9d1f21f49a868d1163e04bc931a0a8b2c5a539b",
+      "tier": "Pure",
+      "process": false,
+      "engine": "vm",
+      "limit_ms": 30000,
+      "first": 0,
+      "cases": 1,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "",
+      "observation": {
+        "engine": "vm",
+        "stop": "Failed",
+        "ran": 1,
+        "budget_reached": false,
+        "detail": "assertion_failed: 3 == 3",
+        "seed": null,
+        "stdout": "",
+        "stderr": "",
+        "rerun": "blood test 'shop.is not empty' --engine vm",
+        "original": "",
+        "reduced": "",
+        "confirmations": 0,
+        "probes": 0,
+        "probe_limit": 0,
+        "steps": 0,
+        "edges": 0,
+        "milestones": 0,
+        "corpus": 0,
+        "events": 0,
+        "history": [],
+        "frames": [
+          { "symbol": "shop:shop.is not empty", "span": null, "locals": [] },
+          {
+            "symbol": "entry.report",
+            "span": null,
+            "locals": [{ "name": "idx", "value": "0" }]
+          }
+        ],
+        "cutover": ""
+      },
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.overflows",
+      "id": "7:8",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "3e6a040a317d304476588b507dd08135e57839a47d10273d4d20c033424dd24d",
+      "tier": "Pure",
+      "process": false,
+      "engine": "vm",
+      "limit_ms": 30000,
+      "first": 0,
+      "cases": 1,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "",
+      "observation": {
+        "engine": "vm",
+        "stop": "Failed",
+        "ran": 1,
+        "budget_reached": false,
+        "detail": "integer_overflow",
+        "seed": null,
+        "stdout": "",
+        "stderr": "",
+        "rerun": "blood test shop.overflows --engine vm",
+        "original": "",
+        "reduced": "",
+        "confirmations": 0,
+        "probes": 0,
+        "probe_limit": 0,
+        "steps": 0,
+        "edges": 0,
+        "milestones": 0,
+        "corpus": 0,
+        "events": 0,
+        "history": [],
+        "frames": [
+          {
+            "symbol": "shop:shop.total",
+            "span": null,
+            "locals": [
+              { "name": "local0", "value": "{1 fields}" },
+              { "name": "local1", "value": "18446744073709551615" },
+              { "name": "local2", "value": "[2 items]" },
+              { "name": "local3", "value": "1" },
+              { "name": "local4", "value": "2" },
+              { "name": "local5", "value": "2" },
+              { "name": "local6", "value": "1" },
+              { "name": "local7", "value": "1" }
+            ]
+          },
+          {
+            "symbol": "shop:shop.overflows",
+            "span": null,
+            "locals": [
+              { "name": "local0", "value": "18446744073709551615" },
+              { "name": "arg2", "value": "{1 fields}" }
+            ]
+          },
+          {
+            "symbol": "entry.report",
+            "span": null,
+            "locals": [{ "name": "idx", "value": "0" }]
+          }
+        ],
+        "cutover": ""
+      },
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.prints and fails",
+      "id": "7:9",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "",
+      "tier": "",
+      "process": false,
+      "engine": "",
+      "limit_ms": 0,
+      "first": 0,
+      "cases": 0,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "host effects require native execution",
+      "observation": null,
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.prints lines",
+      "id": "7:10",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "",
+      "tier": "",
+      "process": false,
+      "engine": "",
+      "limit_ms": 0,
+      "first": 0,
+      "cases": 0,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "host effects require native execution",
+      "observation": null,
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.reads a missing file",
+      "id": "7:11",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "",
+      "tier": "",
+      "process": false,
+      "engine": "",
+      "limit_ms": 0,
+      "first": 0,
+      "cases": 0,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "host effects require native execution",
+      "observation": null,
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.recurses for ever",
+      "id": "7:17",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "c0cd0ef43f4bdc41437cff650aea41f59ef75d76a5805804b35ef1bfc4f73c7f",
+      "tier": "Pure",
+      "process": false,
+      "engine": "vm",
+      "limit_ms": 30000,
+      "first": 0,
+      "cases": 1,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "",
+      "observation": {
+        "engine": "vm",
+        "stop": "Gap",
+        "ran": 1,
+        "budget_reached": false,
+        "detail": "the VM stopped without a verdict (trap 13)",
+        "seed": 0,
+        "stdout": "",
+        "stderr": "",
+        "rerun": "",
+        "original": "",
+        "reduced": "",
+        "confirmations": 0,
+        "probes": 0,
+        "probe_limit": 0,
+        "steps": 0,
+        "edges": 0,
+        "milestones": 0,
+        "corpus": 0,
+        "events": 0,
+        "history": [],
+        "frames": [
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4094" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4093" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4092" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4091" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4090" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4089" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4088" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4087" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4086" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4085" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4084" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4083" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4082" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4081" }]
+          },
+          {
+            "symbol": "shop:shop.down",
+            "span": null,
+            "locals": [{ "name": "local0", "value": "4080" }]
+          },
+          { "symbol": "... (4082 more frames)", "span": null, "locals": [] }
+        ],
+        "cutover": ""
+      },
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.snapshot",
+      "id": "7:12",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "",
+      "tier": "",
+      "process": false,
+      "engine": "",
+      "limit_ms": 0,
+      "first": 0,
+      "cases": 0,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "host effects require native execution",
+      "observation": null,
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.text differs",
+      "id": "7:13",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "b763264637dfe7f8b47b207fe88ec28bd82de031330de676b8ef89fe3613fa8d",
+      "tier": "Pure",
+      "process": false,
+      "engine": "vm",
+      "limit_ms": 30000,
+      "first": 0,
+      "cases": 1,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "",
+      "observation": {
+        "engine": "vm",
+        "stop": "Failed",
+        "ran": 1,
+        "budget_reached": false,
+        "detail": "assertion_failed: \"red != blue\" != \"red\"",
+        "seed": null,
+        "stdout": "",
+        "stderr": "",
+        "rerun": "blood test 'shop.text differs' --engine vm",
+        "original": "",
+        "reduced": "",
+        "confirmations": 0,
+        "probes": 0,
+        "probe_limit": 0,
+        "steps": 0,
+        "edges": 0,
+        "milestones": 0,
+        "corpus": 0,
+        "events": 0,
+        "history": [],
+        "frames": [
+          {
+            "symbol": "shop:shop.text differs",
+            "span": null,
+            "locals": [{ "name": "local1", "value": "str(len=11)" }]
+          },
+          {
+            "symbol": "entry.report",
+            "span": null,
+            "locals": [{ "name": "idx", "value": "0" }]
+          }
+        ],
+        "cutover": ""
+      },
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.type error",
+      "id": "7:18",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "",
+      "tier": "",
+      "process": false,
+      "engine": "",
+      "limit_ms": 0,
+      "first": 0,
+      "cases": 0,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "[check] rejected type_mismatch: expected `std.Vec<u64>`, found `str` (shop.type error) at lib/cart_tests.blood:54:34 (expr 3)\n  --> lib/cart_tests.blood:54:34\n   |\n54 | test \"type error\" { assert total(\"x\") == 1 }",
+      "observation": null,
+      "cached": false,
+      "replay_passed": false
+    },
+    {
+      "name": "shop.uses the helper",
+      "id": "7:15",
+      "depth": 0,
+      "reason": "Direct",
+      "cone": "91f3411c97c44dae382e019ce5748e78b41a141a5d3855d879f1d7dc75fcdd63",
+      "tier": "Pure",
+      "process": false,
+      "engine": "vm",
+      "limit_ms": 30000,
+      "first": 0,
+      "cases": 1,
+      "widths": [],
+      "tape": false,
+      "fibers": false,
+      "refusal": "",
+      "observation": {
+        "engine": "vm",
+        "stop": "Failed",
+        "ran": 1,
+        "budget_reached": false,
+        "detail": "assertion_failed: \"cart total\" != \"\"",
+        "seed": null,
+        "stdout": "",
+        "stderr": "",
+        "rerun": "blood test 'shop.uses the helper' --engine vm",
+        "original": "",
+        "reduced": "",
+        "confirmations": 0,
+        "probes": 0,
+        "probe_limit": 0,
+        "steps": 0,
+        "edges": 0,
+        "milestones": 0,
+        "corpus": 0,
+        "events": 0,
+        "history": [],
+        "frames": [
+          {
+            "symbol": "std.test.fail_msg#fecaeb6e645961695422344942fff731a67e088a18728881cdc6f48013ef5f79",
+            "span": null,
+            "locals": [
+              { "name": "local0", "value": "str(len=10)" },
+              { "name": "local1", "value": "str(len=10)" }
+            ]
+          },
+          {
+            "symbol": "std.test.assert_eq#5bea35687c270be7931065e5febf559ae6f1701a859a8bcebfc9e77771388826",
+            "span": null,
+            "locals": [
+              { "name": "local0", "value": "str(len=10)" },
+              { "name": "local1", "value": "4" },
+              { "name": "local2", "value": "5" }
+            ]
+          },
+          {
+            "symbol": "shop:shop.uses the helper",
+            "span": null,
+            "locals": [{ "name": "arg2", "value": "str(len=10)" }]
+          },
+          {
+            "symbol": "entry.report",
+            "span": null,
+            "locals": [{ "name": "idx", "value": "0" }]
+          }
+        ],
+        "cutover": ""
+      },
+      "cached": false,
+      "replay_passed": false
+    }
+  ],
+  "exclusions": [],
+  "refusals": [
+    {
+      "name": "shop.prints and fails",
+      "why": "host effects require native execution"
+    },
+    {
+      "name": "shop.prints lines",
+      "why": "host effects require native execution"
+    },
+    {
+      "name": "shop.reads a missing file",
+      "why": "host effects require native execution"
+    },
+    {
+      "name": "shop.recurses for ever",
+      "why": "the VM stopped without a verdict (trap 13)"
+    },
+    { "name": "shop.snapshot", "why": "host effects require native execution" },
+    {
+      "name": "shop.type error",
+      "why": "[check] rejected type_mismatch: expected `std.Vec<u64>`, found `str` (shop.type error) at lib/cart_tests.blood:54:34 (expr 3)\n  --> lib/cart_tests.blood:54:34\n   |\n54 | test \"type error\" { assert total(\"x\") == 1 }"
+    }
+  ],
+  "listed": 0,
+  "picked": 14,
+  "executed": 9,
+  "cached": 0,
+  "passed": 1,
+  "failed": 7,
+  "skipped": 0,
+  "refused": 6,
+  "omitted": 0,
+  "ok": false,
+  "exit_code": 1
+}

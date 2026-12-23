@@ -1,0 +1,23 @@
+namespace fixture.strings
+
+  test "adds from default" { assert 1 + 1 == 2 }
+//^^^^ storage.type
+//     ^^^^^^^^^^^^^^^^^^^ string.quoted.double !keyword !storage
+//                           ^^^^^^ keyword.other
+  prop "holds for all" (x: u64) where x > 1 { assert x != 0 }
+//^^^^ storage.type
+//     ^^^^^^^^^^^^^^^ string.quoted.double !keyword
+//                              ^^^^^ keyword.other
+
+fn text(from: u64) -> str {
+    let line = "from ${Range.default().from} to $from"
+//              ^^^^ string.quoted.double !keyword
+//                           ^^^^^^^ meta.embedded entity.name.function
+//                                     ^^^^ meta.embedded !keyword
+//                                              ^^^^^ variable.interpolation
+    let block = """
+          fn default needs { $from }
+        //^^^^^^^^^^^^^^^^ string.quoted.triple !storage !keyword
+        """
+    line
+}

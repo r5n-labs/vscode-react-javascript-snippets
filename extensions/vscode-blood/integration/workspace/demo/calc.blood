@@ -1,0 +1,10 @@
+namespace demo.calc
+
+pub fn add(a: u64, b: u64) -> u64 { a + b }
+
+test "adds" { assert add(1, 2) == 3 }
+
+test "adds wrong" {
+    let sum = add(1, 2)
+    assert sum == 4
+}

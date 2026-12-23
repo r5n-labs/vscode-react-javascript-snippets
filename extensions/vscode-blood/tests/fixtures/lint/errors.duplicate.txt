@@ -1,0 +1,8 @@
+[load] rejected duplicate_definition: lib.twice (first declared at lib.blood:3:1, duplicate at lib.blood:5:1) (lib.blood) at lib.blood:5:1
+ --> lib.blood:5:1
+  |
+5 | test "twice" { assert twice(2) == 4 }
+ at lib.blood:3:1: first declared here
+ --> lib.blood:3:1
+  |
+3 | pub fn twice(x: u64) -> u64 { x + x }

@@ -1,0 +1,45 @@
+namespace fixture.functions
+
+pub struct Shape { side: u64 }
+
+pub fn Shape.area(s: Shape) -> u64 { s.side * s.side }
+//  ^^ storage.type
+//     ^^^^^ entity.name.type
+//           ^^^^ entity.name.function
+
+pub fn largest<T: std.Ord>(items: Vec<T>) -> Option<T> { items.max() }
+//     ^^^^^^^ entity.name.function
+//             ^ entity.name.type !entity.name.function
+//                                                             ^^^ entity.name.function
+
+pub fn fixture.functions.Shape.r#type<T>(s: Shape, value: T) -> T { value }
+//     ^^^^^^^ !entity.name.function
+//                       ^^^^^ entity.name.type !variable.other.enummember
+//                             ^^^^^^ entity.name.function
+
+fn apply(f: fn(u64) -> u64) -> u64 { f(1) }
+//          ^^ storage.type
+//                                   ^ entity.name.function
+
+fn generic(a: u64, b: u64, c: u64) -> bool {
+    let seen = Set.new<u64>()
+//                 ^^^ entity.name.function
+//                     ^^^ support.type
+    let nested = decode<Map<str, Vec<u64>>>(a)
+//               ^^^^^^ entity.name.function
+    std.sync.Shared.with<Log, Option<u32>>(seen, |mut log: Log| -> Option<u32> { .None })
+//                  ^^^^ entity.name.function
+    run<(u64) -> str>(a)
+//  ^^^ entity.name.function
+    guard<|u64| -> str>(a)
+//  ^^^^^ entity.name.function
+    let less = a < b
+//             ^ !entity.name.function
+    let both = a < b && c > (a)
+//             ^ !entity.name.function
+    let tight = a<b && c>(a)
+//              ^ !entity.name.function
+    let table: buf<u8> = std.buf.new<u8>()
+//             ^^^ support.type !entity.name.function
+    less == both
+}

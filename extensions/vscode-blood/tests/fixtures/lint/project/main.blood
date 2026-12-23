@@ -1,0 +1,5 @@
+namespace sample
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(sample.text.shout("hi\n"))?
+}

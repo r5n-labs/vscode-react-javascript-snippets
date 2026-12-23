@@ -1,0 +1,12 @@
+namespace sample.text
+
+pub fn shout(s: str) -> str {
+    let plain = "abcd".clone()
+    let emoji = "🩸ż🩸"; let copy = s.clone(); let last = copy.clone()
+	let tabbed = "x".clone()
+    "$plain$emoji$last$tabbed"
+}
+
+test "copies zażółć at noon" {
+    let marker = "🩸"; let twin = marker.clone(); assert twin == "🩸".clone()
+}

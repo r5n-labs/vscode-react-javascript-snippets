@@ -1,0 +1,315 @@
+{
+  "count": 11,
+  "warnings": 7,
+  "advice": 4,
+  "findings": [
+    {
+      "rule": "unmarked_copy",
+      "tier": "style",
+      "severity": "advice",
+      "def_name": "Pair",
+      "site": { "kind": "whole" },
+      "message": "`struct` holds only values that copy, and is not declared `@derive(Copy)`",
+      "suggestion": "add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it",
+      "fixable": true
+    },
+    {
+      "rule": "unmarked_copy",
+      "tier": "style",
+      "severity": "advice",
+      "def_name": "sample.left.Pair",
+      "site": { "kind": "whole" },
+      "message": "`struct` holds only values that copy, and is not declared `@derive(Copy)`",
+      "suggestion": "add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it",
+      "fixable": true
+    },
+    {
+      "rule": "unwired_export",
+      "tier": "correctness",
+      "severity": "warning",
+      "def_name": "sample.left.Pair.show",
+      "site": { "kind": "whole" },
+      "message": "`sample.left.Pair.show` is public and tested, but no production code reaches it: built and never wired in",
+      "suggestion": "call it from the path it replaces, or delete it and its tests",
+      "fixable": false
+    },
+    {
+      "rule": "unmarked_copy",
+      "tier": "style",
+      "severity": "advice",
+      "def_name": "sample.right.Pair",
+      "site": { "kind": "whole" },
+      "message": "`struct` holds only values that copy, and is not declared `@derive(Copy)`",
+      "suggestion": "add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it",
+      "fixable": true
+    },
+    {
+      "rule": "assertless_test",
+      "tier": "correctness",
+      "severity": "warning",
+      "def_name": "sample.right.left.right \"checks\" nothing",
+      "site": { "kind": "whole" },
+      "message": "test `sample.right.left.right \"checks\" nothing` checks nothing: no `assert`, `fail`, `?` or check call, so it passes whatever the code does",
+      "suggestion": "assert the result the test is about",
+      "fixable": false
+    },
+    {
+      "rule": "needless_clone",
+      "tier": "perf",
+      "severity": "warning",
+      "def_name": "sample.text.copies zażółć at noon",
+      "site": { "kind": "expr", "id": 3 },
+      "span": {
+        "file": "sub/text.blood",
+        "byte_lo": 291,
+        "byte_hi": 305,
+        "line": 11,
+        "col": 34,
+        "snippet": "marker.clone()"
+      },
+      "message": "copy of `str` at its last use",
+      "suggestion": "remove the copy: nothing reads the value afterwards, so it moves for free",
+      "fixable": true
+    },
+    {
+      "rule": "needless_clone",
+      "tier": "perf",
+      "severity": "warning",
+      "def_name": "sample.text.copies zażółć at noon",
+      "site": { "kind": "expr", "id": 8 },
+      "span": {
+        "file": "sub/text.blood",
+        "byte_lo": 322,
+        "byte_hi": 336,
+        "line": 11,
+        "col": 65,
+        "snippet": "\"🩸\".clone()"
+      },
+      "message": "copy of a `str` literal",
+      "suggestion": "remove the copy: a literal already owns its value",
+      "fixable": true
+    },
+    {
+      "rule": "needless_clone",
+      "tier": "perf",
+      "severity": "warning",
+      "def_name": "sample.text.shout",
+      "site": { "kind": "expr", "id": 1 },
+      "span": {
+        "file": "sub/text.blood",
+        "byte_lo": 69,
+        "byte_hi": 83,
+        "line": 4,
+        "col": 17,
+        "snippet": "\"abcd\".clone()"
+      },
+      "message": "copy of a `str` literal",
+      "suggestion": "remove the copy: a literal already owns its value",
+      "fixable": true
+    },
+    {
+      "rule": "needless_clone",
+      "tier": "perf",
+      "severity": "warning",
+      "def_name": "sample.text.shout",
+      "site": { "kind": "expr", "id": 9 },
+      "span": {
+        "file": "sub/text.blood",
+        "byte_lo": 147,
+        "byte_hi": 159,
+        "line": 5,
+        "col": 57,
+        "snippet": "copy.clone()"
+      },
+      "message": "copy of `str` at its last use",
+      "suggestion": "remove the copy: nothing reads the value afterwards, so it moves for free",
+      "fixable": true
+    },
+    {
+      "rule": "needless_clone",
+      "tier": "perf",
+      "severity": "warning",
+      "def_name": "sample.text.shout",
+      "site": { "kind": "expr", "id": 12 },
+      "span": {
+        "file": "sub/text.blood",
+        "byte_lo": 174,
+        "byte_hi": 185,
+        "line": 6,
+        "col": 15,
+        "snippet": "\"x\".clone()"
+      },
+      "message": "copy of a `str` literal",
+      "suggestion": "remove the copy: a literal already owns its value",
+      "fixable": true
+    },
+    {
+      "rule": "unmarked_copy",
+      "tier": "style",
+      "severity": "advice",
+      "def_name": "sample.left.Hidden",
+      "site": { "kind": "whole" },
+      "message": "`struct` holds only values that copy, and is not declared `@derive(Copy)`",
+      "suggestion": "add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it",
+      "fixable": true
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "unmarked_copy",
+      "stage": "lint",
+      "severity": "Advice",
+      "symbol": "Pair",
+      "message": "`struct` holds only values that copy, and is not declared `@derive(Copy)`",
+      "span": null,
+      "notes": [],
+      "fix": "add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it",
+      "blocked_callers": 0
+    },
+    {
+      "code": "unmarked_copy",
+      "stage": "lint",
+      "severity": "Advice",
+      "symbol": "sample.left.Pair",
+      "message": "`struct` holds only values that copy, and is not declared `@derive(Copy)`",
+      "span": null,
+      "notes": [],
+      "fix": "add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it",
+      "blocked_callers": 0
+    },
+    {
+      "code": "unwired_export",
+      "stage": "lint",
+      "severity": "Warning",
+      "symbol": "sample.left.Pair.show",
+      "message": "`sample.left.Pair.show` is public and tested, but no production code reaches it: built and never wired in",
+      "span": null,
+      "notes": [],
+      "fix": "call it from the path it replaces, or delete it and its tests",
+      "blocked_callers": 0
+    },
+    {
+      "code": "unmarked_copy",
+      "stage": "lint",
+      "severity": "Advice",
+      "symbol": "sample.right.Pair",
+      "message": "`struct` holds only values that copy, and is not declared `@derive(Copy)`",
+      "span": null,
+      "notes": [],
+      "fix": "add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it",
+      "blocked_callers": 0
+    },
+    {
+      "code": "assertless_test",
+      "stage": "lint",
+      "severity": "Warning",
+      "symbol": "sample.right.left.right \"checks\" nothing",
+      "message": "test `sample.right.left.right \"checks\" nothing` checks nothing: no `assert`, `fail`, `?` or check call, so it passes whatever the code does",
+      "span": null,
+      "notes": [],
+      "fix": "assert the result the test is about",
+      "blocked_callers": 0
+    },
+    {
+      "code": "needless_clone",
+      "stage": "lint",
+      "severity": "Warning",
+      "symbol": "sample.text.copies zażółć at noon",
+      "message": "copy of `str` at its last use",
+      "span": {
+        "file": "sub/text.blood",
+        "byte_lo": 291,
+        "byte_hi": 305,
+        "line": 11,
+        "col": 34,
+        "snippet": "marker.clone()"
+      },
+      "notes": [],
+      "fix": "remove the copy: nothing reads the value afterwards, so it moves for free",
+      "blocked_callers": 0
+    },
+    {
+      "code": "needless_clone",
+      "stage": "lint",
+      "severity": "Warning",
+      "symbol": "sample.text.copies zażółć at noon",
+      "message": "copy of a `str` literal",
+      "span": {
+        "file": "sub/text.blood",
+        "byte_lo": 322,
+        "byte_hi": 336,
+        "line": 11,
+        "col": 65,
+        "snippet": "\"🩸\".clone()"
+      },
+      "notes": [],
+      "fix": "remove the copy: a literal already owns its value",
+      "blocked_callers": 0
+    },
+    {
+      "code": "needless_clone",
+      "stage": "lint",
+      "severity": "Warning",
+      "symbol": "sample.text.shout",
+      "message": "copy of a `str` literal",
+      "span": {
+        "file": "sub/text.blood",
+        "byte_lo": 69,
+        "byte_hi": 83,
+        "line": 4,
+        "col": 17,
+        "snippet": "\"abcd\".clone()"
+      },
+      "notes": [],
+      "fix": "remove the copy: a literal already owns its value",
+      "blocked_callers": 0
+    },
+    {
+      "code": "needless_clone",
+      "stage": "lint",
+      "severity": "Warning",
+      "symbol": "sample.text.shout",
+      "message": "copy of `str` at its last use",
+      "span": {
+        "file": "sub/text.blood",
+        "byte_lo": 147,
+        "byte_hi": 159,
+        "line": 5,
+        "col": 57,
+        "snippet": "copy.clone()"
+      },
+      "notes": [],
+      "fix": "remove the copy: nothing reads the value afterwards, so it moves for free",
+      "blocked_callers": 0
+    },
+    {
+      "code": "needless_clone",
+      "stage": "lint",
+      "severity": "Warning",
+      "symbol": "sample.text.shout",
+      "message": "copy of a `str` literal",
+      "span": {
+        "file": "sub/text.blood",
+        "byte_lo": 174,
+        "byte_hi": 185,
+        "line": 6,
+        "col": 15,
+        "snippet": "\"x\".clone()"
+      },
+      "notes": [],
+      "fix": "remove the copy: a literal already owns its value",
+      "blocked_callers": 0
+    },
+    {
+      "code": "unmarked_copy",
+      "stage": "lint",
+      "severity": "Advice",
+      "symbol": "sample.left.Hidden",
+      "message": "`struct` holds only values that copy, and is not declared `@derive(Copy)`",
+      "span": null,
+      "notes": [],
+      "fix": "add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it",
+      "blocked_callers": 0
+    }
+  ]
+}

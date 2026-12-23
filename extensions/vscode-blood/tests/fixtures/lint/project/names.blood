@@ -1,0 +1,31 @@
+/// pub struct Pair { not: u64, code: u64 }
+@repr(C) pub struct Pair { a: u64, b: u64 }
+
+namespace sample.left
+
+pub struct Pair { a: u64, b: u64 }
+
+pub fn Pair.show(p: Pair, loud: bool) -> u64 {
+    if loud { p.a } else { p.b }
+}
+
+test "shows" { assert Pair.show(Pair { a: 1, b: 2 }, true) == 1 }
+
+pub const SOURCE: str = """
+    namespace sample.right
+    pub struct Pair { quoted: u64 }
+    """
+
+priv struct Hidden { a: u64 }
+
+namespace sample.right
+
+pub struct Pair { a: u64, b: u64 }
+
+pub fn Pair.show(p: Pair, loud: bool) -> u64 {
+    if loud { p.b } else { p.a }
+}
+
+test "left.right \"checks\" nothing" { let _ = SOURCE_LENGTH }
+
+pub const SOURCE_LENGTH: u64 = 3u64

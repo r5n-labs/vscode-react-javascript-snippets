@@ -1,0 +1,15 @@
+# Ship only what is listed here.
+**
+!package.json
+!README.md
+!CHANGELOG.md
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!language-configuration.json
+!images/logo.png
+!images/blood-file.svg
+!lib/index.js
+!lib/index.js.map
+!snippets/blood.json
+!syntaxes/blood.tmLanguage.json
+!themes/blood-dark.json

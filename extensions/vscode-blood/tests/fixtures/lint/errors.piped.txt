@@ -1,0 +1,17 @@
+[access] rejected use_after_move: use of moved value `s` (moved at expr 2) — `.clone()` `s` before moving it (app:app.moved) at main.blood:7:57 (expr 3)
+ --> main.blood:7:57
+  |
+7 | pub fn moved(move s: str) -> str { let a = eat(move s); s }
+ at main.blood:7:53 (expr 2): `s` moved here
+ --> main.blood:7:53
+  |
+7 | pub fn moved(move s: str) -> str { let a = eat(move s); s }
+[check] rejected type_mismatch: expected `str`, found `u64` (app.two) at main.blood:5:23 (expr 0)
+ --> main.blood:5:23
+  |
+5 | pub fn two() -> str { let e = "🩸é"; 2u64 }
+[check] rejected unknown_field: no `nope` field on app.Pair: it has `a`, `b` (app.Pair.first) at main.blood:11:37 (expr 0)
+  --> main.blood:11:37
+   |
+11 | pub fn Pair.first(p: Pair) -> u64 { p.nope }
+error: 3 definition(s) refused

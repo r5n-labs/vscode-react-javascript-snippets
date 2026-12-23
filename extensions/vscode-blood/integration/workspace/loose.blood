@@ -1,0 +1,3 @@
+fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("loose\n")?
+}

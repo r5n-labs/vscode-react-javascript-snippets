@@ -1,0 +1,11 @@
+query-v2 test scope=workspace
+refused request: [load] rejected unbound_name: app.other.secret is not bound; did you mean std.crypto.Secret? (sub/deep/bad.blood) at sub/deep/bad.blood:7:27
+ --> sub/deep/bad.blood:7:27
+  |
+7 | priv fn hidden() -> u64 { app.other.secret() }
+[load] rejected unbound_name: no_such_thing (sub/deep/bad.blood) at sub/deep/bad.blood:9:24
+ --> sub/deep/bad.blood:9:24
+  |
+9 | pub fn gone() -> u64 { no_such_thing(1) }
+
+listed=0 picked=0 executed=0 passed=0 failed=0 skipped=0 refused=1

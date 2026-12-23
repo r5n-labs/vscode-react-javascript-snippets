@@ -1,0 +1,81 @@
+[
+  {
+    "name": "--json",
+    "kind": "test",
+    "file": "loose.blood",
+    "sig": "test --json"
+  },
+  {
+    "name": "equal text",
+    "kind": "test",
+    "file": "loose.blood",
+    "sig": "test equal text"
+  },
+  {
+    "name": "in sub",
+    "kind": "test",
+    "file": "sub/other.blood",
+    "sig": "test in sub"
+  },
+  {
+    "name": "seeded",
+    "kind": "test",
+    "file": "loose.blood",
+    "sig": "test seeded"
+  },
+  {
+    "name": "skipped",
+    "kind": "test",
+    "file": "loose.blood",
+    "sig": "test skipped"
+  },
+  {
+    "name": "spins",
+    "kind": "test",
+    "file": "loose.blood",
+    "sig": "test spins"
+  },
+  {
+    "name": "starts",
+    "kind": "test",
+    "file": "loose.blood",
+    "sig": "test starts"
+  },
+  { "name": "sub", "kind": "test", "file": "loose.blood", "sig": "test sub" },
+  {
+    "name": "sub starts",
+    "kind": "test",
+    "file": "sub/other.blood",
+    "sig": "test sub starts"
+  },
+  {
+    "name": "sums stay small",
+    "kind": "test",
+    "file": "loose.blood",
+    "sig": "test sums stay small"
+  },
+  {
+    "name": "edge.GET /",
+    "kind": "test",
+    "file": "main.blood",
+    "sig": "test edge.GET /"
+  },
+  {
+    "name": "edge.prints",
+    "kind": "test",
+    "file": "main.blood",
+    "sig": "test edge.prints"
+  },
+  {
+    "name": "edge.says \"hi\"\tthere",
+    "kind": "test",
+    "file": "main.blood",
+    "sig": "test edge.says \"hi\"\tthere"
+  },
+  {
+    "name": "edge.starts",
+    "kind": "test",
+    "file": "main.blood",
+    "sig": "test edge.starts"
+  }
+]

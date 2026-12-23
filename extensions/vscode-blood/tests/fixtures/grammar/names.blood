@@ -1,0 +1,101 @@
+// Lines with carets check the line above them: a scope must be present, and a
+// scope after `!` must be absent.
+namespace fixture.names
+
+pub struct Range {
+    from: u64,
+//  ^^^^ !keyword
+    linear: bool,
+//  ^^^^^^ !storage
+    priv view: u64 = 0,
+//  ^^^^ storage.modifier
+//       ^^^^ !storage
+}
+
+pub enum Bad { Empty, Late(u64) }
+
+pub fn Range.default() -> Range { Range { from: 0, linear: false } }
+//           ^^^^^^^ entity.name.function !storage
+//                                        ^^^^ !keyword
+//                                                 ^^^^^^ !storage
+
+fn label(from: str, fails: Vec<str>) -> u64 needs { std.test.Asserts } fails { Bad } {
+//       ^^^^ !keyword
+//                  ^^^^^ !keyword
+//                                          ^^^^^ keyword.other
+//                                                      ^^^^ !storage
+//                                                                     ^^^^^ keyword.other
+    let default = Range.default()
+//  ^^^ keyword.other
+//      ^^^^^^^ !storage
+//                      ^^^^^^^ entity.name.function !storage
+    let start = default.from + from.len
+//              ^^^^^^^ !storage
+//                      ^^^^ !keyword
+//                             ^^^^ !keyword
+    if fails.len() > 0 { fail .Late(start) }
+//  ^^ keyword.control
+//     ^^^^^ !keyword
+//                       ^^^^ keyword.other
+    span(from, start)
+//       ^^^^ !keyword
+}
+
+fn first(text: view str) -> view str from text { text }
+//             ^^^^ storage.modifier
+//                                   ^^^^ keyword.other
+
+fn wrapped(
+    from: u64,
+//  ^^^^ !keyword
+) -> u64
+    needs
+//  ^^^^^ keyword.other
+    { std.sys.Clock }
+{
+    from
+}
+
+pub shareable service Log default Log.Null {
+//  ^^^^^^^^^ storage.modifier
+//            ^^^^^^^ storage.type
+//                        ^^^^^^^ storage.modifier
+    fn write(line: str) -> u64
+//  ^^ storage.type
+//     ^^^^^ entity.name.function
+}
+
+fn arms(value: Option<u64>, bytes: [u8]) -> u64 {
+    let part = bytes[0..if bytes.len > 4 { 4 } else { bytes.len }]
+//                      ^^ keyword.control
+    match value {
+//  ^^^^^ keyword.control
+        .Some(n) if n is 3 => return n,
+//               ^^ keyword.control
+//                    ^^ keyword.other
+//                            ^^^^^^ keyword.control
+        .None => part.view().len,
+//                    ^^^^ entity.name.function !storage
+    }
+}
+
+fn punctuation(path: str, sizes: [u64]) -> u64 fails { std.sys.IoError } {
+//            ^ punctuation.brackets.round
+//                 ^ punctuation.separator
+//                      ^ punctuation.separator
+//                               ^ punctuation.brackets.square
+//                                                   ^ punctuation.brackets.curly
+    let text = std.sys.Fs.read_text(path)?
+//                                       ^ keyword.operator.propagation
+    let size = sizes.first() ?? 0
+//                           ^^ keyword.operator !keyword.operator.propagation
+    if (size == 0) { return .Empty }
+//     ^ punctuation.brackets.round
+//                          ^ keyword.operator !variable.other.enummember
+//                           ^^^^^ variable.other.enummember
+}
+
+@derive(Eq, std.Json)
+//     ^ punctuation.brackets.round
+//        ^ punctuation.separator
+struct Punctuated {}

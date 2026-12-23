@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Blood Lang Tools</title>
+  <rect width="256" height="256" fill="#22151c"/>
+  <g fill="none" stroke="#f4e9e6" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M84 52H76Q58 52 58 70V104Q58 128 36 128Q58 128 58 152V186Q58 204 76 204H84"/>
+    <path d="M172 52H180Q198 52 198 70V104Q198 128 220 128Q198 128 198 152V186Q198 204 180 204H172"/>
+  </g>
+  <circle cx="128" cy="128" r="35" fill="none" stroke="#e5484d" stroke-width="22"/>
+</svg>

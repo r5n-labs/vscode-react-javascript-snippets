@@ -1,0 +1,37 @@
+{
+  "route": "query-v2",
+  "scope": "Workspace",
+  "head": "",
+  "generation": 0,
+  "evaluated": "",
+  "target": "",
+  "compiler_hash": "",
+  "source": "Default",
+  "search_seconds": 0,
+  "replay": "",
+  "requested_engine": "auto",
+  "release": false,
+  "guard": "off",
+  "sanitizer": "none",
+  "trace": false,
+  "listing": false,
+  "choices": [],
+  "exclusions": [],
+  "refusals": [
+    {
+      "name": "request",
+      "why": "[load] rejected syntax_error: @timeout requires exactly one positive integer argument: @timeout(secs: N) or @timeout(ms: N) (loose.blood) at loose.blood:16:1\n  --> loose.blood:16:1\n   |\n16 | @timeout(1)\n"
+    }
+  ],
+  "listed": 0,
+  "picked": 0,
+  "executed": 0,
+  "cached": 0,
+  "passed": 0,
+  "failed": 0,
+  "skipped": 0,
+  "refused": 1,
+  "omitted": 0,
+  "ok": false,
+  "exit_code": 2
+}

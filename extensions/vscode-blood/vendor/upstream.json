@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/anomalyco/blood",
+  "commit": "c5b8dde36b638d5a85ce6b553a8fb19fa018ec8f",
+  "path": "editors/textmate/blood.tmLanguage.json",
+  "licence": "MIT",
+  "copyright": "Copyright (c) 2026 Anomaly",
+  "sha256": "7a9ed357381b41d4f46d068115b4e7329e7442881371bfda4515372e67fe5dd2"
+}

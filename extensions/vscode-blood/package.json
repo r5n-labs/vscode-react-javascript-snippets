@@ -1,0 +1,363 @@
+{
+  "name": "blood-tools",
+  "displayName": "Blood Lang Tools",
+  "version": "0.1.1",
+  "description": "Unofficial Blood language support: highlighting, language server, Test Explorer, tasks, lint and snippets for .blood files.",
+  "categories": [
+    "Linters",
+    "Programming Languages",
+    "Snippets",
+    "Testing",
+    "Themes"
+  ],
+  "keywords": [
+    "blood",
+    "blood-lang",
+    "language server",
+    "lsp",
+    "syntax highlighting",
+    "test explorer"
+  ],
+  "homepage": "https://github.com/r5n-labs/vscode-snippets/tree/develop/extensions/vscode-blood#readme",
+  "bugs": {
+    "url": "https://github.com/r5n-labs/vscode-snippets/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/r5n-labs/vscode-snippets",
+    "directory": "extensions/vscode-blood"
+  },
+  "publisher": "r5n",
+  "main": "./lib/index.js",
+  "scripts": {
+    "vscode:prepublish": "bun run generate:check && bun run compile",
+    "compile": "bun run scripts/build.ts",
+    "package": "vsce package --no-dependencies",
+    "typescript": "tsc --noEmit",
+    "watch": "bun run scripts/build.ts --watch",
+    "generate": "bun run scripts/buildGrammar.ts",
+    "generate:check": "bun run scripts/buildGrammar.ts --check"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0",
+    "@types/vscode": "1.100.0",
+    "vscode-languageclient": "12.0.0",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.4.1"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "blood",
+        "aliases": [
+          "Blood"
+        ],
+        "extensions": [
+          ".blood"
+        ],
+        "firstLine": "^#!.*\\bblood\\b",
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./images/blood-file.svg",
+          "dark": "./images/blood-file.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "blood",
+        "scopeName": "source.blood",
+        "path": "./syntaxes/blood.tmLanguage.json"
+      }
+    ],
+    "themes": [
+      {
+        "id": "Blood Dark",
+        "label": "Blood Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/blood-dark.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "blood",
+        "path": "./snippets/blood.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "bloodTools.restart",
+        "title": "Restart Language Servers",
+        "category": "Blood Lang Tools"
+      },
+      {
+        "command": "bloodTools.showOutput",
+        "title": "Show Output",
+        "category": "Blood Lang Tools"
+      }
+    ],
+    "configuration": {
+      "title": "Blood Lang Tools",
+      "properties": {
+        "bloodTools.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "Absolute path of the `blood` binary. When empty, the extension looks on `PATH` and then in `~/.blood/bin`."
+        },
+        "bloodTools.server.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "Run `blood lsp` for diagnostics, hover, go to definition, symbols and folding. Turn this off if another Blood extension already runs it."
+        },
+        "bloodTools.lint.onSave": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "Run `blood lint` for the project when a Blood file is saved and show its findings as problems."
+        },
+        "bloodTools.testing.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "markdownDescription": "Show Blood tests in the Test Explorer."
+        },
+        "bloodTools.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "scope": "window",
+          "description": "Log the messages exchanged with the language server."
+        }
+      }
+    },
+    "problemPatterns": [
+      {
+        "name": "blood",
+        "regexp": "^(?:refused request: )?\\[[a-z]+\\] (?:rejected (\\w+): )?(.+) at ([^:]+\\.blood):(\\d+):(\\d+)(?: \\(expr \\d+\\))?(?:: .*)?$",
+        "code": 1,
+        "message": 2,
+        "file": 3,
+        "line": 4,
+        "column": 5
+      },
+      {
+        "name": "blood-lint",
+        "regexp": "^(?=(?:[^:]+:\\d+:\\d+: )?(error|warning|advice)(?: lint)?\\[(\\w+)\\] )(?:\\w+\\[\\w+\\] (?:(?!:\\d+:\\d+: ).)* at )?([^:]+):(\\d+):(\\d+): (?:\\w+ lint\\[\\w+\\] \\(.*?\\): )?(.+)$",
+        "severity": 1,
+        "code": 2,
+        "file": 3,
+        "line": 4,
+        "column": 5,
+        "message": 6
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "blood",
+        "label": "Blood errors",
+        "owner": "blood-task",
+        "source": "blood",
+        "severity": "error",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}"
+        ],
+        "pattern": "$blood"
+      },
+      {
+        "name": "blood-search",
+        "label": "Blood errors (project in another folder)",
+        "owner": "blood-task",
+        "source": "blood",
+        "severity": "error",
+        "fileLocation": [
+          "search",
+          {
+            "include": [
+              "${workspaceFolder}"
+            ],
+            "exclude": [
+              "${workspaceFolder}/.git",
+              "${workspaceFolder}/.blood",
+              "${workspaceFolder}/node_modules",
+              "${workspaceFolder}/target"
+            ]
+          }
+        ],
+        "pattern": "$blood"
+      },
+      {
+        "name": "blood-up1",
+        "label": "Blood errors (project 1 folder up)",
+        "owner": "blood-task",
+        "source": "blood",
+        "severity": "error",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}/.."
+        ],
+        "pattern": "$blood"
+      },
+      {
+        "name": "blood-up2",
+        "label": "Blood errors (project 2 folders up)",
+        "owner": "blood-task",
+        "source": "blood",
+        "severity": "error",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}/../.."
+        ],
+        "pattern": "$blood"
+      },
+      {
+        "name": "blood-up3",
+        "label": "Blood errors (project 3 folders up)",
+        "owner": "blood-task",
+        "source": "blood",
+        "severity": "error",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}/../../.."
+        ],
+        "pattern": "$blood"
+      },
+      {
+        "name": "blood-lint",
+        "label": "Blood lint findings",
+        "owner": "blood-lint-task",
+        "source": "blood lint",
+        "severity": "info",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}"
+        ],
+        "pattern": "$blood-lint"
+      },
+      {
+        "name": "blood-lint-search",
+        "label": "Blood lint findings (project in another folder)",
+        "owner": "blood-lint-task",
+        "source": "blood lint",
+        "severity": "info",
+        "fileLocation": [
+          "search",
+          {
+            "include": [
+              "${workspaceFolder}"
+            ],
+            "exclude": [
+              "${workspaceFolder}/.git",
+              "${workspaceFolder}/.blood",
+              "${workspaceFolder}/node_modules",
+              "${workspaceFolder}/target"
+            ]
+          }
+        ],
+        "pattern": "$blood-lint"
+      },
+      {
+        "name": "blood-lint-up1",
+        "label": "Blood lint findings (project 1 folder up)",
+        "owner": "blood-lint-task",
+        "source": "blood lint",
+        "severity": "info",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}/.."
+        ],
+        "pattern": "$blood-lint"
+      },
+      {
+        "name": "blood-lint-up2",
+        "label": "Blood lint findings (project 2 folders up)",
+        "owner": "blood-lint-task",
+        "source": "blood lint",
+        "severity": "info",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}/../.."
+        ],
+        "pattern": "$blood-lint"
+      },
+      {
+        "name": "blood-lint-up3",
+        "label": "Blood lint findings (project 3 folders up)",
+        "owner": "blood-lint-task",
+        "source": "blood lint",
+        "severity": "info",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}/../../.."
+        ],
+        "pattern": "$blood-lint"
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "blood",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "check",
+              "build",
+              "run",
+              "test",
+              "lint"
+            ],
+            "description": "The blood command to run."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra arguments for the command."
+          },
+          "root": {
+            "type": "string",
+            "description": "Folder to run in. Relative paths start at the workspace folder."
+          }
+        },
+        "when": "processExecutionSupported"
+      }
+    ]
+  },
+  "activationEvents": [
+    "onLanguage:blood",
+    "onTaskType:blood",
+    "workspaceContains:**/package.blood",
+    "workspaceContains:**/workspace.blood"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "icon": "images/logo.png",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "capabilities": {
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "Only highlighting, snippets and editing rules are available, because the blood binary needs files on disk."
+    },
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Only highlighting, snippets and editing rules are available. The blood binary does not run until you trust the workspace.",
+      "restrictedConfigurations": [
+        "bloodTools.path"
+      ]
+    }
+  }
+}

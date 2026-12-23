@@ -1,0 +1,682 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { once } from 'node:events';
+import { stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, dirname } from 'node:path';
+import { createInterface } from 'node:readline';
+
+import {
+  Disposable,
+  EventEmitter,
+  languages,
+  LanguageStatusSeverity,
+  LogLevel,
+  ProcessExecution,
+  Task,
+  TaskRevealKind,
+  tasks,
+  TaskScope,
+  Uri,
+  window,
+  workspace,
+  type CancellationToken,
+  type Command,
+  type LogOutputChannel,
+  type TextDocument,
+} from 'vscode';
+import {
+  CloseAction,
+  DidCloseTextDocumentNotification,
+  DidOpenTextDocumentNotification,
+  DidSaveTextDocumentNotification,
+  ErrorAction,
+  LanguageClient,
+  RevealOutputChannelOn,
+  State,
+  type ErrorHandler,
+  type MessageSignature,
+  type Middleware,
+} from 'vscode-languageclient/node';
+
+import { CONFIGURATION_SECTION } from './config';
+import { bloodEnvironment } from './process';
+import { readToolchainPin } from './roots';
+import {
+  createRestartBudget,
+  databaseFolder,
+  describeFailure,
+  describeState,
+  explainExit,
+  isManifest,
+  isProjectSource,
+  isSourceFolder,
+  messageDocument,
+  parseServerWarning,
+  type ServerExit,
+  type ServerFailure,
+  type ServerState,
+  type ServerStatus,
+} from './serverMessages';
+import type { BloodSession } from './session';
+import { isOwnSource, listBloodFiles } from './sources';
+
+const LANGUAGE = 'blood';
+const TRACE_SETTING = `${CONFIGURATION_SECTION}.trace.server`;
+const RESTART_LIMIT = 3;
+const RESTART_WINDOW_MS = 3 * 60_000;
+const MAX_CONNECTION_ERRORS = 3;
+const STDERR_LINES_KEPT = 20;
+// VS Code gives an extension about five seconds to shut down.
+const SHUTDOWN_TIMEOUT_MS = 1500;
+const EXIT_GRACE_MS = 1000;
+const DISK_CHANGE_DELAY_MS = 300;
+// One server takes hundreds of megabytes, so it does not outlive its documents
+// for long.
+const UNUSED_SERVER_DELAY_MS = 60_000;
+
+const SEVERITIES: Readonly<
+  Record<ServerStatus['severity'], LanguageStatusSeverity>
+> = {
+  information: LanguageStatusSeverity.Information,
+  warning: LanguageStatusSeverity.Warning,
+  error: LanguageStatusSeverity.Error,
+};
+
+const ACTIONS: Readonly<Record<NonNullable<ServerStatus['action']>, Command>> =
+  {
+    restart: { title: 'Restart', command: 'bloodTools.restart' },
+    showOutput: { title: 'Show Output', command: 'bloodTools.showOutput' },
+  };
+
+export type ServerRegistration = {
+  /** Resolves when every server process has ended. It never rejects. */
+  readonly dispose: () => Promise<void>;
+};
+
+type ServerProcess = {
+  readonly child: ChildProcessWithoutNullStreams;
+  readonly exited: Promise<ServerExit>;
+};
+
+/** What a project server needs to know about the rest of the window. */
+type ServerHost = {
+  readonly session: BloodSession;
+  readonly database: string;
+  readonly traceChannel: LogOutputChannel;
+  /** Whether this server is the one for the document. */
+  readonly owns: (uri: string) => boolean;
+  /** Settles when it is known which server the document belongs to. */
+  readonly placed: (uri: string) => Promise<void> | undefined;
+  readonly onStateChange: () => void;
+  readonly onFailure: (failure: ServerFailure) => void;
+};
+
+type ProjectServer = {
+  readonly state: () => ServerState;
+  readonly open: (document: TextDocument) => Promise<void>;
+  readonly close: (document: TextDocument) => Promise<void>;
+  /** Makes the server read the project from disk again. */
+  readonly refresh: () => Promise<void>;
+  /** Whether the project now asks for another compiler version. */
+  readonly isOutdated: () => Promise<boolean>;
+  readonly stop: () => Promise<void>;
+};
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+const canBeFolder = (uri: Uri): boolean =>
+  isSourceFolder(workspace.asRelativePath(uri, false));
+
+const isBlood = (document: TextDocument): boolean =>
+  !document.isClosed && document.languageId === LANGUAGE;
+
+const traceLevel = (): LogLevel =>
+  workspace
+    .getConfiguration(CONFIGURATION_SECTION)
+    .get<string>('trace.server', 'off') === 'off'
+    ? LogLevel.Info
+    : LogLevel.Trace;
+
+/**
+ * The language client traces only while its channel has log level Trace, and
+ * reads `bloodTools.trace.server` just to choose the format. This channel
+ * derives its level from the setting, so the setting alone is enough.
+ */
+const createTraceChannel = (
+  output: LogOutputChannel,
+): { readonly channel: LogOutputChannel; readonly dispose: () => void } => {
+  const levelChanged = new EventEmitter<LogLevel>();
+  const listener = workspace.onDidChangeConfiguration((event) => {
+    if (!event.affectsConfiguration(TRACE_SETTING)) return;
+    levelChanged.fire(traceLevel());
+  });
+  const channel: LogOutputChannel = Object.create(output, {
+    logLevel: { get: traceLevel },
+    onDidChangeLogLevel: { value: levelChanged.event },
+    trace: { value: (message: string) => output.info(message) },
+  });
+  return {
+    channel,
+    dispose: () => {
+      listener.dispose();
+      levelChanged.dispose();
+    },
+  };
+};
+
+/** Ends a server process. Without a reply it is killed after a short wait. */
+const endProcess = async ({
+  child,
+  exited,
+}: ServerProcess): Promise<ServerExit> => {
+  // At the end of its input the server exits by itself and removes its
+  // temporary store. A killed server leaves that store behind.
+  child.stdin.end();
+  const timer = setTimeout(() => child.kill('SIGKILL'), EXIT_GRACE_MS);
+  const exit = await exited;
+  clearTimeout(timer);
+  return exit;
+};
+
+const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
+  const { output, binary } = host.session;
+  const label = basename(root);
+  const mayRestart = createRestartBudget(RESTART_LIMIT, RESTART_WINDOW_MS);
+  /** Documents the running process knows about. */
+  const opened = new Map<string, TextDocument>();
+  let state: ServerState = { _tag: 'Starting' };
+  let running: ServerProcess | undefined;
+  /** blood reads the pinned version only when it starts. */
+  let pin: string | undefined;
+  let wasReady = false;
+  let stopping = false;
+
+  const setState = (next: ServerState): void => {
+    if (stopping) return;
+    state = next;
+    host.onStateChange();
+  };
+  const setWarning = (warning: string | undefined): void => {
+    if (state._tag !== 'Running' || state.warning === warning) return;
+    setState({ ...state, warning });
+  };
+  const fail = (failure: ServerFailure): void => {
+    if (stopping) return;
+    output.error(`[${label}] ${describeFailure(failure)}`);
+    setState({ _tag: 'Failed', failure });
+    host.onFailure(failure);
+  };
+
+  const spawnServer = async (): Promise<ChildProcessWithoutNullStreams> => {
+    pin = await readToolchainPin(root);
+    if (stopping) throw new Error('The language server is being stopped');
+    wasReady = false;
+    output.info(`[${label}] Starting blood lsp in ${root}`);
+    // `TransportKind.stdio` would add `--stdio`, which blood refuses.
+    const child = spawn(binary.path, ['lsp', '--db', host.database], {
+      cwd: root,
+      env: bloodEnvironment(),
+      windowsHide: true,
+    });
+    const stderr: string[] = [];
+    createInterface({ input: child.stderr }).on('line', (line) => {
+      stderr.push(line);
+      if (stderr.length > STDERR_LINES_KEPT) stderr.shift();
+      output.warn(`[${label}] ${line}`);
+      const warning = parseServerWarning(line);
+      if (warning !== undefined) setWarning(warning);
+    });
+    // A write to a server that has just ended is reported by its exit.
+    child.stdin.on('error', () => undefined);
+    running = {
+      child,
+      exited: new Promise((resolve) => {
+        child.once('error', () =>
+          resolve({ code: null, signal: null, stderr }),
+        );
+        child.once('close', (code, signal) =>
+          resolve({ code, signal, stderr }),
+        );
+      }),
+    };
+    try {
+      await once(child, 'spawn');
+    } catch (error) {
+      const message = `Cannot start blood lsp: ${messageOf(error)}`;
+      fail({ _tag: 'NotStarted', message });
+      throw error;
+    }
+    return child;
+  };
+
+  const errorHandler: ErrorHandler = {
+    error: (_error, _message, count = 0) => {
+      // The end of the process leads to `closed`, the one place that decides
+      // about a restart.
+      if (count > MAX_CONNECTION_ERRORS) running?.child.kill();
+      return { action: ErrorAction.Continue, handled: true };
+    },
+    closed: async () => {
+      const doNotRestart = { action: CloseAction.DoNotRestart, handled: true };
+      opened.clear();
+      if (stopping || running === undefined) return doNotRestart;
+      const failure = explainExit(await endProcess(running), wasReady);
+      // A server that never became ready would only fail in the same way again.
+      if (stopping || !wasReady || !mayRestart(Date.now())) {
+        fail(failure);
+        return doNotRestart;
+      }
+      setState({ _tag: 'Starting' });
+      return {
+        action: CloseAction.Restart,
+        handled: true,
+        message: `[${label}] ${describeFailure(failure)}. Starting it again.`,
+      };
+    },
+  };
+
+  /**
+   * Project roots can be nested, and then a document matches the selectors of
+   * several clients. All traffic about a document passes these gates, so only
+   * the client of its own root ever sends or answers anything about it.
+   */
+  const middleware: Middleware = {
+    didOpen: async (document, next) => {
+      const uri = document.uri.toString();
+      if (!host.owns(uri) || opened.has(uri)) return;
+      opened.set(uri, document);
+      setWarning(undefined);
+      await next(document);
+    },
+    didChange: async (event, next) => {
+      if (!opened.has(event.document.uri.toString())) return;
+      setWarning(undefined);
+      await next(event);
+    },
+    willSave: async (event, next) => {
+      if (opened.has(event.document.uri.toString())) await next(event);
+    },
+    didSave: async (document, next) => {
+      if (!opened.has(document.uri.toString())) return;
+      setWarning(undefined);
+      await next(document);
+    },
+    didClose: async (document, next) => {
+      if (opened.delete(document.uri.toString())) await next(document);
+    },
+    sendRequest: async <P, R>(
+      type: string | MessageSignature,
+      params: P | undefined,
+      token: CancellationToken | undefined,
+      next: (
+        type: string | MessageSignature,
+        params?: P,
+        token?: CancellationToken,
+      ) => Promise<R>,
+    ): Promise<R> => {
+      const uri = messageDocument(params);
+      if (uri === undefined) return next(type, params, token);
+      await host.placed(uri);
+      // Every document request of the protocol may be answered with null.
+      return opened.has(uri) ? next(type, params, token) : (null as R);
+    },
+  };
+
+  // The settings `<id>.trace.server` belong to the first argument.
+  const client = new LanguageClient(
+    CONFIGURATION_SECTION,
+    `Blood (${label})`,
+    spawnServer,
+    {
+      documentSelector: [
+        {
+          scheme: 'file',
+          language: LANGUAGE,
+          // A plain glob would misread brackets in the folder name.
+          pattern: { baseUri: Uri.file(root).toString(), pattern: '**/*' },
+        },
+      ],
+      workspaceFolder: { uri: Uri.file(root), name: label, index: 0 },
+      diagnosticCollectionName: `${CONFIGURATION_SECTION}.server:${root}`,
+      outputChannel: output,
+      traceOutputChannel: host.traceChannel,
+      revealOutputChannelOn: RevealOutputChannelOn.Never,
+      errorHandler,
+      middleware,
+      initializationFailedHandler: () => {
+        // The library leaves the process of a failed start running.
+        running?.child.kill();
+        return false;
+      },
+      // `spawnServer` reads stderr itself, to explain an early exit.
+      stdioOptions: { stdout: () => undefined, stderr: () => undefined },
+    },
+  );
+  // The library shows its own pop-up for a failed start, even when the error
+  // handler has dealt with it. Failures belong to the log and the status item.
+  client.error = (message: string, data?: unknown): void => {
+    const details = data === undefined ? '' : ` ${messageOf(data)}`;
+    output.error(`[${label}] ${message}${details}`);
+  };
+  client.onDidChangeState(({ newState }) => {
+    if (newState !== State.Running) return;
+    wasReady = true;
+    // A pinned project runs another compiler than the one that was found.
+    setState({
+      _tag: 'Running',
+      version: client.initializeResult?.serverInfo?.version,
+    });
+  });
+  // `spawnServer` and the error handler report why a start failed.
+  client.start().catch(() => undefined);
+
+  return {
+    state: () => state,
+    // Before the server is ready there is no provider. The client then opens
+    // the documents of this root itself, through the same gate.
+    open: async (document) =>
+      client
+        .getFeature(DidOpenTextDocumentNotification.method)
+        .getProvider(document)
+        ?.send(document),
+    close: async (document) => {
+      const provider = client
+        .getFeature(DidCloseTextDocumentNotification.method)
+        .getProvider(document);
+      if (provider) await provider.send(document);
+      opened.delete(document.uri.toString());
+    },
+    refresh: async () => {
+      // blood ignores watched files but reads the whole project after a save.
+      const [document] = opened.values();
+      if (document === undefined) return;
+      await client
+        .getFeature(DidSaveTextDocumentNotification.method)
+        .getProvider(document)
+        ?.send(document);
+    },
+    isOutdated: async () => (await readToolchainPin(root)) !== pin,
+    stop: async () => {
+      stopping = true;
+      try {
+        if (client.isRunning()) await client.dispose(SHUTDOWN_TIMEOUT_MS);
+      } catch (error) {
+        output.warn(`[${label}] ${messageOf(error)}`);
+      }
+      if (running) await endProcess(running);
+      output.info(`[${label}] The language server has stopped`);
+    },
+  };
+};
+
+/** Installs a compiler in a visible terminal. Resolves to whether it worked. */
+const installToolchain = async (
+  binaryPath: string,
+  version: string,
+): Promise<boolean> => {
+  const task = new Task(
+    { type: 'blood', command: 'toolchain' },
+    TaskScope.Workspace,
+    `Install Blood ${version}`,
+    'Blood Lang Tools',
+    new ProcessExecution(binaryPath, ['toolchain', 'install', version], {
+      cwd: homedir(),
+    }),
+  );
+  task.presentationOptions = { reveal: TaskRevealKind.Always };
+  const execution = await tasks.executeTask(task);
+  return new Promise((resolve) => {
+    const listener = tasks.onDidEndTaskProcess((event) => {
+      if (event.execution !== execution) return;
+      listener.dispose();
+      resolve(event.exitCode === 0);
+    });
+  });
+};
+
+/**
+ * Runs one `blood lsp` for every project root with an open Blood document.
+ * Create it only in a trusted workspace; dispose it to stop or restart.
+ */
+export const registerServers = (
+  session: BloodSession,
+  storage: Uri,
+): ServerRegistration => {
+  const { output, binary } = session;
+  const servers = new Map<string, ProjectServer>();
+  /** The root of every open Blood document; undefined for a loose script. */
+  const routes = new Map<string, string | undefined>();
+  const placing = new Map<string, Promise<void>>();
+  const stops = new Set<Promise<void>>();
+  const offeredToolchains = new Set<string>();
+  const changedOnDisk = new Map<string, Uri>();
+  const trace = createTraceChannel(output);
+  const status = languages.createLanguageStatusItem('bloodTools.server', {
+    language: LANGUAGE,
+  });
+  status.name = 'Blood Lang Tools';
+  let disposed = false;
+  let diskTimer: NodeJS.Timeout | undefined;
+  let unusedTimer: NodeJS.Timeout | undefined;
+
+  const updateStatus = (): void => {
+    const document = window.activeTextEditor?.document;
+    if (disposed || !document || !isBlood(document)) return;
+    const uri = document.uri.toString();
+    const root = routes.get(uri);
+    const server = root === undefined ? undefined : servers.get(root);
+    const state: ServerState =
+      routes.has(uri) && root === undefined
+        ? { _tag: 'NoProject' }
+        : (server?.state() ?? { _tag: 'Starting' });
+    const { text, detail, severity, busy, action } = describeState(
+      binary.version,
+      state,
+    );
+    status.text = text;
+    status.detail = detail;
+    status.severity = SEVERITIES[severity];
+    status.busy = busy;
+    status.command = action && ACTIONS[action];
+  };
+
+  const retire = (root: string, server: ProjectServer): void => {
+    servers.delete(root);
+    const stop = server.stop().finally(() => stops.delete(stop));
+    stops.add(stop);
+  };
+
+  const retireUnused = (): void => {
+    const used = new Set(routes.values());
+    for (const [root, server] of servers) {
+      if (!used.has(root)) retire(root, server);
+    }
+  };
+  const retireUnusedLater = (): void => {
+    clearTimeout(unusedTimer);
+    unusedTimer = setTimeout(retireUnused, UNUSED_SERVER_DELAY_MS);
+  };
+
+  const offerToolchain = async (version: string): Promise<void> => {
+    if (offeredToolchains.has(version)) return;
+    offeredToolchains.add(version);
+    const install = `Install Blood ${version}`;
+    const choice = await window.showWarningMessage(
+      `This project needs Blood ${version}, which is not installed. Language features stay off until it is. Installing it downloads over 100 MB.`,
+      install,
+    );
+    if (choice !== install) return;
+    if (await installToolchain(binary.path, version)) await replaceStale();
+  };
+
+  const serverFor = (root: string): ProjectServer => {
+    const existing = servers.get(root);
+    if (existing) return existing;
+    const server = createProjectServer(root, {
+      session,
+      database: databaseFolder(storage.fsPath, root, 'lsp'),
+      traceChannel: trace.channel,
+      owns: (uri) => routes.get(uri) === root,
+      placed: (uri) => placing.get(uri),
+      onStateChange: updateStatus,
+      onFailure: (failure) => {
+        if (failure._tag !== 'ToolchainMissing') return;
+        offerToolchain(failure.version).catch((error: unknown) =>
+          output.error(`Cannot install the toolchain: ${messageOf(error)}`),
+        );
+      },
+    });
+    servers.set(root, server);
+    return server;
+  };
+
+  const route = async (document: TextDocument): Promise<void> => {
+    const uri = document.uri.toString();
+    const root = await session.rootFor(document.uri);
+    if (disposed || !isBlood(document)) return;
+
+    const previous = routes.get(uri);
+    routes.set(uri, root);
+    if (previous !== undefined && previous !== root) {
+      retireUnusedLater();
+      await servers.get(previous)?.close(document);
+      if (disposed || routes.get(uri) !== root) return;
+    }
+    if (root !== undefined) await serverFor(root).open(document);
+    updateStatus();
+  };
+
+  /** Hands a document to the server of its root. Safe to repeat. */
+  const place = (document: TextDocument): Promise<void> => {
+    const uri = document.uri.toString();
+    const placed = (placing.get(uri) ?? Promise.resolve())
+      .then(() => route(document))
+      .catch((error: unknown) =>
+        output.error(`Cannot open ${uri}: ${messageOf(error)}`),
+      )
+      .finally(() => {
+        if (placing.get(uri) === placed) placing.delete(uri);
+      });
+    placing.set(uri, placed);
+    return placed;
+  };
+
+  const placeAll = async (): Promise<void> => {
+    await Promise.all(workspace.textDocuments.filter(isBlood).map(place));
+  };
+
+  const forget = async (document: TextDocument): Promise<void> => {
+    const uri = document.uri.toString();
+    const root = routes.get(uri);
+    if (!routes.delete(uri) || root === undefined) return;
+    retireUnusedLater();
+    await servers.get(root)?.close(document);
+  };
+
+  const replaceStale = async (): Promise<void> => {
+    await Promise.all(
+      Array.from(servers, async ([root, server]) => {
+        const isStale =
+          server.state()._tag === 'Failed' || (await server.isOutdated());
+        // It can have been retired in the meantime.
+        if (isStale && servers.get(root) === server) retire(root, server);
+      }),
+    );
+    if (!disposed) await placeAll();
+  };
+
+  const readDiskChanges = async (): Promise<void> => {
+    const uris = [...changedOnDisk.values()];
+    changedOnDisk.clear();
+    // A manifest can move documents to another root and can change the pin.
+    if (uris.some((uri) => isManifest(uri.fsPath))) await replaceStale();
+
+    const open = new Set(
+      workspace.textDocuments.map((document) => document.uri.toString()),
+    );
+    // The editor reports changes of open documents itself. A checkout can
+    // change thousands of files, so each folder is looked up once.
+    const folders = new Map(
+      uris
+        .filter((uri) => !open.has(uri.toString()))
+        .map((uri) => [dirname(uri.fsPath), uri]),
+    );
+    const roots = await Promise.all(
+      Array.from(folders.values(), (uri) => session.rootFor(uri)),
+    );
+    if (disposed) return;
+    await Promise.all(
+      Array.from(new Set(roots), (root) =>
+        root === undefined ? undefined : servers.get(root)?.refresh(),
+      ),
+    );
+  };
+  const onDiskChange = (uri: Uri): void => {
+    if (disposed || !isProjectSource(uri.fsPath)) return;
+    changedOnDisk.set(uri.toString(), uri);
+    clearTimeout(diskTimer);
+    diskTimer = setTimeout(() => {
+      readDiskChanges().catch((error: unknown) =>
+        output.error(`Cannot read changed files: ${messageOf(error)}`),
+      );
+    }, DISK_CHANGE_DELAY_MS);
+  };
+
+  // Programs also write files without an extension, such as the data files of
+  // a database, and a refresh makes blood check the whole project again.
+  const plainFiles = new Set<string>();
+  const onFolderCreated = async (uri: Uri): Promise<void> => {
+    if (!canBeFolder(uri)) return;
+    const entry = await stat(uri.fsPath).catch(() => undefined);
+    if (entry?.isFile()) {
+      plainFiles.add(uri.toString());
+      return;
+    }
+    const sources = await listBloodFiles(uri.fsPath, isOwnSource);
+    if (sources.length > 0) onDiskChange(uri);
+  };
+  const onFolderDeleted = (uri: Uri): void => {
+    // Nobody can tell any more what else a deleted path was.
+    if (!plainFiles.delete(uri.toString()) && canBeFolder(uri)) {
+      onDiskChange(uri);
+    }
+  };
+
+  const watcher = workspace.createFileSystemWatcher('**/*.blood');
+  // A deleted or moved folder is one event, without its files.
+  const folderWatcher = workspace.createFileSystemWatcher('**', false, true);
+  const subscriptions = Disposable.from(
+    status,
+    trace,
+    watcher,
+    watcher.onDidCreate(onDiskChange),
+    watcher.onDidChange(onDiskChange),
+    watcher.onDidDelete(onDiskChange),
+    folderWatcher,
+    folderWatcher.onDidCreate((uri) => void onFolderCreated(uri)),
+    folderWatcher.onDidDelete(onFolderDeleted),
+    window.onDidChangeActiveTextEditor(updateStatus),
+    workspace.onDidOpenTextDocument((document) => {
+      if (isBlood(document)) void place(document);
+    }),
+    workspace.onDidCloseTextDocument((document) => {
+      forget(document).catch((error: unknown) =>
+        output.error(`Cannot close ${document.uri}: ${messageOf(error)}`),
+      );
+    }),
+  );
+  updateStatus();
+  void placeAll();
+
+  return {
+    dispose: async () => {
+      disposed = true;
+      clearTimeout(diskTimer);
+      clearTimeout(unusedTimer);
+      subscriptions.dispose();
+      for (const [root, server] of servers) retire(root, server);
+      await Promise.all(stops);
+    },
+  };
+};

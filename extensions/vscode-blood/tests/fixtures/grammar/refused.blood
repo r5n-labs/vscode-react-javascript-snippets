@@ -1,0 +1,19 @@
+// Blood 0.0.19 refuses this file: the first two words are reserved, and only a
+// service header takes `default`.
+namespace fixture.refused
+
+fn removed(n: u64) -> u64 {
+    recur(n - 1)
+//  ^^^^^ keyword.control !entity.name.function
+    region { n }
+//  ^^^^^^ keyword.control
+    n.region
+//    ^^^^^^ !keyword
+}
+
+service Log {
+    default fn write(line: str) -> u64
+//  ^^^^^^^ storage.modifier
+//          ^^ storage.type
+//             ^^^^^ entity.name.function
+}

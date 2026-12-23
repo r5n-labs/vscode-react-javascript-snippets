@@ -1,0 +1,11 @@
+Pair: advice lint[unmarked_copy] (Pair): `struct` holds only values that copy, and is not declared `@derive(Copy)` | fix: add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it
+sample.left.Pair: advice lint[unmarked_copy] (sample.left.Pair): `struct` holds only values that copy, and is not declared `@derive(Copy)` | fix: add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it
+sample.left.Pair.show: warning lint[unwired_export] (sample.left.Pair.show): `sample.left.Pair.show` is public and tested, but no production code reaches it: built and never wired in | fix: call it from the path it replaces, or delete it and its tests
+sample.right.Pair: advice lint[unmarked_copy] (sample.right.Pair): `struct` holds only values that copy, and is not declared `@derive(Copy)` | fix: add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it
+sample.right.left.right "checks" nothing: warning lint[assertless_test] (sample.right.left.right "checks" nothing): test `sample.right.left.right "checks" nothing` checks nothing: no `assert`, `fail`, `?` or check call, so it passes whatever the code does | fix: assert the result the test is about
+sub/text.blood:11:34: warning lint[needless_clone] (sample.text.copies zażółć at noon): copy of `str` at its last use | fix: remove the copy: nothing reads the value afterwards, so it moves for free
+sub/text.blood:11:65: warning lint[needless_clone] (sample.text.copies zażółć at noon): copy of a `str` literal | fix: remove the copy: a literal already owns its value
+sub/text.blood:4:17: warning lint[needless_clone] (sample.text.shout): copy of a `str` literal | fix: remove the copy: a literal already owns its value
+sub/text.blood:5:57: warning lint[needless_clone] (sample.text.shout): copy of `str` at its last use | fix: remove the copy: nothing reads the value afterwards, so it moves for free
+sub/text.blood:6:15: warning lint[needless_clone] (sample.text.shout): copy of a `str` literal | fix: remove the copy: a literal already owns its value
+sample.left.Hidden: advice lint[unmarked_copy] (sample.left.Hidden): `struct` holds only values that copy, and is not declared `@derive(Copy)` | fix: add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it

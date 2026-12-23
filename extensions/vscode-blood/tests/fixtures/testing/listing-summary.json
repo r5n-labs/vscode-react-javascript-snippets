@@ -1,0 +1,56 @@
+{
+  "truncated": true,
+  "total": 600,
+  "groups_total": 6,
+  "groups": [
+    {
+      "group": "many",
+      "file": "part0_tests.blood",
+      "count": 100,
+      "samples": [
+        "case 0 0 with a fairly long descriptive title",
+        "case 0 1 with a fairly long descriptive title",
+        "case 0 10 with a fairly long descriptive title",
+        "case 0 11 with a fairly long descriptive title",
+        "case 0 12 with a fairly long descriptive title"
+      ]
+    },
+    {
+      "group": "many",
+      "file": "part1_tests.blood",
+      "count": 100,
+      "samples": [
+        "case 1 0 with a fairly long descriptive title",
+        "case 1 1 with a fairly long descriptive title",
+        "case 1 10 with a fairly long descriptive title",
+        "case 1 11 with a fairly long descriptive title",
+        "case 1 12 with a fairly long descriptive title"
+      ]
+    },
+    {
+      "group": "many",
+      "file": "part2_tests.blood",
+      "count": 100,
+      "samples": [
+        "case 2 0 with a fairly long descriptive title",
+        "case 2 1 with a fairly long descriptive title",
+        "case 2 10 with a fairly long descriptive title",
+        "case 2 11 with a fairly long descriptive title",
+        "case 2 12 with a fairly long descriptive title"
+      ]
+    },
+    {
+      "group": "many",
+      "file": "part3_tests.blood",
+      "count": 100,
+      "samples": [
+        "case 3 0 with a fairly long descriptive title",
+        "case 3 1 with a fairly long descriptive title",
+        "case 3 10 with a fairly long descriptive title",
+        "case 3 11 with a fairly long descriptive title",
+        "case 3 12 with a fairly long descriptive title"
+      ]
+    }
+  ],
+  "hint": "showing index for 600 matches across 6 groups; narrow by prefix/type or use blood show <sym>"
+}

@@ -1,0 +1,200 @@
+{
+  "Namespace": {
+    "prefix": "ns",
+    "description": "Namespace at the top of a file",
+    "body": ["namespace ${1:app}", "$0"]
+  },
+  "Main": {
+    "prefix": "main",
+    "description": "Program entry that writes to standard output",
+    "body": [
+      "pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {",
+      "\tstd.sys.Stdio.write_out(\"${1:hello, world}\\\\n\")?$0",
+      "}"
+    ]
+  },
+  "Function": {
+    "prefix": "fn",
+    "description": "Function",
+    "body": ["fn ${1:double}(${2:n: u64}) -> ${3:u64} {", "\t${0:n * 2}", "}"]
+  },
+  "Function with effects": {
+    "prefix": "fnx",
+    "description": "Function that needs a service and can fail",
+    "body": [
+      "fn ${1:save}(${2:path: str, text: str}) needs { ${3:std.sys.Fs} } fails { ${4:std.sys.IoError} } {",
+      "\t${0:std.sys.write_text(path, text)?}",
+      "}"
+    ]
+  },
+  "Test": {
+    "prefix": "test",
+    "description": "Test",
+    "body": [
+      "test \"${1:doubles a number}\" {",
+      "\tassert ${2:double(2)} == ${3:4}$0",
+      "}"
+    ]
+  },
+  "Test with a layer": {
+    "prefix": "testp",
+    "description": "Test that provides a service layer",
+    "body": [
+      "test \"${1:the fixed clock starts at zero}\" {",
+      "\tprovide { ${2:std.sys.Clock.Fixed} } {",
+      "\t\t${0:assert std.sys.Clock.now() == 0}",
+      "\t}",
+      "}"
+    ]
+  },
+  "Property test": {
+    "prefix": "prop",
+    "description": "Test that checks a rule on generated values, once per seed",
+    "body": [
+      "test \"${1:halving never makes a number larger}\" (seed: u64) {",
+      "\tlet tape = std.tape.fresh(seed)",
+      "\tlet ${2:n} = tape.draw<${3:u64}>()",
+      "\tassert ${0:n / 2 <= n}",
+      "}"
+    ]
+  },
+  "Struct": {
+    "prefix": "struct",
+    "description": "Struct",
+    "body": ["struct ${1:Point} {", "\t${2:x: i64}", "\t${3:y: i64}$0", "}"]
+  },
+  "Enum": {
+    "prefix": "enum",
+    "description": "Enum with a plain and a data variant",
+    "body": [
+      "enum ${1:Shape} {",
+      "\t${2:Empty},",
+      "\t${3:Square} { ${4:side: u64} },$0",
+      "}"
+    ]
+  },
+  "Derive": {
+    "prefix": "@derive",
+    "description": "Generated trait implementations for a type",
+    "body": ["@derive(${1:Copy, Eq})$0"]
+  },
+  "Trait": {
+    "prefix": "trait",
+    "description": "Trait",
+    "body": [
+      "trait ${1:Area} {",
+      "\tfn ${2:area}(${3:shape: Self}) -> ${4:u64}$0",
+      "}"
+    ]
+  },
+  "Impl": {
+    "prefix": "impl",
+    "description": "Trait implementation for a type",
+    "body": [
+      "impl ${1:Area} for ${2:Square} {",
+      "\tfn ${3:area}(${4:shape}: $2) -> ${5:u64} {",
+      "\t\t${0:shape.side * shape.side}",
+      "\t}",
+      "}"
+    ]
+  },
+  "Service": {
+    "prefix": "service",
+    "description": "Service that functions can name in needs",
+    "body": [
+      "service ${1:Greeter} {",
+      "\tfn ${2:greet}(${3:name: str}) -> ${4:str}$0",
+      "}"
+    ]
+  },
+  "Layer": {
+    "prefix": "layer",
+    "description": "Layer that implements a service",
+    "body": [
+      "layer ${1:Greeter}.${2:Plain}: $1 {",
+      "\tfn ${3:greet}(${4:name: str}) -> ${5:str} {",
+      "\t\t${0:name.clone()}",
+      "\t}",
+      "}"
+    ]
+  },
+  "Match": {
+    "prefix": "match",
+    "description": "Match on an Option",
+    "body": [
+      "match ${1:value} {",
+      "\t.Some(${2:item}) => ${3:item},",
+      "\t.None => ${4:0},",
+      "}$0"
+    ]
+  },
+  "If is": {
+    "prefix": "ifis",
+    "description": "Run a block when a value matches a pattern",
+    "body": ["if ${1:value} is .Some(${2:item}) {", "\t$0", "}"]
+  },
+  "Let else": {
+    "prefix": "letelse",
+    "description": "Take a value out of a pattern or leave the function",
+    "body": ["let .Some(${1:item}) = ${2:value} else { return ${3:0} }", "$0"]
+  },
+  "For": {
+    "prefix": "for",
+    "description": "Loop over a list",
+    "body": ["for ${1:item} in ${2:items} {", "\t$0", "}"]
+  },
+  "For range": {
+    "prefix": "fori",
+    "description": "Loop over a range of numbers",
+    "body": ["for ${1:i} in ${2:0}..${3:items.len()} {", "\t$0", "}"]
+  },
+  "While": {
+    "prefix": "while",
+    "description": "Loop while a condition holds",
+    "body": ["while ${1:count < 10} {", "\t${0:count += 1}", "}"]
+  },
+  "List comprehension": {
+    "prefix": "comp",
+    "description": "Build a list from another list",
+    "body": [
+      "[${1:item.clone()} for ${2:item} in ${3:items} if ${4:item.len() > 0}]$0"
+    ]
+  },
+  "Try catch": {
+    "prefix": "try",
+    "description": "Handle a failure",
+    "body": ["try { ${1:load()}? } catch { ${2:NotFound} { .. } => ${3:0} }$0"]
+  },
+  "Scope with fork": {
+    "prefix": "scope",
+    "description": "Run two tasks side by side and wait for both (needs std.tasks.Tasks)",
+    "body": [
+      "scope {",
+      "\tlet ${1:left} = fork { ${2:first()} }",
+      "\tlet ${3:right} = fork { ${4:second()} }",
+      "\t(std.tasks.Task.join_ok(move $1), std.tasks.Task.join_ok(move $3))$0",
+      "}"
+    ]
+  },
+  "Race": {
+    "prefix": "race",
+    "description": "Take the first result and cancel the rest (needs std.tasks.Tasks)",
+    "body": ["race {", "\t${1:first()},", "\t${2:second()},$0", "}"]
+  },
+  "Package manifest": {
+    "prefix": "pkg",
+    "description": "Contents of package.blood",
+    "body": [
+      "Package {",
+      "\tname: \"${1:app}\"",
+      "\tversion: \"${2:0.1.0}\"",
+      "\tentry: \"$1.main\"$0",
+      "}"
+    ]
+  },
+  "Workspace manifest": {
+    "prefix": "ws",
+    "description": "Contents of workspace.blood",
+    "body": ["Workspace {", "\tmembers: [\"${1:app}\"$0]", "}"]
+  }
+}

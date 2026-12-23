@@ -1,0 +1,25 @@
+advice[unmarked_copy] Pair (whole): `struct` holds only values that copy, and is not declared `@derive(Copy)`
+  help: add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it
+advice[unmarked_copy] sample.left.Pair (whole): `struct` holds only values that copy, and is not declared `@derive(Copy)`
+  help: add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it
+warning[unwired_export] sample.left.Pair.show (whole): `sample.left.Pair.show` is public and tested, but no production code reaches it: built and never wired in
+  help: call it from the path it replaces, or delete it and its tests
+advice[unmarked_copy] sample.right.Pair (whole): `struct` holds only values that copy, and is not declared `@derive(Copy)`
+  help: add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it
+warning[assertless_test] sample.right.left.right "checks" nothing (whole): test `sample.right.left.right "checks" nothing` checks nothing: no `assert`, `fail`, `?` or check call, so it passes whatever the code does
+  help: assert the result the test is about
+warning[needless_clone] sample.text.copies zażółć at noon at sub/text.blood:11:34: copy of `str` at its last use
+  help: remove the copy: nothing reads the value afterwards, so it moves for free
+warning[needless_clone] sample.text.copies zażółć at noon at sub/text.blood:11:65: copy of a `str` literal
+  help: remove the copy: a literal already owns its value
+warning[needless_clone] sample.text.shout at sub/text.blood:4:17: copy of a `str` literal
+  help: remove the copy: a literal already owns its value
+warning[needless_clone] sample.text.shout at sub/text.blood:5:57: copy of `str` at its last use
+  help: remove the copy: nothing reads the value afterwards, so it moves for free
+warning[needless_clone] sample.text.shout at sub/text.blood:6:15: copy of a `str` literal
+  help: remove the copy: a literal already owns its value
+advice[unmarked_copy] sample.left.Hidden (whole): `struct` holds only values that copy, and is not declared `@derive(Copy)`
+  help: add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it
+summary: 11 finding(s) (7 warning, 4 advice)
+fix: 9 with `blood lint --fix`
+
