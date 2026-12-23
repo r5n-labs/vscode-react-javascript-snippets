@@ -4,6 +4,7 @@
     "body": [
       "export type ${2:first} = {${3:second}}"
     ],
+    "description": "Exports a type alias",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "exportInterface": {
@@ -11,6 +12,7 @@
     "body": [
       "export interface ${2:first} {${3:second}}"
     ],
+    "description": "Exports an interface",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "typescriptReactClassComponent": {
@@ -33,7 +35,8 @@
       "}"
     ],
     "description": "Creates a React component class with ES7 module system and TypeScript interfaces",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "typescriptReactClassExportComponent": {
     "prefix": "tsrce",
@@ -57,7 +60,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React component class with ES7 module system and TypeScript interfaces",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "typescriptReactFunctionalExportComponent": {
     "prefix": "tsrfce",
@@ -73,7 +77,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React Functional Component with ES7 module system and TypeScript interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "typescriptReactFunctionalComponent": {
     "prefix": "tsrfc",
@@ -87,7 +92,8 @@
       "}"
     ],
     "description": "Creates a React Functional Component with ES7 module system and TypeScript interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "typescriptReactArrowFunctionExportComponent": {
     "prefix": "tsrafce",
@@ -103,7 +109,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React Arrow Function Component with ES7 module system and TypeScript interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "typescriptReactArrowFunctionComponent": {
     "prefix": "tsrafc",
@@ -117,7 +124,8 @@
       "}"
     ],
     "description": "Creates a React Arrow Function Component with ES7 module system and TypeScript interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "typescriptReactClassPureComponent": {
     "prefix": "tsrpc",
@@ -135,7 +143,8 @@
       "}"
     ],
     "description": "Creates a React pure component class with ES7 module system and TypeScript interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "typescriptReactClassExportPureComponent": {
     "prefix": "tsrpce",
@@ -155,7 +164,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React pure component class with ES7 module system and TypeScript interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "typescriptReactClassComponentRedux": {
     "prefix": "tsrcredux",
@@ -184,7 +194,8 @@
       "export default connect(mapStateToProps, mapDispatchToProps)(${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}})"
     ],
     "description": "Creates a React component class with connected redux and ES7 module system and TypeScript interfaces",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "typescriptReactNativeArrowFunctionComponent": {
     "prefix": "tsrnf",
@@ -203,7 +214,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React Native Arrow Function Component with ES7 module system in TypeScript",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "typescriptReactNativeArrowFunctionComponentWithStyles": {
     "prefix": "tsrnfs",
@@ -224,13 +236,14 @@
       "const styles = StyleSheet.create({})"
     ],
     "description": "Creates a React Native Arrow Function Component with ES7 module system, TypeScript interface and StyleSheet",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "routeWithLoaderActionTypescript": {
     "prefix": "rtrla",
     "body": [
-      "import { useLoaderData } from 'react-router-dom'",
-      "import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router-dom'",
+      "import { useLoaderData } from 'react-router'",
+      "import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router'",
       "",
       "async function loader({ request, params }: LoaderFunctionArgs) {",
       "  ${2:first}",
@@ -253,7 +266,158 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "React Router v6.4+ TypeScript route with loader and action",
-    "scope": "typescriptreact"
+    "scope": "typescriptreact",
+    "isFileTemplate": true
+  },
+  "typescriptReactArrowFunctionComponentWithRef": {
+    "prefix": "tsrafref",
+    "body": [
+      "import type { ComponentProps } from 'react'",
+      "",
+      "type Props = ComponentProps<'${2:div}'>",
+      "",
+      "export const ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}} = ({ ref, ...props }: Props) => {",
+      "  return <${2:div} ref={ref} {...props} />",
+      "}"
+    ],
+    "description": "Creates a component that takes ref as a prop (React 19+)",
+    "scope": "typescriptreact",
+    "isFileTemplate": true
+  },
+  "typescriptContext": {
+    "prefix": "tsctx",
+    "body": [
+      "import { createContext, useContext } from 'react'",
+      "",
+      "type ${2/(.*)/${1:/capitalize}/}ContextValue = {",
+      "  ${3:second}: ${4:third}",
+      "}",
+      "",
+      "const ${2/(.*)/${1:/capitalize}/}Context = createContext<${2/(.*)/${1:/capitalize}/}ContextValue | null>(null)",
+      "",
+      "export const ${2/(.*)/${1:/capitalize}/}Provider = ${2/(.*)/${1:/capitalize}/}Context.Provider",
+      "",
+      "export const use${2/(.*)/${1:/capitalize}/} = () => {",
+      "  const ${2:first} = useContext(${2/(.*)/${1:/capitalize}/}Context)",
+      "  if (!${2:first}) {",
+      "    throw new Error('use${2/(.*)/${1:/capitalize}/} needs a ${2/(.*)/${1:/capitalize}/}Provider')",
+      "  }",
+      "",
+      "  return ${2:first}",
+      "}"
+    ],
+    "description": "Creates a typed context with its provider and hook",
+    "scope": "typescript,typescriptreact"
+  },
+  "reactRootTypescript": {
+    "prefix": "rroot",
+    "body": [
+      "import { StrictMode } from 'react'",
+      "import { createRoot } from 'react-dom/client'",
+      "",
+      "import ${2:first} from './${2:first}'",
+      "",
+      "createRoot(document.getElementById('root')!).render(",
+      "  <StrictMode>",
+      "    <${2:first} />",
+      "  </StrictMode>,",
+      ")"
+    ],
+    "description": "Renders an app with createRoot (React 18+)",
+    "scope": "typescriptreact",
+    "isFileTemplate": true
+  },
+  "typescriptReduxHooks": {
+    "prefix": "tsrxhooks",
+    "body": [
+      "import { useDispatch, useSelector } from 'react-redux'",
+      "",
+      "import type { AppDispatch, RootState } from '${2:./store}'",
+      "",
+      "export const useAppDispatch = useDispatch.withTypes<AppDispatch>()",
+      "export const useAppSelector = useSelector.withTypes<RootState>()"
+    ],
+    "description": "Typed useAppDispatch and useAppSelector (React Redux 9.1+)",
+    "scope": "typescript,typescriptreact",
+    "isFileTemplate": true
+  },
+  "typescriptReduxSlice": {
+    "prefix": "tsrxslice",
+    "body": [
+      "import { createSlice, type PayloadAction } from '@reduxjs/toolkit'",
+      "",
+      "type State = {",
+      "  ${2:first}: ${3:second}",
+      "}",
+      "",
+      "const initialState: State = {",
+      "  ${2:first}: ${4:third},",
+      "}",
+      "",
+      "const ${1:${TM_FILENAME_BASE/^(?:([A-Za-z_$][A-Za-z0-9_$]*)|(.*))$/${1}${2:/camelcase}/}} = createSlice({",
+      "  name: '${1:${TM_FILENAME_BASE/^(?:([A-Za-z_$][A-Za-z0-9_$]*)|(.*))$/${1}${2:/camelcase}/}}',",
+      "  initialState,",
+      "  reducers: {",
+      "    set${2/(.*)/${1:/capitalize}/}: (state, action: PayloadAction<${3:second}>) => {",
+      "      state.${2:first} = action.payload",
+      "    },",
+      "  },",
+      "})",
+      "",
+      "export const { set${2/(.*)/${1:/capitalize}/} } = ${1:${TM_FILENAME_BASE/^(?:([A-Za-z_$][A-Za-z0-9_$]*)|(.*))$/${1}${2:/camelcase}/}}.actions",
+      "",
+      "export default ${1:${TM_FILENAME_BASE/^(?:([A-Za-z_$][A-Za-z0-9_$]*)|(.*))$/${1}${2:/camelcase}/}}.reducer"
+    ],
+    "description": "Creates a typed Redux Toolkit slice",
+    "scope": "typescript,typescriptreact",
+    "isFileTemplate": true
+  },
+  "typescriptReduxThunk": {
+    "prefix": "tsrxthunk",
+    "body": [
+      "import { createAsyncThunk } from '@reduxjs/toolkit'",
+      "",
+      "export const ${2:first} = createAsyncThunk(",
+      "  '${3:second}/${2:first}',",
+      "  async (id: ${4:third}) => {",
+      "    $0",
+      "  },",
+      ")"
+    ],
+    "description": "Creates a typed async thunk with Redux Toolkit",
+    "scope": "typescript,typescriptreact"
+  },
+  "typescriptUseReducer": {
+    "prefix": "tsured",
+    "body": [
+      "type State = { ${2:first}: ${3:second} }",
+      "type Action = { type: '${4:third}' }",
+      "",
+      "function reducer(state: State, action: Action): State {",
+      "  switch (action.type) {",
+      "    case '${4:third}':",
+      "      return { ...state }",
+      "  }",
+      "}"
+    ],
+    "description": "State, actions and reducer for useReducer",
+    "scope": "typescript,typescriptreact"
+  },
+  "typescriptUseRef": {
+    "prefix": "tsuref",
+    "body": [
+      "const ${2:first} = useRef<${3:HTMLDivElement}>(null)"
+    ],
+    "description": "useRef for an element",
+    "scope": "typescript,typescriptreact"
+  },
+  "typescriptUseState": {
+    "prefix": "tsus",
+    "body": [
+      "const [${2:first}, set${2/(.*)/${1:/capitalize}/}] = useState<${3:second}>(${4:third})"
+    ],
+    "description": "useState with a type",
+    "scope": "typescript,typescriptreact"
   },
   "reactArrowFunctionComponent": {
     "prefix": "rafc",
@@ -266,7 +430,8 @@
       ""
     ],
     "description": "Creates a React Arrow Function Component with ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactArrowFunctionComponentWithPropTypes": {
     "prefix": "rafcp",
@@ -284,7 +449,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React Arrow Function Component with PropTypes (React 17-18; ignored by React 19)",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactArrowFunctionExportComponent": {
     "prefix": "rafce",
@@ -298,7 +464,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React Arrow Function Component with ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactClassComponent": {
     "prefix": "rcc",
@@ -315,7 +482,8 @@
       ""
     ],
     "description": "Creates a React component class with ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactClassComponentPropTypes": {
     "prefix": "rccp",
@@ -335,7 +503,8 @@
       ""
     ],
     "description": "Creates a React component class with PropTypes and ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactClassComponentRedux": {
     "prefix": "rcredux",
@@ -358,7 +527,8 @@
       "export default connect(mapStateToProps, mapDispatchToProps)(${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}})"
     ],
     "description": "Creates a React component class with connected redux and ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactClassComponentReduxPropTypes": {
     "prefix": "rcreduxp",
@@ -386,7 +556,8 @@
       "export default connect(mapStateToProps, mapDispatchToProps)(${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}})"
     ],
     "description": "Creates a React component class with PropTypes with connected redux and ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactClassExportComponent": {
     "prefix": "rce",
@@ -404,7 +575,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React component class with ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactClassExportComponentWithPropTypes": {
     "prefix": "rcep",
@@ -425,7 +597,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React component class with ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactClassExportPureComponent": {
     "prefix": "rpce",
@@ -443,7 +616,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React pure component class with ES7 module system export",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactClassPureComponent": {
     "prefix": "rpc",
@@ -460,7 +634,8 @@
       ""
     ],
     "description": "Creates a React pure component class with ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactClassPureComponentWithPropTypes": {
     "prefix": "rpcp",
@@ -480,7 +655,8 @@
       ""
     ],
     "description": "Creates a React component class with ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactFunctionMemoComponent": {
     "prefix": "rmc",
@@ -496,7 +672,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React Memo Function Component with ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactFunctionMemoComponentWithPropTypes": {
     "prefix": "rmcp",
@@ -515,7 +692,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React Memo Function Component with PropTypes (React 17-18; ignored by React 19)",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactFunctionalComponent": {
     "prefix": "rfc",
@@ -528,7 +706,8 @@
       ""
     ],
     "description": "Creates a React Functional Component with ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactFunctionalComponentRedux": {
     "prefix": "rfcredux",
@@ -548,7 +727,8 @@
       "export default connect(mapStateToProps, mapDispatchToProps)(${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}})"
     ],
     "description": "Creates a React functional component with connected redux and ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactFunctionalComponentReduxPropTypes": {
     "prefix": "rfcreduxp",
@@ -573,7 +753,8 @@
       "export default connect(mapStateToProps, mapDispatchToProps)(${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}})"
     ],
     "description": "DEPRECATED: React Redux function component with PropTypes (React 17-18; ignored by React 19)",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactFunctionalComponentWithPropTypes": {
     "prefix": "rfcp",
@@ -592,7 +773,8 @@
       ""
     ],
     "description": "Creates a React Functional Component with PropTypes (React 17-18; ignored by React 19)",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactFunctionalExportComponent": {
     "prefix": "rfce",
@@ -606,7 +788,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React Functional Component with ES7 module system",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "consoleAssert": {
     "prefix": "cas",
@@ -768,6 +951,7 @@
       ")",
       ""
     ],
+    "description": "useCallback with a dependency array",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "useContext": {
@@ -775,6 +959,7 @@
     "body": [
       "const ${2:first} = useContext(${3:second})"
     ],
+    "description": "Reads a context with useContext",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "useDeferredValue": {
@@ -797,6 +982,17 @@
       "}, [${4:third}])",
       ""
     ],
+    "description": "useEffect with a cleanup function and a dependency array",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+  },
+  "useEffectEvent": {
+    "prefix": "useEffectEventSnippet",
+    "body": [
+      "const ${2:first} = useEffectEvent((${3:second}) => {",
+      "  ${4:third}",
+      "})"
+    ],
+    "description": "Reads the latest props and state from an effect (React 19.2+)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "useFormStatus": {
@@ -826,6 +1022,7 @@
       "  [${4:third}],",
       ")"
     ],
+    "description": "useImperativeHandle with a ref and a dependency array",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "useLayoutEffect": {
@@ -836,9 +1033,10 @@
       "",
       "  return () => {",
       "    ${3:second}",
-      "  };",
+      "  }",
       "}, [${4:third}])"
     ],
+    "description": "useLayoutEffect with a cleanup function and a dependency array",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "useMemo": {
@@ -846,6 +1044,7 @@
     "body": [
       "useMemo(() => ${2:first}, [${3:second}])"
     ],
+    "description": "useMemo with a dependency array",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "useOptimistic": {
@@ -864,6 +1063,7 @@
     "body": [
       "const [state, dispatch] = useReducer(${2:first}, ${3:second}, ${4:third})"
     ],
+    "description": "useReducer with a reducer, an initial value and an initialiser",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "useRef": {
@@ -871,6 +1071,7 @@
     "body": [
       "const ${2:first} = useRef(${3:second})"
     ],
+    "description": "useRef with an initial value",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "useState": {
@@ -878,6 +1079,15 @@
     "body": [
       "const [${2:first}, set${2/(.*)/${1:/capitalize}/}] = useState(${3:second})"
     ],
+    "description": "useState with a value and its setter",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+  },
+  "useSyncExternalStore": {
+    "prefix": "useSyncExternalStoreSnippet",
+    "body": [
+      "const ${2:first} = useSyncExternalStore(${3:second}, ${4:third})"
+    ],
+    "description": "Subscribes to an external store (React 18+)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "useTransition": {
@@ -893,21 +1103,24 @@
     "body": [
       "import { ${3:second} as ${4:third} } from '${2:first}'"
     ],
+    "description": "Imports a named export under another name",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importBrowserRouter": {
     "prefix": "imbr",
     "body": [
-      "import { BrowserRouter as Router } from 'react-router-dom'"
+      "import { BrowserRouter as Router } from 'react-router'"
     ],
+    "description": "Imports BrowserRouter as Router from React Router",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importBrowserRouterWithRouteAndNavLink": {
     "prefix": "imrr",
     "body": [
-      "import { BrowserRouter as Router, Route, NavLink } from 'react-router-dom'",
+      "import { BrowserRouter as Router, Route, NavLink } from 'react-router'",
       ""
     ],
+    "description": "Imports BrowserRouter, Route and NavLink from React Router",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importDestructing": {
@@ -915,6 +1128,7 @@
     "body": [
       "import { ${3:second} } from '${2:first}'"
     ],
+    "description": "Imports a named export",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importEverything": {
@@ -922,6 +1136,7 @@
     "body": [
       "import * as ${3:second} from '${2:first}'"
     ],
+    "description": "Imports everything from a module as one object",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importNoModuleName": {
@@ -929,6 +1144,7 @@
     "body": [
       "import '${2:first}'"
     ],
+    "description": "Imports a module only for its side effects",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importPropTypes": {
@@ -936,6 +1152,7 @@
     "body": [
       "import PropTypes from 'prop-types'"
     ],
+    "description": "Imports PropTypes",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReact": {
@@ -943,6 +1160,7 @@
     "body": [
       "import React from 'react'"
     ],
+    "description": "Imports React",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReactDom": {
@@ -950,6 +1168,7 @@
     "body": [
       "import ReactDOM from 'react-dom'"
     ],
+    "description": "Imports ReactDOM",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReactWithComponent": {
@@ -957,6 +1176,7 @@
     "body": [
       "import { Component } from 'react'"
     ],
+    "description": "Imports Component from React",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReactWithComponentAndPropTypes": {
@@ -966,6 +1186,7 @@
       "import PropTypes from 'prop-types'",
       ""
     ],
+    "description": "Imports Component from React and PropTypes",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReactWithMemo": {
@@ -973,6 +1194,7 @@
     "body": [
       "import { memo } from 'react'"
     ],
+    "description": "Imports memo from React",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReactWithMemoAndPropTypes": {
@@ -982,6 +1204,7 @@
       "import PropTypes from 'prop-types'",
       ""
     ],
+    "description": "Imports memo from React and PropTypes",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReactWithPureComponent": {
@@ -989,6 +1212,7 @@
     "body": [
       "import { PureComponent } from 'react'"
     ],
+    "description": "Imports PureComponent from React",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReactWithPureComponentAndPropTypes": {
@@ -998,6 +1222,7 @@
       "import PropTypes from 'prop-types'",
       ""
     ],
+    "description": "Imports PureComponent from React and PropTypes",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReactWithUseState": {
@@ -1005,6 +1230,7 @@
     "body": [
       "import { useState } from 'react'"
     ],
+    "description": "Imports useState from React",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReactWithUseStateAndUseEffect": {
@@ -1012,12 +1238,14 @@
     "body": [
       "import { useState, useEffect } from 'react'"
     ],
+    "description": "Imports useState and useEffect from React",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importCreateBrowserRouter": {
     "prefix": "imcbr",
     "body": [
-      "import { createBrowserRouter, RouterProvider } from 'react-router-dom'"
+      "import { createBrowserRouter } from 'react-router'",
+      "import { RouterProvider } from 'react-router/dom'"
     ],
     "description": "React Router v6.4+ data-router imports",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
@@ -1025,29 +1253,33 @@
   "importRouterLink": {
     "prefix": "imbrl",
     "body": [
-      "import { Link } from 'react-router-dom'"
+      "import { Link } from 'react-router'"
     ],
+    "description": "Imports Link from React Router",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importRouterNavLink": {
     "prefix": "imbrnl",
     "body": [
-      "import { NavLink } from 'react-router-dom'"
+      "import { NavLink } from 'react-router'"
     ],
+    "description": "Imports NavLink from React Router",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importRouterRoutes": {
     "prefix": "imrrs",
     "body": [
-      "import { Routes, Route } from 'react-router-dom'"
+      "import { Routes, Route } from 'react-router'"
     ],
+    "description": "Imports Routes and Route from React Router",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importRouterSetup": {
     "prefix": "imbrc",
     "body": [
-      "import { Routes, Route, NavLink, Link } from 'react-router-dom'"
+      "import { Routes, Route, NavLink, Link } from 'react-router'"
     ],
+    "description": "Imports Routes, Route, NavLink and Link from React Router",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "import": {
@@ -1055,12 +1287,13 @@
     "body": [
       "import ${3:second} from '${2:first}'"
     ],
+    "description": "Imports the default export of a module",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importUseFetcher": {
     "prefix": "imfet",
     "body": [
-      "import { useFetcher } from 'react-router-dom'"
+      "import { useFetcher } from 'react-router'"
     ],
     "description": "React Router v6.4+ useFetcher import",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
@@ -1068,7 +1301,7 @@
   "importUseLoaderData": {
     "prefix": "imld",
     "body": [
-      "import { useLoaderData } from 'react-router-dom'"
+      "import { useLoaderData } from 'react-router'"
     ],
     "description": "React Router v6.4+ useLoaderData import",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
@@ -1076,22 +1309,25 @@
   "importUseNavigate": {
     "prefix": "imnav",
     "body": [
-      "import { useNavigate } from 'react-router-dom'"
+      "import { useNavigate } from 'react-router'"
     ],
+    "description": "Imports useNavigate from React Router",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importUseParams": {
     "prefix": "impar",
     "body": [
-      "import { useParams } from 'react-router-dom'"
+      "import { useParams } from 'react-router'"
     ],
+    "description": "Imports useParams from React Router",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importUseSearchParams": {
     "prefix": "imsp",
     "body": [
-      "import { useSearchParams } from 'react-router-dom'"
+      "import { useSearchParams } from 'react-router'"
     ],
+    "description": "Imports useSearchParams from React Router",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeArray": {
@@ -1370,7 +1606,9 @@
       "  }",
       "}"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Creates a React Native class component",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactNativeComponentExport": {
     "prefix": "rnce",
@@ -1390,7 +1628,9 @@
       "",
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Creates a React Native class component with a named and a default export",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactNativeComponentWithStyles": {
     "prefix": "rncs",
@@ -1410,13 +1650,16 @@
       "",
       "const styles = StyleSheet.create({})"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Creates a React Native class component with a StyleSheet",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactNativeExtendedFunctional": {
     "prefix": "rnxf",
     "body": [
       "import { useState, useEffect } from 'react'",
-      "import { View, SafeAreaView, Text, StyleSheet } from 'react-native'",
+      "import { StyleSheet, Text, View } from 'react-native'",
+      "import { SafeAreaView } from 'react-native-safe-area-context'",
       "",
       "const ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}} = ({ ${2:props} }) => {",
       "  const [${3:state}, ${4:setState}] = useState(${5:initialState})",
@@ -1445,7 +1688,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "React Native functional component with useState, useEffect, SafeAreaView and basic styling",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactNativeFunctionalComponent": {
     "prefix": "rnf",
@@ -1459,7 +1703,9 @@
       "  )",
       "}"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Creates a React Native function component",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactNativeFunctionalComponentWithStyles": {
     "prefix": "rnfs",
@@ -1475,7 +1721,9 @@
       "",
       "const styles = StyleSheet.create({})"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Creates a React Native function component with a StyleSheet",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactNativeFunctionalExportComponent": {
     "prefix": "rnfe",
@@ -1491,7 +1739,9 @@
       "",
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Creates a React Native arrow function component with a default export at the end",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactNativeFunctionalExportComponentWithStyles": {
     "prefix": "rnfes",
@@ -1509,13 +1759,16 @@
       "",
       "const styles = StyleSheet.create({})"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Creates a React Native arrow function component with a StyleSheet and a default export at the end",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactNativeImport": {
     "prefix": "imrn",
     "body": [
       "import { ${2:first} } from 'react-native'"
     ],
+    "description": "Imports from React Native",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "reactNativePureComponent": {
@@ -1534,7 +1787,9 @@
       "  }",
       "}"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Creates a React Native pure class component",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactNativePureComponentExport": {
     "prefix": "rnpce",
@@ -1554,13 +1809,16 @@
       "",
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Creates a React Native pure class component with a named and a default export",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reactNativeStyles": {
     "prefix": "rnstyle",
     "body": [
       "const styles = StyleSheet.create({${2:first}})"
     ],
+    "description": "Creates a React Native StyleSheet",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReduxConnect": {
@@ -1568,6 +1826,7 @@
     "body": [
       "import { connect } from 'react-redux'"
     ],
+    "description": "Imports connect from React Redux",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "reduxAction": {
@@ -1579,6 +1838,7 @@
       "})",
       ""
     ],
+    "description": "Creates a Redux action creator",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "reduxApi": {
@@ -1598,6 +1858,7 @@
       "",
       "export const { use${4/(.*)/${1:/capitalize}/}Query } = ${2:first}Api"
     ],
+    "description": "Creates an RTK Query API with an endpoint and its hook",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "reduxAsyncThunk": {
@@ -1609,6 +1870,7 @@
       "  ${4:third}",
       "})"
     ],
+    "description": "Creates an async thunk with Redux Toolkit",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "reduxConst": {
@@ -1616,6 +1878,7 @@
     "body": [
       "export const ${2:first} = '${2:first}'"
     ],
+    "description": "Creates a constant for a Redux action type",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "reduxReducer": {
@@ -1635,6 +1898,7 @@
       "}",
       ""
     ],
+    "description": "Creates a Redux reducer",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "reduxSelector": {
@@ -1642,8 +1906,12 @@
     "body": [
       "import { createSelector } from 'reselect'",
       "",
-      "export const ${2:first} = state => state.${3:second}"
+      "export const ${2:first} = createSelector(",
+      "  [(state) => state.${3:second}],",
+      "  (${3:second}) => ${4:third},",
+      ")"
     ],
+    "description": "Creates a memoised selector with Reselect",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "reduxSlice": {
@@ -1651,21 +1919,21 @@
     "body": [
       "import { createSlice } from '@reduxjs/toolkit'",
       "",
-      "const initialState = {",
-      "",
-      "}",
+      "const initialState = {}",
       "",
       "const ${1:${TM_FILENAME_BASE/^(?:([A-Za-z_$][A-Za-z0-9_$]*)|(.*))$/${1}${2:/camelcase}/}} = createSlice({",
-      "  name: ${3:second},",
+      "  name: '${3:second}',",
       "  initialState,",
-      "  reducers: {}",
-      "});",
+      "  reducers: {},",
+      "})",
       "",
       "export const {} = ${1:${TM_FILENAME_BASE/^(?:([A-Za-z_$][A-Za-z0-9_$]*)|(.*))$/${1}${2:/camelcase}/}}.actions",
       "",
       "export default ${1:${TM_FILENAME_BASE/^(?:([A-Za-z_$][A-Za-z0-9_$]*)|(.*))$/${1}${2:/camelcase}/}}.reducer"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Creates a Redux Toolkit slice",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "reduxSliceWithExtraReducers": {
     "prefix": "rxslicex",
@@ -1699,7 +1967,9 @@
       "",
       "export default ${1:${TM_FILENAME_BASE/^(?:([A-Za-z_$][A-Za-z0-9_$]*)|(.*))$/${1}${2:/camelcase}/}}.reducer"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Creates a Redux Toolkit slice that handles an async thunk",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
   },
   "mappingToProps": {
     "prefix": "reduxmap",
@@ -1708,6 +1978,7 @@
       "",
       "const mapDispatchToProps = {}"
     ],
+    "description": "Creates mapStateToProps and mapDispatchToProps",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "describeBlock": {
@@ -1716,7 +1987,12 @@
       "describe('${2:first}', () => { ${3:second} })"
     ],
     "description": "Testing `describe` block",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "include": [
+      "*[._-]{test,tests,spec,specs,cy,e2e}.*",
+      "{test,tests,spec,specs}.*",
+      "**/{test,tests,__test__,__tests__,spec,specs,__specs__,e2e,cypress}/**"
+    ]
   },
   "itAsyncBlock": {
     "prefix": "tita",
@@ -1724,7 +2000,12 @@
       "it('should ${2:first}', async () => { ${3:second} })"
     ],
     "description": "Testing asynchronous `it` block",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "include": [
+      "*[._-]{test,tests,spec,specs,cy,e2e}.*",
+      "{test,tests,spec,specs}.*",
+      "**/{test,tests,__test__,__tests__,spec,specs,__specs__,e2e,cypress}/**"
+    ]
   },
   "itBlock": {
     "prefix": "tit",
@@ -1732,94 +2013,120 @@
       "it('should ${2:first}', () => { ${3:second} })"
     ],
     "description": "Testing `it` block",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "include": [
+      "*[._-]{test,tests,spec,specs,cy,e2e}.*",
+      "{test,tests,spec,specs}.*",
+      "**/{test,tests,__test__,__tests__,spec,specs,__specs__,e2e,cypress}/**"
+    ]
   },
   "setupReactComponentTestWithRedux": {
     "prefix": "srtest",
     "body": [
-      "import renderer from 'react-test-renderer'",
+      "import { render } from '@testing-library/react'",
       "import { Provider } from 'react-redux'",
       "",
       "import store from '~/store'",
-      "import { ${1:${TM_FILENAME_BASE}} } from '../${1:${TM_FILENAME_BASE}}'",
+      "import { ${1:${TM_FILENAME_BASE/^(.*?)(?:[.](?:test|spec))?$/${1:/pascalcase}/}} } from '${TM_FILEPATH/^.*?(?:([\\\\\\/]__tests__[\\\\\\/])|[\\\\\\/])([^\\\\\\/]+?)(?:[.](?:test|spec))?(?:[.][^\\\\\\/.]+)?$/${1:?..:.}\\/${2}/}'",
       "",
-      "describe('<${1:${TM_FILENAME_BASE}} />', () => {",
-      "  const defaultProps = {}",
-      "  const wrapper = renderer.create(",
-      "    <Provider store={store}>",
-      "     <${1:${TM_FILENAME_BASE}} {...defaultProps} />",
-      "    </Provider>,",
-      "  )",
+      "describe('<${1:${TM_FILENAME_BASE/^(.*?)(?:[.](?:test|spec))?$/${1:/pascalcase}/}} />', () => {",
+      "  test('renders', () => {",
+      "    const { asFragment } = render(",
+      "      <Provider store={store}>",
+      "        <${1:${TM_FILENAME_BASE/^(.*?)(?:[.](?:test|spec))?$/${1:/pascalcase}/}} />",
+      "      </Provider>,",
+      "    )",
       "",
-      "  test('render', () => {",
-      "    expect(wrapper).toMatchSnapshot()",
+      "    expect(asFragment()).toMatchSnapshot()",
       "  })",
       "})"
     ],
-    "description": "Create test component",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Tests a React component in a Redux store with Testing Library",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "include": [
+      "*[._-]{test,tests,spec,specs,cy,e2e}.*",
+      "{test,tests,spec,specs}.*",
+      "**/{test,tests,__test__,__tests__,spec,specs,__specs__,e2e,cypress}/**"
+    ],
+    "isFileTemplate": true
   },
   "setupReactNativeTest": {
     "prefix": "sntest",
     "body": [
-      "import 'react-native'",
-      "import renderer from 'react-test-renderer'",
+      "import { render } from '@testing-library/react-native'",
       "",
-      "import ${1:${TM_FILENAME_BASE}} from '../${1:${TM_FILENAME_BASE}}'",
+      "import ${1:${TM_FILENAME_BASE/^(.*?)(?:[.](?:test|spec))?$/${1:/pascalcase}/}} from '${TM_FILEPATH/^.*?(?:([\\\\\\/]__tests__[\\\\\\/])|[\\\\\\/])([^\\\\\\/]+?)(?:[.](?:test|spec))?(?:[.][^\\\\\\/.]+)?$/${1:?..:.}\\/${2}/}'",
       "",
-      "describe('<${1:${TM_FILENAME_BASE}} />', () => {",
-      "  const defaultProps = {}",
-      "  const wrapper = renderer.create(<${1:${TM_FILENAME_BASE}} {...defaultProps} />)",
+      "describe('<${1:${TM_FILENAME_BASE/^(.*?)(?:[.](?:test|spec))?$/${1:/pascalcase}/}} />', () => {",
+      "  test('renders', async () => {",
+      "    const { toJSON } = await render(<${1:${TM_FILENAME_BASE/^(.*?)(?:[.](?:test|spec))?$/${1:/pascalcase}/}} />)",
       "",
-      "  test('render', () => {",
-      "    expect(wrapper).toMatchSnapshot()",
+      "    expect(toJSON()).toMatchSnapshot()",
       "  })",
       "})"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Tests a React Native component with Testing Library",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "include": [
+      "*[._-]{test,tests,spec,specs,cy,e2e}.*",
+      "{test,tests,spec,specs}.*",
+      "**/{test,tests,__test__,__tests__,spec,specs,__specs__,e2e,cypress}/**"
+    ],
+    "isFileTemplate": true
   },
   "setupReactNativeTestWithRedux": {
     "prefix": "snrtest",
     "body": [
-      "import 'react-native'",
-      "import renderer from 'react-test-renderer'",
+      "import { render } from '@testing-library/react-native'",
       "import { Provider } from 'react-redux'",
       "",
       "import store from '~/store'",
-      "import ${1:${TM_FILENAME_BASE}} from '../${1:${TM_FILENAME_BASE}}'",
+      "import ${1:${TM_FILENAME_BASE/^(.*?)(?:[.](?:test|spec))?$/${1:/pascalcase}/}} from '${TM_FILEPATH/^.*?(?:([\\\\\\/]__tests__[\\\\\\/])|[\\\\\\/])([^\\\\\\/]+?)(?:[.](?:test|spec))?(?:[.][^\\\\\\/.]+)?$/${1:?..:.}\\/${2}/}'",
       "",
-      "describe('<${1:${TM_FILENAME_BASE}} />', () => {",
-      "  const defaultProps = {}",
-      "  const wrapper = renderer.create(",
-      "    <Provider store={store}>",
-      "      <${1:${TM_FILENAME_BASE}} {...defaultProps} />",
-      "    </Provider>,",
-      "  )",
+      "describe('<${1:${TM_FILENAME_BASE/^(.*?)(?:[.](?:test|spec))?$/${1:/pascalcase}/}} />', () => {",
+      "  test('renders', async () => {",
+      "    const { toJSON } = await render(",
+      "      <Provider store={store}>",
+      "        <${1:${TM_FILENAME_BASE/^(.*?)(?:[.](?:test|spec))?$/${1:/pascalcase}/}} />",
+      "      </Provider>,",
+      "    )",
       "",
-      "  test('render', () => {",
-      "    expect(wrapper).toMatchSnapshot()",
+      "    expect(toJSON()).toMatchSnapshot()",
       "  })",
       "})"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Tests a React Native component in a Redux store with Testing Library",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "include": [
+      "*[._-]{test,tests,spec,specs,cy,e2e}.*",
+      "{test,tests,spec,specs}.*",
+      "**/{test,tests,__test__,__tests__,spec,specs,__specs__,e2e,cypress}/**"
+    ],
+    "isFileTemplate": true
   },
   "setupReactTest": {
     "prefix": "stest",
     "body": [
-      "import renderer from 'react-test-renderer'",
+      "import { render } from '@testing-library/react'",
       "",
-      "import { ${1:${TM_FILENAME_BASE}} } from '../${1:${TM_FILENAME_BASE}}'",
+      "import { ${1:${TM_FILENAME_BASE/^(.*?)(?:[.](?:test|spec))?$/${1:/pascalcase}/}} } from '${TM_FILEPATH/^.*?(?:([\\\\\\/]__tests__[\\\\\\/])|[\\\\\\/])([^\\\\\\/]+?)(?:[.](?:test|spec))?(?:[.][^\\\\\\/.]+)?$/${1:?..:.}\\/${2}/}'",
       "",
-      "describe('<${1:${TM_FILENAME_BASE}} />', () => {",
-      "  const defaultProps = {}",
-      "  const wrapper = renderer.create(<${1:${TM_FILENAME_BASE}} {...defaultProps} />)",
+      "describe('<${1:${TM_FILENAME_BASE/^(.*?)(?:[.](?:test|spec))?$/${1:/pascalcase}/}} />', () => {",
+      "  test('renders', () => {",
+      "    const { asFragment } = render(<${1:${TM_FILENAME_BASE/^(.*?)(?:[.](?:test|spec))?$/${1:/pascalcase}/}} />)",
       "",
-      "  test('render', () => {",
-      "    expect(wrapper).toMatchSnapshot()",
+      "    expect(asFragment()).toMatchSnapshot()",
       "  })",
       "})"
     ],
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "description": "Tests a React component with Testing Library",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "include": [
+      "*[._-]{test,tests,spec,specs,cy,e2e}.*",
+      "{test,tests,spec,specs}.*",
+      "**/{test,tests,__test__,__tests__,spec,specs,__specs__,e2e,cypress}/**"
+    ],
+    "isFileTemplate": true
   },
   "testAsyncBlock": {
     "prefix": "testa",
@@ -1827,7 +2134,12 @@
       "test('should ${2:first}', async () => { ${3:second} })"
     ],
     "description": "Testing `asynchronous test` block",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "include": [
+      "*[._-]{test,tests,spec,specs,cy,e2e}.*",
+      "{test,tests,spec,specs}.*",
+      "**/{test,tests,__test__,__tests__,spec,specs,__specs__,e2e,cypress}/**"
+    ]
   },
   "testBlock": {
     "prefix": "test",
@@ -1835,13 +2147,84 @@
       "test('should ${2:first}', () => { ${3:second} })"
     ],
     "description": "Testing `test` block",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "include": [
+      "*[._-]{test,tests,spec,specs,cy,e2e}.*",
+      "{test,tests,spec,specs}.*",
+      "**/{test,tests,__test__,__tests__,spec,specs,__specs__,e2e,cypress}/**"
+    ]
+  },
+  "importCreateRoot": {
+    "prefix": "imrdc",
+    "body": [
+      "import { createRoot } from 'react-dom/client'"
+    ],
+    "description": "Imports createRoot from ReactDOM (React 18+)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
+  },
+  "reactActivity": {
+    "prefix": "ract",
+    "body": [
+      "<Activity mode={${2:first} ? 'visible' : 'hidden'}>",
+      "  ${3:second}",
+      "</Activity>"
+    ],
+    "description": "Hides children and keeps their state (React 19.2+)",
+    "scope": "typescriptreact,javascriptreact"
+  },
+  "reactArrowFunctionComponentWithRef": {
+    "prefix": "rafref",
+    "body": [
+      "export const ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}} = ({ ref, ...props }) => {",
+      "  return <${2:first} ref={ref} {...props} />",
+      "}"
+    ],
+    "description": "Creates a component that takes ref as a prop (React 19+)",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "isFileTemplate": true
+  },
+  "reactLazy": {
+    "prefix": "rlazy",
+    "body": [
+      "const ${2:first} = lazy(() => import('${3:second}'))"
+    ],
+    "description": "Loads a component on demand; render it inside Suspense",
+    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+  },
+  "reactRoot": {
+    "prefix": "rroot",
+    "body": [
+      "import { StrictMode } from 'react'",
+      "import { createRoot } from 'react-dom/client'",
+      "",
+      "import ${2:first} from './${2:first}'",
+      "",
+      "createRoot(document.getElementById('root')).render(",
+      "  <StrictMode>",
+      "    <${2:first} />",
+      "  </StrictMode>,",
+      ")"
+    ],
+    "description": "Renders an app with createRoot (React 18+)",
+    "scope": "javascript,javascriptreact",
+    "isFileTemplate": true
+  },
+  "reactViewTransition": {
+    "prefix": "rvt",
+    "body": [
+      "<ViewTransition>",
+      "  ${2:first}",
+      "</ViewTransition>"
+    ],
+    "description": "Animates children in a transition (React 19.3+)",
+    "scope": "typescriptreact,javascriptreact"
   },
   "exportDefault": {
     "prefix": "exp",
     "body": [
       "export default ${2:first}"
     ],
+    "description": "Exports a default value",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "exportDestructing": {
@@ -1849,6 +2232,7 @@
     "body": [
       "export { ${3:second} } from '${2:first}'"
     ],
+    "description": "Exports a named export of another module",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "exportAs": {
@@ -1856,6 +2240,7 @@
     "body": [
       "export { ${3:second} as ${4:third} } from '${2:first}'"
     ],
+    "description": "Exports a named export of another module under another name",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "exportNamedFunction": {
@@ -2045,7 +2430,7 @@
   "componentDidUpdate": {
     "prefix": "cdup",
     "body": [
-      "componentDidUpdate(prevProps, prevState) { ${2:first}} "
+      "componentDidUpdate(prevProps, prevState) { ${2:first} }"
     ],
     "description": "Invoked immediately after the component's updates are flushed to the DOM.",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
@@ -2053,7 +2438,7 @@
   "componentWillUnmount": {
     "prefix": "cwun",
     "body": [
-      "componentWillUnmount() {${2:first} }"
+      "componentWillUnmount() { ${2:first} }"
     ],
     "description": "Invoked immediately before a component is unmounted from the DOM.",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
@@ -2119,6 +2504,7 @@
     "body": [
       "this.state.${2:first}"
     ],
+    "description": "Accesses component's state",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "bindThis": {
@@ -2136,6 +2522,7 @@
       " * ${2:first}",
       " */"
     ],
+    "description": "Creates a comment block",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "hocComponentWithRedux": {
@@ -2159,6 +2546,7 @@
       "export default WrapperComponent => connect(mapStateToProps, mapDispatchToProps)(${2:first}(WrapperComponent))",
       ""
     ],
+    "description": "Creates a higher-order component connected to Redux",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "hocComponent": {
@@ -2175,6 +2563,7 @@
       "}",
       ""
     ],
+    "description": "Creates a higher-order component",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "typeofSnippet": {
@@ -2182,12 +2571,14 @@
     "body": [
       "typeof ${2:first}"
     ],
+    "description": "typeof operator",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "createBrowserRouterSetup": {
     "prefix": "rtrsetup",
     "body": [
-      "import { createBrowserRouter, RouterProvider } from 'react-router-dom'",
+      "import { createBrowserRouter } from 'react-router'",
+      "import { RouterProvider } from 'react-router/dom'",
       "",
       "const router = createBrowserRouter([",
       "  {",
@@ -2209,12 +2600,13 @@
       "export default App"
     ],
     "description": "React Router v6.4+ createBrowserRouter setup",
-    "scope": "typescriptreact,javascriptreact"
+    "scope": "typescriptreact,javascriptreact",
+    "isFileTemplate": true
   },
   "routeWithLoaderAction": {
     "prefix": "rtrla",
     "body": [
-      "import { useLoaderData } from 'react-router-dom'",
+      "import { useLoaderData } from 'react-router'",
       "",
       "async function loader({ request, params }) {",
       "  ${2:first}",
@@ -2237,7 +2629,8 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "React Router v6.4+ JavaScript route with loader and action",
-    "scope": "javascriptreact"
+    "scope": "javascriptreact",
+    "isFileTemplate": true
   },
   "useClient": {
     "prefix": "usc",

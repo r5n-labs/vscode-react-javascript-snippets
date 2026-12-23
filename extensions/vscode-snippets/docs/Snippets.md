@@ -11,28 +11,38 @@ Component snippets use the current filename by default. Set `componentNameSource
 
 I.E. `tsrcc`
 
+- The snippets of [libraries](#libraries) appear after you add them to `libraries`.
+- The snippets under [tests](#tests) appear only in test files, such as `*.test.*`, `*.spec.*` or anything in `__tests__`, `tests` or `e2e`.
+- Snippets that make a whole file are also in **Snippets: Fill File with Snippet**.
+- React Router snippets import from `react-router`. For v6, set `reactRouterPackage` to `react-router-dom`.
+
 <br>
 
 ### React Hooks
 
-|                        Prefix | Method                                                             |
-| ----------------------------: | ------------------------------------------------------------------ |
-|            `useStateSnippet→` | `const [state, setState] = useState(initialValue)`                 |
-|           `useEffectSnippet→` | `useEffect` with cleanup function and dependency array             |
-|          `useContextSnippet→` | `const value = useContext(MyContext)`                              |
-|          `useReducerSnippet→` | `const [state, dispatch] = useReducer(reducer, initial, init)`     |
-|         `useCallbackSnippet→` | `useCallback` with dependency array                                |
-|             `useMemoSnippet→` | `useMemo` with dependency array                                    |
-|              `useRefSnippet→` | `const ref = useRef(initialValue)`                                 |
-| `useImperativeHandleSnippet→` | `useImperativeHandle` with ref and factory                         |
-|     `useLayoutEffectSnippet→` | `useLayoutEffect` with cleanup and dependency array                |
-|               `useIdSnippet→` | `const id = useId()` (React 18+)                                   |
-|       `useTransitionSnippet→` | `const [isPending, startTransition] = useTransition()` (React 18+) |
-|    `useDeferredValueSnippet→` | `const deferred = useDeferredValue(value)` (React 18+)             |
-|                 `useSnippet→` | `const value = use(resource)` (React 19+; Promises or Context)     |
-|      `useActionStateSnippet→` | `useActionState` async handler (React 19+)                         |
-|       `useFormStatusSnippet→` | `useFormStatus()` (React 19+, from `react-dom`)                    |
-|       `useOptimisticSnippet→` | `useOptimistic` with state and updater function (React 19+)        |
+|                         Prefix | Method                                                                   |
+| -----------------------------: | ------------------------------------------------------------------------ |
+|             `useStateSnippet→` | `const [state, setState] = useState(initialValue)`                       |
+|            `useEffectSnippet→` | `useEffect` with cleanup function and dependency array                   |
+|           `useContextSnippet→` | `const value = useContext(MyContext)`                                    |
+|           `useReducerSnippet→` | `const [state, dispatch] = useReducer(reducer, initial, init)`           |
+|          `useCallbackSnippet→` | `useCallback` with dependency array                                      |
+|              `useMemoSnippet→` | `useMemo` with dependency array                                          |
+|               `useRefSnippet→` | `const ref = useRef(initialValue)`                                       |
+|  `useImperativeHandleSnippet→` | `useImperativeHandle` with ref and factory                               |
+|      `useLayoutEffectSnippet→` | `useLayoutEffect` with cleanup and dependency array                      |
+|                `useIdSnippet→` | `const id = useId()` (React 18+)                                         |
+|        `useTransitionSnippet→` | `const [isPending, startTransition] = useTransition()` (React 18+)       |
+|     `useDeferredValueSnippet→` | `const deferred = useDeferredValue(value)` (React 18+)                   |
+|                  `useSnippet→` | `const value = use(resource)` (React 19+; Promises or Context)           |
+|       `useActionStateSnippet→` | `useActionState` async handler (React 19+)                               |
+|        `useFormStatusSnippet→` | `useFormStatus()` (React 19+, from `react-dom`)                          |
+|        `useOptimisticSnippet→` | `useOptimistic` with state and updater function (React 19+)              |
+|       `useEffectEventSnippet→` | `const onEvent = useEffectEvent((params) => { })` (React 19.2+)          |
+| `useSyncExternalStoreSnippet→` | `const value = useSyncExternalStore(subscribe, getSnapshot)` (React 18+) |
+|                        `tsus→` | `const [state, setState] = useState<Type>(initialValue)`                 |
+|                      `tsuref→` | `const ref = useRef<HTMLDivElement>(null)`                               |
+|                      `tsured→` | `State`, `Action` and a typed reducer for `useReducer`                   |
 
 ### Basic Methods
 
@@ -73,6 +83,7 @@ I.E. `tsrcc`
 | ----------: | ------------------------------------------------------------------------------ |
 |      `imr→` | `import React from 'react'`                                                    |
 |     `imrd→` | `import ReactDOM from 'react-dom'`                                             |
+|    `imrdc→` | `import { createRoot } from 'react-dom/client'`                                |
 |     `imrc→` | `import { Component } from 'react'`                                            |
 |    `imrcp→` | `import { Component } from 'react'` + `import PropTypes from 'prop-types'`     |
 |    `imrpc→` | `import { PureComponent } from 'react'`                                        |
@@ -82,16 +93,16 @@ I.E. `tsrcc`
 |     `imrs→` | `import { useState } from 'react'`                                             |
 |    `imrse→` | `import { useState, useEffect } from 'react'`                                  |
 |     `impt→` | `import PropTypes from 'prop-types'`                                           |
-|     `imrr→` | `import { BrowserRouter as Router, Route, NavLink} from 'react-router-dom'`    |
-|     `imbr→` | `import { BrowserRouter as Router} from 'react-router-dom'`                    |
-|    `imbrc→` | `import { Routes, Route, NavLink, Link } from 'react-router-dom'`              |
-|    `imbrl→` | `import { Link } from 'react-router-dom'`                                      |
-|   `imbrnl→` | `import { NavLink } from 'react-router-dom'`                                   |
-|    `imrrs→` | `import { Routes, Route } from 'react-router-dom'`                             |
+|     `imrr→` | `import { BrowserRouter as Router, Route, NavLink} from 'react-router'`        |
+|     `imbr→` | `import { BrowserRouter as Router} from 'react-router'`                        |
+|    `imbrc→` | `import { Routes, Route, NavLink, Link } from 'react-router'`                  |
+|    `imbrl→` | `import { Link } from 'react-router'`                                          |
+|   `imbrnl→` | `import { NavLink } from 'react-router'`                                       |
+|    `imrrs→` | `import { Routes, Route } from 'react-router'`                                 |
 |    `imcbr→` | `createBrowserRouter` and `RouterProvider` imports (React Router v6.4+)        |
-|    `imnav→` | `import { useNavigate } from 'react-router-dom'`                               |
-|    `impar→` | `import { useParams } from 'react-router-dom'`                                 |
-|     `imsp→` | `import { useSearchParams } from 'react-router-dom'`                           |
+|    `imnav→` | `import { useNavigate } from 'react-router'`                                   |
+|    `impar→` | `import { useParams } from 'react-router'`                                     |
+|     `imsp→` | `import { useSearchParams } from 'react-router'`                               |
 |     `imld→` | `useLoaderData` import (React Router v6.4+)                                    |
 |    `imfet→` | `useFetcher` import (React Router v6.4+)                                       |
 |    `redux→` | `import { connect } from 'react-redux'`                                        |
@@ -130,16 +141,19 @@ I.E. `tsrcc`
 
 ### Redux
 
-|       Prefix | Method                                                        |
-| -----------: | ------------------------------------------------------------- |
-|  `rxaction→` | `redux action template`                                       |
-|   `rxconst→` | `export const $2 = '$2'`                                      |
-| `rxreducer→` | `redux reducer template`                                      |
-|  `rxselect→` | `redux selector template`                                     |
-|   `rxslice→` | `redux slice template`                                        |
-|  `rxslicex→` | `redux slice with extraReducers (pending/fulfilled/rejected)` |
-|   `rxthunk→` | `redux createAsyncThunk template`                             |
-|     `rxapi→` | `RTK Query createApi`, endpoint, and generated query hook     |
+|       Prefix | Method                                                         |
+| -----------: | -------------------------------------------------------------- |
+|  `rxaction→` | `redux action template`                                        |
+|   `rxconst→` | `export const $2 = '$2'`                                       |
+| `rxreducer→` | `redux reducer template`                                       |
+|  `rxselect→` | memoised selector with `createSelector`                        |
+|   `rxslice→` | `redux slice template`                                         |
+|  `rxslicex→` | `redux slice with extraReducers (pending/fulfilled/rejected)`  |
+|   `rxthunk→` | `redux createAsyncThunk template`                              |
+|     `rxapi→` | `RTK Query createApi`, endpoint, and generated query hook      |
+| `tsrxslice→` | typed slice with a setter                                      |
+| `tsrxthunk→` | typed `createAsyncThunk`                                       |
+| `tsrxhooks→` | typed `useAppDispatch` and `useAppSelector` (React Redux 9.1+) |
 
 ### PropTypes
 
@@ -205,12 +219,79 @@ I.E. `tsrcc`
 | `usc→` | `'use client'` directive |
 | `uss→` | `'use server'` directive |
 
+### Modern React
+
+|      Prefix | Method                                                                 |
+| ----------: | ---------------------------------------------------------------------- |
+|    `rroot→` | Whole file that renders an app with `createRoot` (React 18+)           |
+|    `rlazy→` | `const Name = lazy(() => import('module'))`                            |
+|     `ract→` | `<Activity mode={isVisible ? 'visible' : 'hidden'}>` (React 19.2+)     |
+|      `rvt→` | `<ViewTransition>` (React 19.3+)                                       |
+|   `rafref→` | Arrow function component that takes `ref` as a prop (React 19+)        |
+| `tsrafref→` | `rafref` with the props of an element, such as `ComponentProps<'div'>` |
+|    `tsctx→` | Typed context with its provider and a hook that checks for it          |
+
 ### React Router v6.4+ Setup
 
 |      Prefix | Method                                                             |
 | ----------: | ------------------------------------------------------------------ |
 | `rtrsetup→` | Full `createBrowserRouter` setup with `RouterProvider` and routes  |
 |    `rtrla→` | Scoped JS/strict-TS route with loader, action, and `useLoaderData` |
+
+### Libraries
+
+These need the library in the `libraries` setting.
+
+#### `tanstack-query`
+
+|   Prefix | Method                               |
+| -------: | ------------------------------------ |
+|   `tqq→` | `useQuery`                           |
+|   `tqm→` | `useMutation` that refreshes a query |
+| `tqinf→` | `useInfiniteQuery`                   |
+|   `tqo→` | Reusable `queryOptions`              |
+|   `tqp→` | `QueryClientProvider` setup          |
+
+#### `zustand`
+
+|    Prefix | Method                                                       |
+| --------: | ------------------------------------------------------------ |
+|    `zus→` | Store with a value and its setter; typed in TypeScript files |
+| `zussel→` | Read one value from a store                                  |
+
+#### `zod`
+
+|   Prefix | Method                                     |
+| -------: | ------------------------------------------ |
+|  `zimp→` | `import { z } from 'zod'`                  |
+|  `zobj→` | Object schema                              |
+| `zobjt→` | Exported object schema with its type       |
+|  `zinf→` | `type Name = z.infer<typeof nameSchema>`   |
+|   `zsp→` | `safeParse` with a branch for invalid data |
+
+#### `vitest`
+
+|      Prefix | Method                                                |
+| ----------: | ----------------------------------------------------- |
+|    `viimp→` | `import { describe, expect, test, vi } from 'vitest'` |
+|   `vimock→` | Mock part of a module                                 |
+|     `vifn→` | `const name = vi.fn()`                                |
+|    `vispy→` | `const name = vi.spyOn(object, 'method')`             |
+| `vitimers→` | Fake timers in every test                             |
+|   `vieach→` | `test.each`                                           |
+
+#### `nextjs`
+
+For the App Router; the TypeScript files get typed versions.
+
+|      Prefix | Method                                         |
+| ----------: | ---------------------------------------------- |
+|   `nxpage→` | Page of a dynamic route (Next.js 15+)          |
+| `nxlayout→` | Layout                                         |
+|  `nxerror→` | Error page of a route (Next.js 16.3+)          |
+|   `nxmeta→` | Static `metadata`                              |
+|  `nxroute→` | Route handler of a dynamic route (Next.js 15+) |
+| `nxaction→` | Server action that refreshes a path            |
 
 ### React Components
 
@@ -630,6 +711,8 @@ export default FileName;
  */
 ```
 
+## Tests
+
 ### `desc`
 
 ```text
@@ -660,19 +743,20 @@ it('should $2', async () => { $3 })
 test('should $2', async () => { $3 })
 ```
 
+The four snippets below use [Testing Library](https://testing-library.com). In `user-card.test.tsx` they test `UserCard` from `./user-card`, and inside `__tests__` from `../user-card`.
+
 ### `stest`
 
 ```javascript
-import renderer from 'react-test-renderer';
+import { render } from '@testing-library/react';
 
 import { FileName } from '../FileName';
 
 describe('<FileName />', () => {
-  const defaultProps = {};
-  const wrapper = renderer.create(<FileName {...defaultProps} />);
+  test('renders', () => {
+    const { asFragment } = render(<FileName />);
 
-  test('render', () => {
-    expect(wrapper).toMatchSnapshot();
+    expect(asFragment()).toMatchSnapshot();
   });
 });
 ```
@@ -680,22 +764,21 @@ describe('<FileName />', () => {
 ### `srtest`
 
 ```javascript
-import renderer from 'react-test-renderer';
+import { render } from '@testing-library/react';
 import { Provider } from 'react-redux';
 
 import store from '~/store';
 import { FileName } from '../FileName';
 
 describe('<FileName />', () => {
-  const defaultProps = {};
-  const wrapper = renderer.create(
-    <Provider store={store}>
-      <FileName {...defaultProps} />
-    </Provider>,
-  );
+  test('renders', () => {
+    const { asFragment } = render(
+      <Provider store={store}>
+        <FileName />
+      </Provider>,
+    );
 
-  test('render', () => {
-    expect(wrapper).toMatchSnapshot();
+    expect(asFragment()).toMatchSnapshot();
   });
 });
 ```
@@ -703,18 +786,15 @@ describe('<FileName />', () => {
 ### `sntest`
 
 ```javascript
-import 'react-native';
-import renderer from 'react-test-renderer';
+import { render } from '@testing-library/react-native';
 
 import FileName from '../FileName';
 
 describe('<FileName />', () => {
-  const defaultProps = {};
+  test('renders', async () => {
+    const { toJSON } = await render(<FileName />);
 
-  const wrapper = renderer.create(<FileName {...defaultProps} />);
-
-  test('render', () => {
-    expect(wrapper).toMatchSnapshot();
+    expect(toJSON()).toMatchSnapshot();
   });
 });
 ```
@@ -722,26 +802,26 @@ describe('<FileName />', () => {
 ### `snrtest`
 
 ```javascript
-import 'react-native';
-import renderer from 'react-test-renderer';
+import { render } from '@testing-library/react-native';
 import { Provider } from 'react-redux';
 
 import store from '~/store';
 import FileName from '../FileName';
 
 describe('<FileName />', () => {
-  const defaultProps = {};
-  const wrapper = renderer.create(
-    <Provider store={store}>
-      <FileName {...defaultProps} />
-    </Provider>,
-  );
+  test('renders', async () => {
+    const { toJSON } = await render(
+      <Provider store={store}>
+        <FileName />
+      </Provider>,
+    );
 
-  test('render', () => {
-    expect(wrapper).toMatchSnapshot();
+    expect(toJSON()).toMatchSnapshot();
   });
 });
 ```
+
+## Higher-order components
 
 ### `hocredux`
 

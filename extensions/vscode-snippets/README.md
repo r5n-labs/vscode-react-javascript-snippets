@@ -37,14 +37,26 @@ Do you still have `dsznajder.es7-react-js-snippets`? See [how to move](#moving-f
 | `useEffectSnippet` | `useEffect` with a cleanup function and a dependency array |
 | `rxslice`          | Redux Toolkit slice                                        |
 | `imp`              | `import … from '…'`                                        |
+| `rroot`            | A file that renders your app with `createRoot`             |
 | `clg`              | `console.log()`                                            |
-| `desc`, `test`     | `describe` and `test` blocks                               |
+| `desc`, `test`     | `describe` and `test` blocks, in test files                |
+| `stest`            | A test of a component with Testing Library, in test files  |
 
-There are about 200 in total. See [the full list](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-snippets/docs/Snippets.md), or press `⇧⌘R` (macOS) or `Ctrl+Alt+R` (Linux and Windows) to search them by prefix or description.
+There are more than 200 in total. See [the full list](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-snippets/docs/Snippets.md), or press `⇧⌘R` (macOS) or `Ctrl+Alt+R` (Linux and Windows) to search them by prefix or description.
+
+To start an empty file, run **Snippets: Fill File with Snippet** from the Command Palette and pick a component, a slice or a test.
+
+### Next.js, TanStack Query, Vitest, Zod and Zustand
+
+These are off, so that they do not crowd your suggestions. Turn on the ones you use:
+
+```json
+"reactSnippets.settings.libraries": ["nextjs", "tanstack-query", "vitest", "zod", "zustand"]
+```
 
 ## Settings
 
-All settings start with `reactSnippets.settings.` and apply to every window. Reload VS Code when it asks you to after a change.
+All settings start with `reactSnippets.settings.` and apply to every window. VS Code reads snippets once per window, so it may ask you to reload after a change.
 
 | Setting                      | Default             | Meaning                                                                                                                       |
 | ---------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -55,6 +67,11 @@ All settings start with `reactSnippets.settings.` and apply to every window. Rel
 | `typescriptPropsNaming`      | `generic`           | Name the props type `Props` (`generic`) or after the component, such as `ButtonProps` (`component`).                          |
 | `componentNameSource`        | `filename`          | Name a component after its file. With `directoryForIndex`, an `index.*` file uses its folder: `Button/index.tsx` is `Button`. |
 | `componentWrapper`           | `fragment`          | Wrap the content of web components in a `fragment` or a `div`.                                                                |
+| `semicolons`                 | `false`             | End statements with semicolons.                                                                                               |
+| `quotes`                     | `single`            | Use `single` or `double` quotes.                                                                                              |
+| `reactRouterPackage`         | `react-router`      | Package of the React Router imports. Use `react-router-dom` for React Router v6.                                              |
+| `legacySnippets`             | `true`              | Include the snippets for class components, PropTypes and Redux `connect`.                                                     |
+| `libraries`                  | `[]`                | Add snippets for `nextjs`, `tanstack-query`, `vitest`, `zod` and `zustand`.                                                   |
 
 The default of `languageScopes` is `typescript,typescriptreact,javascript,javascriptreact`.
 
@@ -68,7 +85,7 @@ This extension continues `dsznajder.es7-react-js-snippets`, which gets no more u
 2. Uninstall `dsznajder.es7-react-js-snippets`. With both installed you see every snippet twice, and the old extension can keep the search command.
 3. Reload VS Code when it asks you to.
 
-Your `reactSnippets.settings.*` values in the User settings keep working. Values in a workspace no longer count, so move them to the User settings. `prettierEnabled` is gone; snippets no longer follow the Prettier configuration of a project.
+Your `reactSnippets.settings.*` values in the User settings keep working. Values in a workspace no longer count, so move them to the User settings. `prettierEnabled` is gone; use `semicolons` and `quotes` instead.
 
 ## Vim and Neovim
 

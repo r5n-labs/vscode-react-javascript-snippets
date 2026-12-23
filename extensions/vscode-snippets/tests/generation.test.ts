@@ -13,7 +13,9 @@ import {
 import { parseSnippet } from '@r5n/snippets/helpers/formatters';
 import { persistGeneratedSnippets } from '@r5n/snippets/helpers/persistGeneratedSnippets';
 import { replaceOrRemoveReactImport } from '@r5n/snippets/helpers/replaceOrRemoveReactImport';
+import { usesFileName } from '@r5n/snippets/helpers/snippetPlaceholders';
 import componentsSnippets from '@r5n/snippets/sourceSnippets/components';
+import { LEGACY_SNIPPETS } from '@r5n/snippets/sourceSnippets/legacySnippets';
 import reactNativeSnippets from '@r5n/snippets/sourceSnippets/reactNative';
 import typescriptSnippets from '@r5n/snippets/sourceSnippets/typescript';
 import {
@@ -26,8 +28,11 @@ import {
   DEFAULT_GENERATION_SETTINGS,
   Mappings,
   Placeholders,
+  SNIPPET_LIBRARIES,
   type GenerationSettings,
 } from '@r5n/snippets/types';
+
+import { findSnippetProbe } from '../src/helpers/snippetProbe';
 
 const generatedSnippetsPath = fileURLToPath(
   new URL('../src/snippets/generated.code-snippets', import.meta.url),
@@ -92,6 +97,11 @@ const parseManifestGenerationDefaults = (
   const typescriptPropsNaming = readDefault('typescriptPropsNaming');
   const componentNameSource = readDefault('componentNameSource');
   const componentWrapper = readDefault('componentWrapper');
+  const semicolons = readDefault('semicolons');
+  const quotes = readDefault('quotes');
+  const reactRouterPackage = readDefault('reactRouterPackage');
+  const legacySnippets = readDefault('legacySnippets');
+  const libraries = readDefault('libraries');
 
   if (
     typeof languageScopes !== 'string' ||
@@ -103,7 +113,13 @@ const parseManifestGenerationDefaults = (
       typescriptPropsNaming !== 'component') ||
     (componentNameSource !== 'filename' &&
       componentNameSource !== 'directoryForIndex') ||
-    (componentWrapper !== 'fragment' && componentWrapper !== 'div')
+    (componentWrapper !== 'fragment' && componentWrapper !== 'div') ||
+    typeof semicolons !== 'boolean' ||
+    (quotes !== 'single' && quotes !== 'double') ||
+    (reactRouterPackage !== 'react-router' &&
+      reactRouterPackage !== 'react-router-dom') ||
+    typeof legacySnippets !== 'boolean' ||
+    !Array.isArray(libraries)
   ) {
     throw new Error('Package generation defaults have invalid types');
   }
@@ -116,6 +132,11 @@ const parseManifestGenerationDefaults = (
     typescriptPropsNaming,
     componentNameSource,
     componentWrapper,
+    semicolons,
+    quotes,
+    reactRouterPackage,
+    legacySnippets,
+    libraries,
   };
 };
 
@@ -139,6 +160,13 @@ const parseGeneratedSnippets = (content: string): GeneratedSnippetCatalog =>
 const defaultSnippets = (): GeneratedSnippetCatalog =>
   parseGeneratedSnippets(buildSnippets(DEFAULT_GENERATION_SETTINGS));
 
+const buildWith = (
+  settings: Partial<GenerationSettings>,
+): GeneratedSnippetCatalog =>
+  parseGeneratedSnippets(
+    buildSnippets({ ...DEFAULT_GENERATION_SETTINGS, ...settings }),
+  );
+
 const requireSnippet = (
   snippets: GeneratedSnippetCatalog,
   key: string,
@@ -148,6 +176,18 @@ const requireSnippet = (
   return snippet;
 };
 
+// The editor turns `\\/` in a transform into `/` before it builds the regex.
+const transformPattern = (mapping: string, variable: string): RegExp => {
+  const pattern = mapping
+    .split(`${variable}/`)[1]
+    ?.match(/^((?:\\\/|[^/])+)\//)?.[1];
+  if (!pattern) throw new Error(`Expected a transform of ${variable}`);
+  return new RegExp(pattern.replaceAll('\\/', '/'));
+};
+
+const bodies = (catalog: GeneratedSnippetCatalog) =>
+  Object.entries(catalog).map(([key, { body }]) => ({ body, key }));
+
 describe('snippet compiler', () => {
   test('matches the tracked default artifact', async () => {
     const artifact = await readFile(generatedSnippetsPath, 'utf8');
@@ -155,14 +195,11 @@ describe('snippet compiler', () => {
     expect(buildSnippets(DEFAULT_GENERATION_SETTINGS)).toBe(artifact);
   });
 
-  test('documents exactly the generated artifact prefixes', async () => {
-    const [documentation, artifact] = await Promise.all([
-      readFile(snippetDocumentationPath, 'utf8'),
-      readFile(generatedSnippetsPath, 'utf8'),
-    ]);
+  test('documents exactly the prefixes of all snippets', async () => {
+    const documentation = await readFile(snippetDocumentationPath, 'utf8');
     const generatedPrefixes = [
       ...new Set(
-        Object.values(parseGeneratedSnippets(artifact)).map(
+        Object.values(buildWith({ libraries: SNIPPET_LIBRARIES })).map(
           ({ prefix }) => prefix,
         ),
       ),
@@ -301,7 +338,6 @@ describe('snippet compiler', () => {
         typescriptPropsNaming: 'component',
       }),
     );
-    const fileName = '${1:${TM_FILENAME_BASE}}';
 
     expect(legacyReact.typescriptReactClassComponent).toBeUndefined();
     expect(
@@ -352,9 +388,6 @@ describe('snippet compiler', () => {
       requireSnippet(directoryNamedComponents, 'reactNativeFunctionalComponent')
         .body,
     ).toContain(`export default function ${directoryNameForIndex}() {`);
-    expect(
-      requireSnippet(directoryNamedComponents, 'setupReactNativeTest').body,
-    ).toContain(`import ${fileName} from '../${fileName}'`);
   });
 
   test('applies directory-derived names to every component scaffold', () => {
@@ -369,9 +402,6 @@ describe('snippet compiler', () => {
     );
 
     expect(namedComponentSources).toHaveLength(41);
-    for (const snippet of componentSnippetSources) {
-      expect(snippet.body.join('\n')).not.toContain(Placeholders.FileName);
-    }
     for (const snippet of namedComponentSources) {
       expect(requireSnippet(snippets, snippet.key).body.join('\n')).toContain(
         directoryNameForIndex,
@@ -382,11 +412,6 @@ describe('snippet compiler', () => {
   test('derives valid identifiers from filenames of any casing', () => {
     const snippets = defaultSnippets();
 
-    for (const snippet of componentSnippetSources) {
-      expect(
-        requireSnippet(snippets, snippet.key).body.join('\n'),
-      ).not.toContain(Mappings.FileName);
-    }
     expect(requireSnippet(snippets, 'routeWithLoaderAction').body).toContain(
       `function ${componentName}() {`,
     );
@@ -397,7 +422,7 @@ describe('snippet compiler', () => {
       requireSnippet(snippets, 'reduxSliceWithExtraReducers').body,
     ).toContain(`const ${Mappings.SliceFileName} = createSlice({`);
     expect(requireSnippet(snippets, 'setupReactTest').body).toContain(
-      `import { ${Mappings.FileName} } from '../${Mappings.FileName}'`,
+      `import { ${Mappings.TestedComponentName} } from '${Mappings.TestedComponentPath}'`,
     );
   });
 
@@ -502,6 +527,182 @@ describe('snippet compiler', () => {
       '',
       'const value = useState()',
     ]);
+  });
+});
+
+describe('file names', () => {
+  test('names an index file after its folder on every platform', () => {
+    const pattern = transformPattern(
+      Mappings.ComponentDirectoryNameForIndex,
+      'TM_FILEPATH',
+    );
+
+    expect(pattern.exec('/app/button-group/index.tsx')?.[1]).toBe(
+      'button-group',
+    );
+    expect(pattern.exec('C:\\app\\button-group\\index.tsx')?.[1]).toBe(
+      'button-group',
+    );
+    expect(pattern.exec('C:\\app\\button.tsx')?.[2]).toBe('button');
+  });
+
+  test('imports the tested component without the suffix of the test', () => {
+    const name = transformPattern(
+      Mappings.TestedComponentName,
+      'TM_FILENAME_BASE',
+    );
+    const path = transformPattern(Mappings.TestedComponentPath, 'TM_FILEPATH');
+
+    expect(name.exec('user-card.test')?.[1]).toBe('user-card');
+    expect(name.exec('UserCard.spec')?.[1]).toBe('UserCard');
+    expect(name.exec('UserCard')?.[1]).toBe('UserCard');
+    expect(path.exec('/app/user-card.test.tsx')?.slice(1)).toEqual([
+      undefined,
+      'user-card',
+    ]);
+    for (const separator of ['/', '\\']) {
+      const file = ['app', '__tests__', 'user-card.test.tsx'].join(separator);
+      expect(path.exec(file)?.slice(1)).toEqual([
+        `${separator}__tests__${separator}`,
+        'user-card',
+      ]);
+    }
+  });
+});
+
+describe('snippet choice and code style', () => {
+  const everything = { libraries: SNIPPET_LIBRARIES };
+
+  test('describes every snippet for the search', () => {
+    const undescribed = Object.entries(buildWith(everything)).filter(
+      ([, { description }]) => !description,
+    );
+
+    expect(undescribed).toEqual([]);
+  });
+
+  test('changes only line ends when semicolons are on', () => {
+    const withSemicolons = buildWith({ ...everything, semicolons: true });
+    const without = buildWith(everything);
+
+    expect(
+      bodies(withSemicolons).map(({ body, key }) => ({
+        body: body.map((line) => line.replace(/;$/, '')),
+        key,
+      })),
+    ).toEqual(bodies(without));
+    expect(requireSnippet(withSemicolons, 'reactFunctionalComponent').body)
+      .toMatchInlineSnapshot(`
+        [
+          "export default function \${1:\${TM_FILENAME_BASE/(.*)/\${1:/pascalcase}/}}() {",
+          "  return (",
+          "    <>\${2:first}</>",
+          "  );",
+          "}",
+          "",
+        ]
+      `);
+  });
+
+  test('uses only one kind of quotes', () => {
+    const lines = Object.values(
+      buildWith({ ...everything, quotes: 'double' }),
+    ).flatMap(({ body }) => body);
+
+    expect(lines.filter((line) => line.includes("'"))).toEqual([]);
+    expect(lines).toContain('import React from "react"');
+  });
+
+  test('imports React Router from the package of the selected version', () => {
+    const current = buildWith({});
+    const versionSix = buildWith({ reactRouterPackage: 'react-router-dom' });
+
+    expect(requireSnippet(current, 'importCreateBrowserRouter').body).toEqual([
+      "import { createBrowserRouter } from 'react-router'",
+      "import { RouterProvider } from 'react-router/dom'",
+    ]);
+    expect(
+      requireSnippet(versionSix, 'importCreateBrowserRouter').body,
+    ).toEqual([
+      "import { createBrowserRouter, RouterProvider } from 'react-router-dom'",
+    ]);
+    expect(JSON.stringify(current)).not.toContain('react-router-dom');
+    expect(JSON.stringify(versionSix)).not.toMatch(/'react-router(?:\/dom)?'/);
+  });
+
+  test('adds libraries on request and reports unknown ones', () => {
+    const warnings: string[] = [];
+    const build = (settings: Partial<GenerationSettings>) =>
+      parseGeneratedSnippets(
+        buildSnippets(
+          { ...DEFAULT_GENERATION_SETTINGS, ...settings },
+          (warning) => warnings.push(warning),
+        ),
+      );
+
+    expect(build({}).zodObject).toBeUndefined();
+    const zod = build({ libraries: ['zod', 'zod', 'jquery'] });
+    expect(requireSnippet(zod, 'zodInfer').scope).toBe(
+      'typescript,typescriptreact',
+    );
+    expect(zod.zustandStore).toBeUndefined();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('jquery');
+    expect(
+      build({ libraries: ['zod'], typescript: false }).zodInfer,
+    ).toBeUndefined();
+  });
+
+  test('leaves out legacy snippets on request', () => {
+    const modern = buildWith({ ...everything, legacySnippets: false });
+    const legacyCode = Object.values(modern).filter(({ body }) =>
+      /PropTypes|connect\(|extends (?:Pure)?Component|this\.(?:props|state|setState)/.test(
+        body.join('\n'),
+      ),
+    );
+    const all = buildWith(everything);
+
+    expect(legacyCode).toEqual([]);
+    expect([...LEGACY_SNIPPETS].filter((key) => !all[key])).toEqual([]);
+    expect(modern.reactArrowFunctionExportComponent).toBeDefined();
+  });
+
+  test('offers test snippets in test files and components as templates', () => {
+    const snippets = defaultSnippets();
+
+    expect(requireSnippet(snippets, 'testBlock').include).toContain(
+      '*[._-]{test,tests,spec,specs,cy,e2e}.*',
+    );
+    expect(requireSnippet(snippets, 'reactRootTypescript').isFileTemplate).toBe(
+      true,
+    );
+    for (const { body, key } of componentSnippetSources) {
+      expect(requireSnippet(snippets, key).isFileTemplate ?? false).toBe(
+        usesFileName(body),
+      );
+    }
+  });
+});
+
+describe('reload check', () => {
+  test('finds a snippet that tells two generated files apart', () => {
+    const fragment = buildWith({});
+    const div = buildWith({ componentWrapper: 'div' });
+    const probe = findSnippetProbe(fragment, div);
+
+    expect(probe?.expected).toBe(true);
+    expect(probe?.body).toContain('<div>');
+    expect(findSnippetProbe(fragment, fragment)).toBeUndefined();
+  });
+
+  test('looks for a missing snippet when the new file only has fewer', () => {
+    const probe = findSnippetProbe(
+      buildWith({}),
+      buildWith({ languageScopes: 'javascript' }),
+    );
+
+    expect(probe?.expected).toBe(false);
+    expect(probe?.languageId).not.toBe('javascript');
   });
 });
 

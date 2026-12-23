@@ -18,7 +18,8 @@ export type ReduxSnippet = SnippetMapping<ReduxMapping>;
 const importReduxConnect: ReduxSnippet = {
   key: 'importReduxConnect',
   prefix: 'redux',
-  body: ["import { connect } from 'react-redux'"],
+  body: ["import { connect } from 'react-redux';"],
+  description: 'Imports connect from React Redux',
 };
 
 const reduxAction: ReduxSnippet = {
@@ -28,79 +29,85 @@ const reduxAction: ReduxSnippet = {
     `export const ${Placeholders.FirstTab} = (payload) => ({`,
     `  type: ${Placeholders.SecondTab},`,
     '  payload',
-    '})',
+    '});',
     '',
   ],
+  description: 'Creates a Redux action creator',
 };
 
 const reduxConst: ReduxSnippet = {
   key: 'reduxConst',
   prefix: 'rxconst',
-  body: [`export const ${Placeholders.FirstTab} = '${Placeholders.FirstTab}'`],
+  body: [`export const ${Placeholders.FirstTab} = '${Placeholders.FirstTab}';`],
+  description: 'Creates a constant for a Redux action type',
 };
 
 const reduxReducer: ReduxSnippet = {
   key: 'reduxReducer',
   prefix: 'rxreducer',
   body: [
-    'const initialState = {}',
+    'const initialState = {};',
     '',
     'export default (state = initialState, { type, payload }) => {',
     '  switch (type) {',
     '',
     `  case ${Placeholders.FirstTab}:`,
-    '    return { ...state, ...payload }',
+    '    return { ...state, ...payload };',
     '',
     '  default:',
-    '    return state',
+    '    return state;',
     '  }',
-    '}',
+    '};',
     '',
   ],
+  description: 'Creates a Redux reducer',
 };
 
 const reduxSelector: ReduxSnippet = {
   key: 'reduxSelector',
   prefix: 'rxselect',
   body: [
-    "import { createSelector } from 'reselect'",
+    "import { createSelector } from 'reselect';",
     '',
-    `export const ${Placeholders.FirstTab} = state => state.${Placeholders.SecondTab}`,
+    `export const ${Placeholders.FirstTab} = createSelector(`,
+    `  [(state) => state.${Placeholders.SecondTab}],`,
+    `  (${Placeholders.SecondTab}) => ${Placeholders.ThirdTab},`,
+    ');',
   ],
+  description: 'Creates a memoised selector with Reselect',
 };
 
 const reduxSlice: ReduxSnippet = {
   key: 'reduxSlice',
   prefix: 'rxslice',
   body: [
-    "import { createSlice } from '@reduxjs/toolkit'",
+    "import { createSlice } from '@reduxjs/toolkit';",
     '',
-    'const initialState = {',
-    '',
-    '}',
+    'const initialState = {};',
     '',
     `const ${Placeholders.SliceName} = createSlice({`,
-    `  name: ${Placeholders.SecondTab},`,
+    `  name: '${Placeholders.SecondTab}',`,
     '  initialState,',
-    '  reducers: {}',
+    '  reducers: {},',
     '});',
     '',
-    `export const {} = ${Placeholders.SliceName}.actions`,
+    `export const {} = ${Placeholders.SliceName}.actions;`,
     '',
-    `export default ${Placeholders.SliceName}.reducer`,
+    `export default ${Placeholders.SliceName}.reducer;`,
   ],
+  description: 'Creates a Redux Toolkit slice',
 };
 
 const reduxSliceWithExtraReducers: ReduxSnippet = {
   key: 'reduxSliceWithExtraReducers',
   prefix: 'rxslicex',
   body: [
-    "import { createSlice } from '@reduxjs/toolkit'",
+    "import { createSlice } from '@reduxjs/toolkit';",
     '',
     'const initialState = {',
     `  ${Placeholders.FirstTab},`,
     "  status: 'idle',",
-    '}',
+    '};',
     '',
     `const ${Placeholders.SliceName} = createSlice({`,
     `  name: '${Placeholders.SecondTab}',`,
@@ -109,40 +116,42 @@ const reduxSliceWithExtraReducers: ReduxSnippet = {
     '  extraReducers: (builder) => {',
     '    builder',
     `      .addCase(${Placeholders.ThirdTab}.pending, (state) => {`,
-    "        state.status = 'loading'",
+    "        state.status = 'loading';",
     '      })',
     `      .addCase(${Placeholders.ThirdTab}.fulfilled, (state, action) => {`,
-    "        state.status = 'succeeded'",
+    "        state.status = 'succeeded';",
     '      })',
     `      .addCase(${Placeholders.ThirdTab}.rejected, (state) => {`,
-    "        state.status = 'failed'",
-    '      })',
+    "        state.status = 'failed';",
+    '      });',
     '  },',
-    '})',
+    '});',
     '',
-    `export const {} = ${Placeholders.SliceName}.actions`,
+    `export const {} = ${Placeholders.SliceName}.actions;`,
     '',
-    `export default ${Placeholders.SliceName}.reducer`,
+    `export default ${Placeholders.SliceName}.reducer;`,
   ],
+  description: 'Creates a Redux Toolkit slice that handles an async thunk',
 };
 
 const reduxAsyncThunk: ReduxSnippet = {
   key: 'reduxAsyncThunk',
   prefix: 'rxthunk',
   body: [
-    "import { createAsyncThunk } from '@reduxjs/toolkit'",
+    "import { createAsyncThunk } from '@reduxjs/toolkit';",
     '',
     `export const ${Placeholders.FirstTab} = createAsyncThunk('${Placeholders.SecondTab}', async () => {`,
     `  ${Placeholders.ThirdTab}`,
-    '})',
+    '});',
   ],
+  description: 'Creates an async thunk with Redux Toolkit',
 };
 
 const reduxApi: ReduxSnippet = {
   key: 'reduxApi',
   prefix: 'rxapi',
   body: [
-    "import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react'",
+    "import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';",
     '',
     `export const ${Placeholders.FirstTab}Api = createApi({`,
     `  reducerPath: '${Placeholders.FirstTab}Api',`,
@@ -152,20 +161,22 @@ const reduxApi: ReduxSnippet = {
     "      query: () => '/',",
     '    }),',
     '  }),',
-    '})',
+    '});',
     '',
-    `export const { use${Placeholders.FourthTabCapitalize}Query } = ${Placeholders.FirstTab}Api`,
+    `export const { use${Placeholders.FourthTabCapitalize}Query } = ${Placeholders.FirstTab}Api;`,
   ],
+  description: 'Creates an RTK Query API with an endpoint and its hook',
 };
 
 const mappingToProps: ReduxSnippet = {
   key: 'mappingToProps',
   prefix: 'reduxmap',
   body: [
-    'const mapStateToProps = (state) => ({})',
+    'const mapStateToProps = (state) => ({});',
     '',
-    'const mapDispatchToProps = {}',
+    'const mapDispatchToProps = {};',
   ],
+  description: 'Creates mapStateToProps and mapDispatchToProps',
 };
 
 export default [

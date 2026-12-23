@@ -32,9 +32,10 @@ type TypescriptMappings = {
 export type TypescriptSnippet = SnippetMapping<TypescriptMappings>;
 
 const exportType: TypescriptSnippet = {
-  body: [`export type ${Placeholders.FirstTab} = {${Placeholders.SecondTab}}`],
+  body: [`export type ${Placeholders.FirstTab} = {${Placeholders.SecondTab}};`],
   key: 'exportType',
   prefix: 'exptp',
+  description: 'Exports a type alias',
 };
 
 const exportInterface: TypescriptSnippet = {
@@ -43,6 +44,7 @@ const exportInterface: TypescriptSnippet = {
   body: [
     `export interface ${Placeholders.FirstTab} {${Placeholders.SecondTab}}`,
   ],
+  description: 'Exports an interface',
 };
 
 const typescriptReactClassComponent: TypescriptSnippet = {
@@ -55,7 +57,7 @@ const typescriptReactClassComponent: TypescriptSnippet = {
     '',
     ...propsStateInterface,
     `export default class ${Placeholders.ComponentName} extends Component<${Placeholders.ComponentProps}, State> {`,
-    '  state = {}',
+    '  state = {};',
     '',
     ...innerComponentReturn,
     '}',
@@ -70,7 +72,7 @@ const typescriptReactClassExportComponent: TypescriptSnippet = {
     '',
     ...propsStateInterface,
     `class ${Placeholders.ComponentName} extends Component<${Placeholders.ComponentProps}, State> {`,
-    '  state = {}',
+    '  state = {};',
     '',
     ...innerComponentReturn,
     '}',
@@ -120,7 +122,7 @@ const typescriptReactArrowFunctionExportComponent: TypescriptSnippet = {
     ...propsTypeInterface,
     `const ${Placeholders.ComponentName} = (props: ${Placeholders.ComponentProps}) => {`,
     ...innerComponent,
-    '}',
+    '};',
     ...exportDefault,
   ],
   description:
@@ -136,7 +138,7 @@ const typescriptReactArrowFunctionComponent: TypescriptSnippet = {
     ...propsTypeInterface,
     `export const ${Placeholders.ComponentName} = (props: ${Placeholders.ComponentProps}) => {`,
     ...innerComponent,
-    '}',
+    '};',
   ],
   description:
     'Creates a React Arrow Function Component with ES7 module system and TypeScript interface',
@@ -177,12 +179,12 @@ const typescriptReactClassComponentRedux: TypescriptSnippet = {
   key: 'typescriptReactClassComponentRedux',
   prefix: 'tsrcredux',
   body: [
-    "import { connect } from 'react-redux'",
+    "import { connect } from 'react-redux';",
     ...reactComponent,
     '',
     ...propsStateInterface,
     `export class ${Placeholders.ComponentName} extends Component<${Placeholders.ComponentProps}, State> {`,
-    '  state = {}',
+    '  state = {};',
     '',
     ...innerComponentReturn,
     '}',
@@ -196,7 +198,7 @@ const typescriptReactNativeArrowFunctionComponent: TypescriptSnippet = {
   key: 'typescriptReactNativeArrowFunctionComponent',
   prefix: 'tsrnf',
   body: [
-    "import { View, Text } from 'react-native'",
+    "import { View, Text } from 'react-native';",
     ...react,
     '',
     ...propsTypeInterface,
@@ -205,8 +207,8 @@ const typescriptReactNativeArrowFunctionComponent: TypescriptSnippet = {
     '    <View>',
     `      <Text>${Placeholders.FirstTab}</Text>`,
     '    </View>',
-    '  )',
-    '}',
+    '  );',
+    '};',
     ...exportDefault,
   ],
   description:
@@ -218,7 +220,7 @@ const typescriptReactNativeArrowFunctionComponentWithStyles: TypescriptSnippet =
     key: 'typescriptReactNativeArrowFunctionComponentWithStyles',
     prefix: 'tsrnfs',
     body: [
-      "import { StyleSheet, Text, View } from 'react-native'",
+      "import { StyleSheet, Text, View } from 'react-native';",
       ...react,
       '',
       ...propsTypeInterface,
@@ -227,11 +229,11 @@ const typescriptReactNativeArrowFunctionComponentWithStyles: TypescriptSnippet =
       '    <View>',
       `      <Text>${Placeholders.FirstTab}</Text>`,
       '    </View>',
-      '  )',
-      '}',
+      '  );',
+      '};',
       ...exportDefault,
       '',
-      'const styles = StyleSheet.create({})',
+      'const styles = StyleSheet.create({});',
     ],
     description:
       'Creates a React Native Arrow Function Component with ES7 module system, TypeScript interface and StyleSheet',
@@ -242,28 +244,28 @@ const routeWithLoaderActionTypescript: TypescriptSnippet = {
   prefix: 'rtrla',
   scope: 'typescriptreact',
   body: [
-    "import { useLoaderData } from 'react-router-dom'",
-    "import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router-dom'",
+    "import { useLoaderData } from 'react-router';",
+    "import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';",
     '',
     'async function loader({ request, params }: LoaderFunctionArgs) {',
     `  ${Placeholders.FirstTab}`,
     '}',
     '',
     'async function action({ request, params }: ActionFunctionArgs) {',
-    '  const formData = await request.formData()',
+    '  const formData = await request.formData();',
     `  ${Placeholders.SecondTab}`,
     '}',
     '',
     `function ${Placeholders.ComponentName}() {`,
-    '  const data = useLoaderData()',
+    '  const data = useLoaderData();',
     '',
     '  return (',
     `    <>${Placeholders.ThirdTab}</>`,
-    '  )',
+    '  );',
     '}',
     '',
-    'export { loader, action }',
-    `export default ${Placeholders.ComponentName}`,
+    'export { loader, action };',
+    `export default ${Placeholders.ComponentName};`,
   ],
   description: 'React Router v6.4+ TypeScript route with loader and action',
 };

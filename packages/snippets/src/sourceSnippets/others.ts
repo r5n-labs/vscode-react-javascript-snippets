@@ -52,30 +52,33 @@ export type OthersSnippet = SnippetMapping<OthersMapping>;
 const exportDefault: OthersSnippet = {
   key: 'exportDefault',
   prefix: 'exp',
-  body: [`export default ${Placeholders.FirstTab}`],
+  body: [`export default ${Placeholders.FirstTab};`],
+  description: 'Exports a default value',
 };
 
 const exportDestructing: OthersSnippet = {
   key: 'exportDestructing',
   prefix: 'exd',
   body: [
-    `export { ${Placeholders.SecondTab} } from '${Placeholders.FirstTab}'`,
+    `export { ${Placeholders.SecondTab} } from '${Placeholders.FirstTab}';`,
   ],
+  description: 'Exports a named export of another module',
 };
 
 const exportAs: OthersSnippet = {
   key: 'exportAs',
   prefix: 'exa',
   body: [
-    `export { ${Placeholders.SecondTab} as ${Placeholders.ThirdTab} } from '${Placeholders.FirstTab}'`,
+    `export { ${Placeholders.SecondTab} as ${Placeholders.ThirdTab} } from '${Placeholders.FirstTab}';`,
   ],
+  description: 'Exports a named export of another module under another name',
 };
 
 const exportNamedFunction: OthersSnippet = {
   key: 'exportNamedFunction',
   prefix: 'enf',
   body: [
-    `export const ${Placeholders.FirstTab} = (${Placeholders.SecondTab}) => {${Placeholders.ThirdTab}}`,
+    `export const ${Placeholders.FirstTab} = (${Placeholders.SecondTab}) => {${Placeholders.ThirdTab}};`,
   ],
   description: 'Export named function',
 };
@@ -84,7 +87,7 @@ const exportDefaultFunction: OthersSnippet = {
   key: 'exportDefaultFunction',
   prefix: 'edf',
   body: [
-    `export default (${Placeholders.FirstTab}) => {${Placeholders.SecondTab}}`,
+    `export default (${Placeholders.FirstTab}) => {${Placeholders.SecondTab}};`,
   ],
   description: 'Export default function',
 };
@@ -102,7 +105,7 @@ const method: OthersSnippet = {
   key: 'method',
   prefix: 'met',
   body: [
-    `${Placeholders.FirstTab} = (${Placeholders.SecondTab}) => {${Placeholders.ThirdTab}}`,
+    `${Placeholders.FirstTab} = (${Placeholders.SecondTab}) => {${Placeholders.ThirdTab}};`,
   ],
   description: 'Creates a method inside a class',
 };
@@ -112,7 +115,7 @@ const propertyGet: OthersSnippet = {
   prefix: 'pge',
   body: [
     `get ${Placeholders.FirstTab}() {`,
-    `  return this.${Placeholders.SecondTab}`,
+    `  return this.${Placeholders.SecondTab};`,
     '}',
   ],
   description: 'Creates a getter property inside a class',
@@ -131,7 +134,7 @@ const forEach: OthersSnippet = {
   key: 'forEach',
   prefix: 'fre',
   body: [
-    `${Placeholders.FirstTab}.forEach(${Placeholders.SecondTab} => {${Placeholders.ThirdTab}})`,
+    `${Placeholders.FirstTab}.forEach(${Placeholders.SecondTab} => {${Placeholders.ThirdTab}});`,
   ],
   description: 'Creates a forEach statement',
 };
@@ -165,7 +168,7 @@ const namedFunction: OthersSnippet = {
   key: 'namedFunction',
   prefix: 'nfn',
   body: [
-    `const ${Placeholders.FirstTab} = (${Placeholders.SecondTab}) => { ${Placeholders.ThirdTab} }`,
+    `const ${Placeholders.FirstTab} = (${Placeholders.SecondTab}) => { ${Placeholders.ThirdTab} };`,
   ],
   description: 'Creates a named function',
 };
@@ -173,14 +176,14 @@ const namedFunction: OthersSnippet = {
 const destructingObject: OthersSnippet = {
   key: 'destructingObject',
   prefix: 'dob',
-  body: [`const {${Placeholders.SecondTab}} = ${Placeholders.FirstTab}`],
+  body: [`const {${Placeholders.SecondTab}} = ${Placeholders.FirstTab};`],
   description: 'Creates and assigns a local variable using object destructing',
 };
 
 const destructingArray: OthersSnippet = {
   key: 'destructingArray',
   prefix: 'dar',
-  body: [`const [${Placeholders.SecondTab}] = ${Placeholders.FirstTab}`],
+  body: [`const [${Placeholders.SecondTab}] = ${Placeholders.FirstTab};`],
   description: 'Creates and assigns a local variable using array destructing',
 };
 
@@ -188,7 +191,7 @@ const setInterval: OthersSnippet = {
   key: 'setInterval',
   prefix: 'sti',
   body: [
-    `setInterval(() => { ${Placeholders.FirstTab} }, ${Placeholders.SecondTab})`,
+    `setInterval(() => { ${Placeholders.FirstTab} }, ${Placeholders.SecondTab});`,
   ],
   description: 'Executes the given function at specified intervals',
 };
@@ -197,7 +200,7 @@ const setTimeOut: OthersSnippet = {
   key: 'setTimeOut',
   prefix: 'sto',
   body: [
-    `setTimeout(() => { ${Placeholders.FirstTab} }, ${Placeholders.SecondTab})`,
+    `setTimeout(() => { ${Placeholders.FirstTab} }, ${Placeholders.SecondTab});`,
   ],
   description: 'Executes the given function after the specified delay',
 };
@@ -206,7 +209,7 @@ const promise: OthersSnippet = {
   key: 'promise',
   prefix: 'prom',
   body: [
-    `return new Promise((resolve, reject) => { ${Placeholders.FirstTab} })`,
+    `return new Promise((resolve, reject) => { ${Placeholders.FirstTab} });`,
   ],
   description: 'Creates and returns a new Promise in the standard ES7 syntax',
 };
@@ -214,14 +217,14 @@ const promise: OthersSnippet = {
 const destructProps: OthersSnippet = {
   key: 'destructProps',
   prefix: 'cp',
-  body: [`const { ${Placeholders.FirstTab} } = this.props`],
+  body: [`const { ${Placeholders.FirstTab} } = this.props;`],
   description: 'Creates and assigns a local variable using props destructing',
 };
 
 const destructState: OthersSnippet = {
   key: 'destructState',
   prefix: 'cs',
-  body: [`const { ${Placeholders.FirstTab} } = this.state`],
+  body: [`const { ${Placeholders.FirstTab} } = this.state;`],
   description: 'Creates and assigns a local variable using state destructing',
 };
 
@@ -230,11 +233,11 @@ const classConstructor: OthersSnippet = {
   prefix: 'rconst',
   body: [
     'constructor(props) {',
-    '  super(props)',
+    '  super(props);',
     '',
     '  this.state = {',
     `     ${Placeholders.FirstTab}`,
-    '  }',
+    '  };',
     '}',
   ],
   description: 'Adds a class constructor with props and state initialization',
@@ -243,7 +246,7 @@ const classConstructor: OthersSnippet = {
 const emptyState: OthersSnippet = {
   key: 'emptyState',
   prefix: 'est',
-  body: [`state = { ${Placeholders.FirstTab} }`],
+  body: [`state = { ${Placeholders.FirstTab} };`],
   description: 'Creates an empty state class field',
 };
 
@@ -269,7 +272,7 @@ const componentDidUpdate: OthersSnippet = {
   key: 'componentDidUpdate',
   prefix: 'cdup',
   body: [
-    `componentDidUpdate(prevProps, prevState) { ${Placeholders.FirstTab}} `,
+    `componentDidUpdate(prevProps, prevState) { ${Placeholders.FirstTab} }`,
   ],
   description:
     "Invoked immediately after the component's updates are flushed to the DOM.",
@@ -278,7 +281,7 @@ const componentDidUpdate: OthersSnippet = {
 const componentWillUnmount: OthersSnippet = {
   key: 'componentWillUnmount',
   prefix: 'cwun',
-  body: [`componentWillUnmount() {${Placeholders.FirstTab} }`],
+  body: [`componentWillUnmount() { ${Placeholders.FirstTab} }`],
   description:
     'Invoked immediately before a component is unmounted from the DOM.',
 };
@@ -297,7 +300,7 @@ const getSnapshotBeforeUpdate: OthersSnippet = {
   key: 'getSnapshotBeforeUpdate',
   prefix: 'gsbu',
   body: [
-    `getSnapshotBeforeUpdate = (prevProps, prevState) => {${Placeholders.FirstTab}}`,
+    `getSnapshotBeforeUpdate = (prevProps, prevState) => {${Placeholders.FirstTab}};`,
   ],
   description:
     'Called right before mutations are made (e.g. before the DOM is updated)',
@@ -306,21 +309,21 @@ const getSnapshotBeforeUpdate: OthersSnippet = {
 const createContext: OthersSnippet = {
   key: 'createContext',
   prefix: 'rcontext',
-  body: [`const ${Placeholders.FirstTab} = React.createContext()`],
+  body: [`const ${Placeholders.FirstTab} = React.createContext();`],
   description: 'Create React context',
 };
 
 const createRef: OthersSnippet = {
   key: 'createRef',
   prefix: 'cref',
-  body: [`this.${Placeholders.FirstTab}Ref = React.createRef()`],
+  body: [`this.${Placeholders.FirstTab}Ref = React.createRef();`],
   description: 'Create ref statement used inside constructor',
 };
 
 const componentSetStateObject: OthersSnippet = {
   key: 'componentSetStateObject',
   prefix: 'sst',
-  body: [`this.setState({${Placeholders.FirstTab}})`],
+  body: [`this.setState({${Placeholders.FirstTab}});`],
   description: 'Performs a shallow merge of nextState into current state',
 };
 
@@ -328,7 +331,7 @@ const componentSetStateFunc: OthersSnippet = {
   key: 'componentSetStateFunc',
   prefix: 'ssf',
   body: [
-    `this.setState((state, props) => { return { ${Placeholders.FirstTab} }})`,
+    `this.setState((state, props) => { return { ${Placeholders.FirstTab} }});`,
   ],
   description: 'Performs a shallow merge of nextState into current state',
 };
@@ -344,13 +347,14 @@ const componentState: OthersSnippet = {
   key: 'componentState',
   prefix: 'state',
   body: [`this.state.${Placeholders.FirstTab}`],
+  description: "Accesses component's state",
 };
 
 const bindThis: OthersSnippet = {
   key: 'bindThis',
   prefix: 'bnd',
   body: [
-    `this.${Placeholders.FirstTab} = this.${Placeholders.FirstTab}.bind(this)`,
+    `this.${Placeholders.FirstTab} = this.${Placeholders.FirstTab}.bind(this);`,
   ],
   description: 'Binds this to a method',
 };
@@ -359,62 +363,67 @@ const commentBigBlock: OthersSnippet = {
   key: 'commentBigBlock',
   prefix: 'cmmb',
   body: ['/**', ` * ${Placeholders.FirstTab}`, ' */'],
+  description: 'Creates a comment block',
 };
 
 const hocComponentWithRedux: OthersSnippet = {
   key: 'hocComponentWithRedux',
   prefix: 'hocredux',
   body: [
-    "import React from 'react'",
-    "import { connect } from 'react-redux'",
-    "import PropTypes from 'prop-types'",
+    "import React from 'react';",
+    "import { connect } from 'react-redux';",
+    "import PropTypes from 'prop-types';",
     '',
-    'export const mapStateToProps = state => ({})',
+    'export const mapStateToProps = state => ({});',
     '',
-    'export const mapDispatchToProps = {}',
+    'export const mapDispatchToProps = {};',
     '',
     `export const ${Placeholders.FirstTab} = (WrappedComponent) => {`,
-    '  const hocComponent = ({ ...props }) => <WrappedComponent {...props} />',
+    '  const hocComponent = ({ ...props }) => <WrappedComponent {...props} />;',
     '',
-    '  hocComponent.propTypes = {}',
+    '  hocComponent.propTypes = {};',
     '',
-    '  return hocComponent',
-    '}',
+    '  return hocComponent;',
+    '};',
     '',
-    `export default WrapperComponent => connect(mapStateToProps, mapDispatchToProps)(${Placeholders.FirstTab}(WrapperComponent))`,
+    `export default WrapperComponent => connect(mapStateToProps, mapDispatchToProps)(${Placeholders.FirstTab}(WrapperComponent));`,
     '',
   ],
+  description: 'Creates a higher-order component connected to Redux',
 };
 
 const hocComponent: OthersSnippet = {
   key: 'hocComponent',
   prefix: 'hoc',
   body: [
-    "import React from 'react'",
-    "import PropTypes from 'prop-types'",
+    "import React from 'react';",
+    "import PropTypes from 'prop-types';",
     '',
     'export default (WrappedComponent) => {',
-    '  const hocComponent = ({ ...props }) => <WrappedComponent {...props} />',
+    '  const hocComponent = ({ ...props }) => <WrappedComponent {...props} />;',
     '',
-    '  hocComponent.propTypes = {}',
+    '  hocComponent.propTypes = {};',
     '',
-    '  return hocComponent',
-    '}',
+    '  return hocComponent;',
+    '};',
     '',
   ],
+  description: 'Creates a higher-order component',
 };
 
 const typeofSnippet: OthersSnippet = {
   key: 'typeofSnippet',
   prefix: 'tpf',
   body: [`typeof ${Placeholders.FirstTab}`],
+  description: 'typeof operator',
 };
 
 const createBrowserRouterSetup: OthersSnippet = {
   key: 'createBrowserRouterSetup',
   prefix: 'rtrsetup',
   body: [
-    "import { createBrowserRouter, RouterProvider } from 'react-router-dom'",
+    "import { createBrowserRouter } from 'react-router';",
+    "import { RouterProvider } from 'react-router/dom';",
     '',
     'const router = createBrowserRouter([',
     '  {',
@@ -427,43 +436,44 @@ const createBrowserRouterSetup: OthersSnippet = {
     '      },',
     '    ],',
     '  },',
-    '])',
+    ']);',
     '',
     'function App() {',
-    '  return <RouterProvider router={router} />',
+    '  return <RouterProvider router={router} />;',
     '}',
     '',
-    'export default App',
+    'export default App;',
   ],
   description: 'React Router v6.4+ createBrowserRouter setup',
   scope: 'javascriptreact,typescriptreact',
+  isFileTemplate: true,
 };
 
 const routeWithLoaderAction: OthersSnippet = {
   key: 'routeWithLoaderAction',
   prefix: 'rtrla',
   body: [
-    "import { useLoaderData } from 'react-router-dom'",
+    "import { useLoaderData } from 'react-router';",
     '',
     `async function loader({ request, params }) {`,
     `  ${Placeholders.FirstTab}`,
     '}',
     '',
     `async function action({ request, params }) {`,
-    '  const formData = await request.formData()',
+    '  const formData = await request.formData();',
     `  ${Placeholders.SecondTab}`,
     '}',
     '',
     `function ${Placeholders.ComponentName}() {`,
-    '  const data = useLoaderData()',
+    '  const data = useLoaderData();',
     '',
     '  return (',
     `    <>${Placeholders.ThirdTab}</>`,
-    '  )',
+    '  );',
     '}',
     '',
-    `export { loader, action }`,
-    `export default ${Placeholders.ComponentName}`,
+    `export { loader, action };`,
+    `export default ${Placeholders.ComponentName};`,
   ],
   description: 'React Router v6.4+ JavaScript route with loader and action',
   scope: 'javascriptreact',
@@ -472,14 +482,14 @@ const routeWithLoaderAction: OthersSnippet = {
 const useClient: OthersSnippet = {
   key: 'useClient',
   prefix: 'usc',
-  body: ["'use client'", ''],
+  body: ["'use client';", ''],
   description: 'React Client Component directive',
 };
 
 const useServer: OthersSnippet = {
   key: 'useServer',
   prefix: 'uss',
-  body: ["'use server'", ''],
+  body: ["'use server';", ''],
   description: 'React Server Action directive',
 };
 

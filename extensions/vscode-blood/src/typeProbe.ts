@@ -25,7 +25,6 @@ import {
   createMirror,
   isSourcePath,
   projectPath,
-  removeOldCopies,
   type Mirror,
   type MirroredFile,
 } from './mirror';
@@ -188,11 +187,6 @@ export const createTypeProbe = (
   const changedFiles = new EventEmitter<void>();
   let diskTimer: NodeJS.Timeout | undefined;
   let tooBig: LanguageStatusItem | undefined;
-
-  removeOldCopies(dirname(databaseFolder(storage.fsPath, '', 'types'))).catch(
-    (error: unknown) =>
-      output.warn(`Cannot remove old copies of projects: ${String(error)}`),
-  );
 
   const reportSize = (): void => {
     const isTooBig = [...projects.values()].some((project) => project.isTooBig);

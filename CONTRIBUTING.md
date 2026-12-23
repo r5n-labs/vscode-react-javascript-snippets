@@ -30,6 +30,10 @@ Press `F5` in VS Code and pick an extension to try a local build.
 
 `bun run test:vscode vscode-blood` packages an extension, unpacks the VSIX outside the repository and runs its integration tests in a real VS Code. Add a version such as `1.100.0` to test an older editor. The Blood tests need the [`blood` compiler](https://github.com/anomalyco/blood#get-started).
 
+### Adding a snippet
+
+Snippets live in `packages/snippets/src/sourceSnippets`. Write them with single quotes and with semicolons at the end of statements; the compiler removes or changes both to match the settings. Take tab stops and names from `Placeholders`, then run `bun run generate` and add the prefix to `extensions/vscode-snippets/docs/Snippets.md`.
+
 ## Releasing (maintainers)
 
 Each extension has its own version, tag and GitHub Release. Tags look like `vscode-blood-v0.1.1`; the older `v5.x.y` tags belong to ES JS Snippets.

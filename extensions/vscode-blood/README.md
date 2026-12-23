@@ -4,6 +4,8 @@ Editor support for the [Blood](https://blood-lang.org) programming language: err
 
 > This is an unofficial community extension by [r5n](https://github.com/r5n-labs). It is not affiliated with or endorsed by Anomaly, which develops Blood.
 
+![A Blood file in VS Code: completion after a dot, an error with a quick fix that passes the failure on, the type of a variable, and a test that passes](https://raw.githubusercontent.com/r5n-labs/vscode-snippets/develop/extensions/vscode-blood/images/demo.gif)
+
 ## Install
 
 1. Install the Blood compiler, version 0.0.20 or newer, with the [official instructions](https://github.com/anomalyco/blood#get-started). They also list the C toolchain that Blood needs on your system. The extension does not contain or download the compiler.
