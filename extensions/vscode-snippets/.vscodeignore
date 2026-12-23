@@ -1,0 +1,10 @@
+# Ship only what is listed here.
+**
+!package.json
+!README.md
+!CHANGELOG.md
+!LICENSE
+!images/logo.png
+!lib/index.js
+!lib/index.js.map
+!lib/snippets/generated.code-snippets

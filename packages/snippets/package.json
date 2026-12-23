@@ -1,0 +1,13 @@
+{
+  "name": "@r5n/snippets",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Snippet sources and compiler shared by the r5n snippet extensions",
+  "license": "MIT",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typescript": "tsc --noEmit"
+  }
+}

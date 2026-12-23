@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ES JS Snippets</title>
+  <rect width="256" height="256" fill="#f5c63c"/>
+  <rect x="28" y="52" width="200" height="168" rx="30" fill="#1d1a12"/>
+  <rect x="28" y="36" width="200" height="160" rx="30" fill="#fff8e3"/>
+  <g fill="none" stroke="#1d1a12" stroke-width="20" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M66 116H160"/>
+    <path d="M126 80L162 116L126 152"/>
+    <path d="M192 76V156"/>
+  </g>
+</svg>

@@ -2,13 +2,26 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Run Extension",
+      "name": "Run snippets extension",
       "type": "extensionHost",
       "request": "launch",
       "runtimeExecutable": "${execPath}",
-      "args": ["--extensionDevelopmentPath=${workspaceFolder}"],
-      "outFiles": ["${workspaceFolder}/lib/**/*.js"],
-      "preLaunchTask": "watch"
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}/extensions/vscode-snippets"
+      ],
+      "outFiles": ["${workspaceFolder}/extensions/vscode-snippets/lib/**/*.js"],
+      "preLaunchTask": "compile"
+    },
+    {
+      "name": "Run Blood extension",
+      "type": "extensionHost",
+      "request": "launch",
+      "runtimeExecutable": "${execPath}",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}/extensions/vscode-blood"
+      ],
+      "outFiles": ["${workspaceFolder}/extensions/vscode-blood/lib/**/*.js"],
+      "preLaunchTask": "compile"
     }
   ]
 }

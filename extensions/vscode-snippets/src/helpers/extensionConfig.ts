@@ -6,7 +6,7 @@ import {
   DEFAULT_GENERATION_SETTINGS,
   GenerationSettings,
   TypescriptPropsNaming,
-} from '../types';
+} from '@r5n/snippets/types';
 
 export type ExtensionSettings = GenerationSettings;
 

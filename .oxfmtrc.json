@@ -10,12 +10,13 @@
   "bracketSameLine": false,
   "endOfLine": "lf",
   "ignorePatterns": [
-    "lib/**",
-    "node_modules/**",
-    "src/snippets/generated.code-snippets",
-    "*.vsix",
+    "**/lib/**",
+    "**/node_modules/**",
+    "extensions/vscode-snippets/src/snippets/generated.code-snippets",
+    "**/*.vsix",
     "bun.lock",
     "yarn.lock",
-    ".claude/**"
+    ".claude/**",
+    "extensions/vscode-blood/vendor/**"
   ]
 }

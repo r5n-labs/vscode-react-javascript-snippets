@@ -1,4 +1,7 @@
-import { LanguageScopesError, SnippetCompilationError } from './buildSnippets';
+import {
+  LanguageScopesError,
+  SnippetCompilationError,
+} from '@r5n/snippets/helpers/buildSnippets';
 
 const nodeErrorCode = (error: unknown): string | undefined => {
   if (typeof error !== 'object' || error === null || !('code' in error)) {

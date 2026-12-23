@@ -4,11 +4,22 @@ All notable changes to the **ES7+ React/Redux/React-Native snippets** extension 
 
 ## [Unreleased]
 
-## [5.0.3] - 2026-12-07
+### Changed
 
-### Added
+- The extension moved to `extensions/vscode-snippets` in a monorepo. If you install it from Git in coc.nvim, set `rtp` to that folder; see the README.
+- The extension ships as one bundled file.
 
-- Published to Open VSX as [`r5n/es-js-snippets`](https://open-vsx.org/extension/r5n/es-js-snippets).
+## [5.0.4] - 2026-12-23
+
+### Changed
+
+- The repository is now [`r5n-labs/vscode-snippets`](https://github.com/r5n-labs/vscode-snippets) and also contains other extensions. Old links redirect to it.
+- Shorter README with examples of the most used snippets. The Marketplace badges are gone because their service was retired.
+- Updated development dependencies: Bun 1.5.0, TypeScript 7.1.2, ovsx 1.5.0, oxlint 1.99, oxfmt 0.84, `@types/node` 26.6.12.
+
+The snippets are the same as in 5.0.3.
+
+## [5.0.3] - 2026-12-23
 
 ### Fixed
 
@@ -16,10 +27,11 @@ All notable changes to the **ES7+ React/Redux/React-Native snippets** extension 
 
 ### Changed
 
+- New icon.
 - Updated development dependencies: `@vscode/vsce` 4.1.1, ovsx 1.4.0, oxlint 1.97, oxfmt 0.82, `@types/node` 26.6.11.
 - Raised the `brace-expansion` override to 5.1.4, added a `qs` 6.17.1 override, and removed overrides for packages no longer in the dependency tree. The high-severity dependency audit passes again.
 - Removed the outdated v5.0.1 release-candidate instructions from the README.
-- The README no longer describes the legacy deprecation or Open VSX availability as pending.
+- The README no longer describes the legacy deprecation as pending.
 
 ## [5.0.2] - 2026-08-03
 

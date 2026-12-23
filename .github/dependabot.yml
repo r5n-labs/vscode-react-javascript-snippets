@@ -2,11 +2,14 @@ version: 2
 
 updates:
   - package-ecosystem: bun
-    directory: /
+    directories:
+      - /
+      - /packages/*
+      - /extensions/*
     schedule:
       interval: weekly
     ignore:
-      # Must not exceed engines.vscode; raise both together.
+      # Must not exceed engines.vscode of the same extension; raise both together.
       - dependency-name: '@types/vscode'
     groups:
       dev-dependencies:

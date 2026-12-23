@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-import { buildSnippets } from '../src/helpers/buildSnippets';
-import { persistGeneratedSnippets } from '../src/helpers/persistGeneratedSnippets';
-import { DEFAULT_GENERATION_SETTINGS } from '../src/types';
+import { buildSnippets } from '@r5n/snippets/helpers/buildSnippets';
+import { persistGeneratedSnippets } from '@r5n/snippets/helpers/persistGeneratedSnippets';
+import { DEFAULT_GENERATION_SETTINGS } from '@r5n/snippets/types';
 
 const generatedSnippetsPath = fileURLToPath(
   new URL('../src/snippets/generated.code-snippets', import.meta.url),

@@ -23,7 +23,8 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          # The same version as in release.yml, because bundler output differs.
+          bun-version: 1.4.5
 
       - name: Install
         run: bun install --frozen-lockfile
@@ -42,3 +43,52 @@ jobs:
 
       - name: Verify generated snippets
         run: bun run generate:check
+
+  # Runs the packaged extensions in real editors: the oldest version each one
+  # supports and the current release.
+  vscode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - extension: vscode-snippets
+            vscode: 1.118.0
+          - extension: vscode-snippets
+            vscode: stable
+          - extension: vscode-blood
+            vscode: 1.100.0
+          - extension: vscode-blood
+            vscode: stable
+    env:
+      BLOOD_VERSION: 0.0.19
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # The same version as in release.yml, because bundler output differs.
+          bun-version: 1.4.5
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Install Blood
+        if: matrix.extension == 'vscode-blood'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/blood"
+          cd "$RUNNER_TEMP/blood"
+          gh release download "v${BLOOD_VERSION}" --repo anomalyco/blood --pattern "$ARCHIVE" --pattern SHA256SUMS.txt
+          grep -F "$ARCHIVE" SHA256SUMS.txt | sha256sum --check --strict
+          tar -xzf "$ARCHIVE"
+          BINARY=$(find "$PWD" -type f -name blood -perm -u+x -print -quit)
+          "$BINARY" --version
+          dirname "$BINARY" >> "$GITHUB_PATH"
+
+      - name: Test in VS Code
+        run: xvfb-run -a bun run test:vscode ${{ matrix.extension }} ${{ matrix.vscode }}

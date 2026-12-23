@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import { commands, window, workspace } from 'vscode';
 import type {
   ConfigurationChangeEvent,
@@ -10,6 +12,11 @@ import { safeGenerationFailure } from './helpers/safeGenerationFailure';
 import snippetSearch from './helpers/snippetSearch';
 
 const SNIPPET_SEARCH_COMMAND = 'reactSnippets.search';
+const GENERATED_SNIPPETS_PATH = join(
+  'lib',
+  'snippets',
+  'generated.code-snippets',
+);
 
 let reloadPrompt: Promise<void> | undefined;
 
@@ -41,13 +48,14 @@ const offerReload = (): void => {
     });
 };
 
-const handleConfigurationChange = async ({
-  affectsConfiguration,
-}: ConfigurationChangeEvent): Promise<void> => {
+const handleConfigurationChange = async (
+  { affectsConfiguration }: ConfigurationChangeEvent,
+  generatedSnippetsPath: string,
+): Promise<void> => {
   if (!affectsConfiguration('reactSnippets')) return;
 
   try {
-    const changed = await generateSnippets();
+    const changed = await generateSnippets(generatedSnippetsPath);
     if (!changed) return;
 
     offerReload();
@@ -59,9 +67,13 @@ const handleConfigurationChange = async ({
 const isDuplicateCommandError = (error: unknown): boolean =>
   error instanceof Error && error.message.includes('already exists');
 
-const registerSnippetSearch = (): Disposable | undefined => {
+const registerSnippetSearch = (
+  generatedSnippetsPath: string,
+): Disposable | undefined => {
   try {
-    return commands.registerCommand(SNIPPET_SEARCH_COMMAND, snippetSearch);
+    return commands.registerCommand(SNIPPET_SEARCH_COMMAND, () =>
+      snippetSearch(generatedSnippetsPath),
+    );
   } catch (error) {
     if (!isDuplicateCommandError(error)) throw error;
 
@@ -76,16 +88,19 @@ const registerSnippetSearch = (): Disposable | undefined => {
 };
 
 export async function activate(context: ExtensionContext): Promise<void> {
-  const configurationListener = workspace.onDidChangeConfiguration(
-    handleConfigurationChange,
+  // Bundling replaces __dirname with a path from the build machine, so the
+  // artifact is located through the installed extension instead.
+  const generatedSnippetsPath = context.asAbsolutePath(GENERATED_SNIPPETS_PATH);
+  const configurationListener = workspace.onDidChangeConfiguration((event) =>
+    handleConfigurationChange(event, generatedSnippetsPath),
   );
   context.subscriptions.push(configurationListener);
 
-  const snippetSearchCommand = registerSnippetSearch();
+  const snippetSearchCommand = registerSnippetSearch(generatedSnippetsPath);
   if (snippetSearchCommand) context.subscriptions.push(snippetSearchCommand);
 
   try {
-    const changed = await generateSnippets();
+    const changed = await generateSnippets(generatedSnippetsPath);
     if (changed) offerReload();
   } catch (error) {
     showGenerationError('Generation during activation', error);

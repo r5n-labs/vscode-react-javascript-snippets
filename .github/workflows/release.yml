@@ -3,6 +3,13 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      extension:
+        description: 'Extension to release'
+        required: true
+        type: choice
+        options:
+          - vscode-snippets
+          - vscode-blood
       version:
         description: 'Version bump (major/minor/patch) or explicit x.y.z version'
         required: true
@@ -25,6 +32,8 @@ on:
           - dry-run
 permissions:
   contents: write
+  # Marketplace trusted publishing exchanges this token for a short-lived one.
+  id-token: write
 
 concurrency:
   group: release
@@ -34,6 +43,9 @@ jobs:
   release:
     if: github.ref_type == 'branch' && github.ref_name == 'develop'
     runs-on: ubuntu-latest
+    env:
+      EXTENSION: ${{ inputs.extension }}
+      EXTENSION_DIRECTORY: extensions/${{ inputs.extension }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,20 +59,8 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
 
-      - name: Verify VS Code Marketplace credentials
-        if: github.event.inputs.target == 'both' || github.event.inputs.target == 'vsce'
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          set -euo pipefail
-          if [ -z "$VSCE_PAT" ]; then
-            echo "::error::VSCE_PAT is required for VS Code Marketplace publishing"
-            exit 1
-          fi
-          bunx vsce verify-pat r5n
-
       - name: Verify Open VSX credentials
-        if: github.event.inputs.target == 'both' || github.event.inputs.target == 'ovsx'
+        if: inputs.target == 'both' || inputs.target == 'ovsx'
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
@@ -104,7 +104,7 @@ jobs:
         id: bump
         env:
           RELEASE_BRANCH: ${{ github.ref_name }}
-          VERSION_INPUT: ${{ github.event.inputs.version }}
+          VERSION_INPUT: ${{ inputs.version }}
         run: |
           set -euo pipefail
           if [ "${{ github.ref_type }}" != "branch" ] || [ "$RELEASE_BRANCH" != "develop" ]; then
@@ -116,38 +116,43 @@ jobs:
             echo "::error::Invalid version input: $VERSION_INPUT"
             exit 1
           fi
-          CURRENT_VERSION=$(node -p "require('./package.json').version")
-          case "$VERSION_INPUT" in
-            major|minor|patch)
-              NEW_VERSION=$(npm version "$VERSION_INPUT" --no-git-tag-version | tr -d 'v')
-              ;;
-            *)
-              if [ "$VERSION_INPUT" = "$CURRENT_VERSION" ]; then
-                NEW_VERSION="$CURRENT_VERSION"
-              else
-                NEW_VERSION=$(npm version "$VERSION_INPUT" --no-git-tag-version | tr -d 'v')
-              fi
-              ;;
-          esac
-          printf 'version=%s\n' "$NEW_VERSION" >> "$GITHUB_OUTPUT"
-          printf 'tag=v%s\n' "$NEW_VERSION" >> "$GITHUB_OUTPUT"
-          if ! git diff --quiet -- package.json; then
-            git add package.json
-            git commit -m "chore(release): v${NEW_VERSION}"
+          MANIFEST="${EXTENSION_DIRECTORY}/package.json"
+          CURRENT_VERSION=$(jq -r .version "$MANIFEST")
+          if [ "$VERSION_INPUT" != "$CURRENT_VERSION" ]; then
+            # npm version rejects the workspace: protocol in dependencies.
+            (cd "$EXTENSION_DIRECTORY" && bun pm version "$VERSION_INPUT" --no-git-tag-version)
           fi
-          if git rev-parse -q --verify "refs/tags/v${NEW_VERSION}" >/dev/null; then
-            if [ "$(git rev-list -n 1 "v${NEW_VERSION}")" != "$(git rev-parse HEAD)" ]; then
-              echo "::error::Tag v${NEW_VERSION} already points to another commit"
+          NEW_VERSION=$(jq -r .version "$MANIFEST")
+          TAG="${EXTENSION}-v${NEW_VERSION}"
+          PREVIOUS_TAG=$(git describe --tags --abbrev=0 --match "${EXTENSION}-v*" --exclude "$TAG" 2>/dev/null || true)
+          if [ -z "$PREVIOUS_TAG" ] && [ "$EXTENSION" = "vscode-snippets" ]; then
+            # Releases before the monorepo used plain v5.x.y tags.
+            PREVIOUS_TAG=$(git describe --tags --abbrev=0 --match 'v5.*' 2>/dev/null || true)
+          fi
+          {
+            printf 'version=%s\n' "$NEW_VERSION"
+            printf 'tag=%s\n' "$TAG"
+            printf 'previous_tag=%s\n' "$PREVIOUS_TAG"
+            printf 'name=%s\n' "$(jq -r .name "$MANIFEST")"
+            printf 'display_name=%s\n' "$(jq -r .displayName "$MANIFEST")"
+          } >> "$GITHUB_OUTPUT"
+          if ! git diff --quiet -- "$MANIFEST"; then
+            git add "$MANIFEST"
+            git commit -m "chore(release): ${EXTENSION} v${NEW_VERSION}"
+          fi
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            if [ "$(git rev-list -n 1 "$TAG")" != "$(git rev-parse HEAD)" ]; then
+              echo "::error::Tag ${TAG} already points to another commit"
               exit 1
             fi
           else
-            git tag "v${NEW_VERSION}"
+            git tag "$TAG"
           fi
 
       - name: Detect prerelease
         id: prerelease
         env:
-          DISPATCH_PRERELEASE: ${{ github.event.inputs.prerelease }}
+          DISPATCH_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
           if [ "$DISPATCH_PRERELEASE" = "true" ]; then
@@ -162,16 +167,21 @@ jobs:
         id: package
         env:
           PRERELEASE_FLAG: ${{ steps.prerelease.outputs.flag }}
+          NAME: ${{ steps.bump.outputs.name }}
           VERSION: ${{ steps.bump.outputs.version }}
         run: |
           set -euo pipefail
-          VSIX_PATH="es-js-snippets-${VERSION}.vsix"
-          if [ -n "$PRERELEASE_FLAG" ]; then
-            bunx vsce package --pre-release --no-dependencies --out "$VSIX_PATH"
-          else
-            bunx vsce package --no-dependencies --out "$VSIX_PATH"
-          fi
-          test -f "$VSIX_PATH"
+          VSIX_PATH="${NAME}-${VERSION}.vsix"
+          (
+            cd "$EXTENSION_DIRECTORY"
+            if [ -n "$PRERELEASE_FLAG" ]; then
+              bunx vsce package --pre-release --no-dependencies --out "${GITHUB_WORKSPACE}/${VSIX_PATH}"
+            else
+              bunx vsce package --no-dependencies --out "${GITHUB_WORKSPACE}/${VSIX_PATH}"
+            fi
+          )
+          # vsce only warns about a missing licence when it runs in CI.
+          unzip -l "$VSIX_PATH" 'extension/LICENSE*' > /dev/null
           sha256sum "$VSIX_PATH" > "${VSIX_PATH}.sha256"
           printf 'path=%s\n' "$VSIX_PATH" >> "$GITHUB_OUTPUT"
           printf 'checksum_path=%s.sha256\n' "$VSIX_PATH" >> "$GITHUB_OUTPUT"
@@ -179,14 +189,14 @@ jobs:
       - name: Upload packaged artifact
         uses: actions/upload-artifact@v7
         with:
-          name: es-js-snippets-${{ steps.bump.outputs.version }}
+          name: ${{ steps.bump.outputs.name }}-${{ steps.bump.outputs.version }}
           path: |
             ${{ steps.package.outputs.path }}
             ${{ steps.package.outputs.checksum_path }}
           if-no-files-found: error
 
       - name: Push release commit and tag
-        if: github.event.inputs.target != 'dry-run'
+        if: inputs.target != 'dry-run'
         env:
           BRANCH: ${{ github.ref_name }}
           RELEASE_TAG: ${{ steps.bump.outputs.tag }}
@@ -195,20 +205,19 @@ jobs:
           git push --atomic origin "HEAD:refs/heads/${BRANCH}" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
 
       - name: Publish to VS Code Marketplace
-        if: github.event.inputs.target == 'both' || github.event.inputs.target == 'vsce'
+        if: inputs.target == 'both' || inputs.target == 'vsce'
         env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
           PRERELEASE_FLAG: ${{ steps.prerelease.outputs.flag }}
           VSIX_PATH: ${{ steps.package.outputs.path }}
         run: |
           if [ -n "$PRERELEASE_FLAG" ]; then
-            bunx vsce publish --pre-release --packagePath "$VSIX_PATH" --skip-duplicate
+            bunx vsce publish --oidc --pre-release --packagePath "$VSIX_PATH" --skip-duplicate
           else
-            bunx vsce publish --packagePath "$VSIX_PATH" --skip-duplicate
+            bunx vsce publish --oidc --packagePath "$VSIX_PATH" --skip-duplicate
           fi
 
       - name: Publish to Open VSX
-        if: github.event.inputs.target == 'both' || github.event.inputs.target == 'ovsx'
+        if: inputs.target == 'both' || inputs.target == 'ovsx'
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
           PRERELEASE_FLAG: ${{ steps.prerelease.outputs.flag }}
@@ -221,11 +230,13 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        if: github.event.inputs.target != 'dry-run'
+        if: inputs.target != 'dry-run'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.bump.outputs.tag }}
-          name: ${{ steps.bump.outputs.tag }}
+          previous_tag: ${{ steps.bump.outputs.previous_tag }}
+          name: ${{ steps.bump.outputs.display_name }} ${{ steps.bump.outputs.version }}
+          make_latest: ${{ inputs.extension == 'vscode-snippets' && steps.prerelease.outputs.is_prerelease == 'false' }}
           prerelease: ${{ steps.prerelease.outputs.is_prerelease }}
           generate_release_notes: true
           files: |

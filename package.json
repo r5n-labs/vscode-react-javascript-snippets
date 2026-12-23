@@ -1,66 +1,30 @@
 {
-  "name": "es-js-snippets",
-  "displayName": "ES JS Snippets",
-  "version": "5.0.3",
-  "description": "Customizable code snippets for React 17–19, React Native, Redux Toolkit, React Router v6, and modern JavaScript/TypeScript. Components, hooks, imports, prop-types, tests — searchable via Cmd+Shift+R.",
-  "categories": [
-    "Snippets"
-  ],
-  "keywords": [
-    "customizable",
-    "es2022",
-    "es7",
-    "es7 snippets",
-    "hooks",
-    "javascript",
-    "javascript snippets",
-    "jsx",
-    "productivity",
-    "react",
-    "react native snippets",
-    "react snippets",
-    "react-hooks",
-    "react-native",
-    "react-router",
-    "redux",
-    "redux snippets",
-    "redux-toolkit",
-    "rtk-query",
-    "snippets",
-    "tsx",
-    "typescript",
-    "typescript snippets"
-  ],
-  "homepage": "https://github.com/r5n-labs/vscode-react-javascript-snippets#readme",
-  "bugs": {
-    "url": "https://github.com/r5n-labs/vscode-react-javascript-snippets/issues"
-  },
+  "name": "vscode-snippets",
+  "private": true,
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/r5n-labs/vscode-react-javascript-snippets"
+    "url": "https://github.com/r5n-labs/vscode-snippets"
   },
-  "publisher": "r5n",
-  "main": "./lib/index.js",
+  "workspaces": [
+    "packages/*",
+    "extensions/*"
+  ],
   "scripts": {
-    "vscode:prepublish": "bun run generate:check && bun run compile",
     "audit": "bun audit --audit-level=high",
-    "compile": "bun run scripts/build.ts",
-    "compile:dev": "bun run scripts/build.ts",
-    "generate": "bun run scripts/generateSnippets.ts",
-    "generate:check": "bun run scripts/generateSnippets.ts --check",
+    "compile": "bun run --filter '*' compile",
+    "generate": "bun run --filter '*' generate",
+    "generate:check": "bun run --filter '*' generate:check",
     "lint": "oxlint . && oxfmt --check .",
     "lint:fix": "oxlint --fix . && oxfmt .",
     "test": "bun test",
-    "watch": "bun run scripts/build.ts --watch",
-    "typescript": "tsc --noEmit",
-    "package": "vsce package --no-dependencies",
-    "publish:vsce": "vsce publish --no-dependencies",
-    "publish:ovsx": "ovsx publish --no-dependencies"
+    "typescript": "tsc --noEmit && bun run --filter '*' typescript",
+    "test:vscode": "bun run scripts/testInVsCode.ts"
   },
   "devDependencies": {
+    "@types/bun": "1.5.0",
     "@types/node": "26.6.11",
-    "@types/vscode": "^1.118.0",
+    "@vscode/test-electron": "4.0.0",
     "@vscode/vsce": "4.1.1",
     "ovsx": "1.4.0",
     "oxfmt": "^0.82.0",
@@ -70,111 +34,5 @@
   "overrides": {
     "brace-expansion": "5.1.4",
     "qs": "6.17.1"
-  },
-  "contributes": {
-    "commands": [
-      {
-        "command": "reactSnippets.search",
-        "title": "Snippet search"
-      }
-    ],
-    "keybindings": [
-      {
-        "command": "reactSnippets.search",
-        "key": "ctrl+alt+r",
-        "mac": "shift+cmd+r",
-        "when": "editorTextFocus"
-      }
-    ],
-    "configuration": {
-      "title": "ES React/React-Native/Redux snippets",
-      "properties": {
-        "reactSnippets.settings.importReactOnTop": {
-          "type": "boolean",
-          "markdownDescription": "Controls if snippets should add `import React from 'react';` at the top of components.\nEnable for legacy projects (pre-React 17).",
-          "default": false,
-          "scope": "application"
-        },
-        "reactSnippets.settings.typescript": {
-          "type": "boolean",
-          "markdownDescription": "Controls whether TypeScript-specific snippets (`ts*`, `exptp`, and `expint`) are included.",
-          "default": true,
-          "scope": "application"
-        },
-        "reactSnippets.settings.languageScopes": {
-          "type": "string",
-          "markdownDescription": "defines the language scopes for which the snippets will be available.\nUse comma separated values.\nFor example: `typescript,typescriptreact,javascript,javascriptreact`",
-          "default": "typescript,typescriptreact,javascript,javascriptreact",
-          "scope": "application"
-        },
-        "reactSnippets.settings.typescriptPropsStatePrefix": {
-          "type": "string",
-          "markdownDescription": "Controls which prefix for typescript snippets should use for props/state.",
-          "default": "type",
-          "enum": [
-            "type",
-            "interface"
-          ],
-          "scope": "application"
-        },
-        "reactSnippets.settings.typescriptPropsNaming": {
-          "type": "string",
-          "markdownDescription": "Controls whether TypeScript component snippets name their props type `Props` or derive it from the component name, for example `ButtonProps`.",
-          "default": "generic",
-          "enum": [
-            "generic",
-            "component"
-          ],
-          "scope": "application"
-        },
-        "reactSnippets.settings.componentNameSource": {
-          "type": "string",
-          "markdownDescription": "Controls whether component snippets use the filename or use the parent directory name for `index.*` files.",
-          "default": "filename",
-          "enum": [
-            "filename",
-            "directoryForIndex"
-          ],
-          "scope": "application"
-        },
-        "reactSnippets.settings.componentWrapper": {
-          "type": "string",
-          "markdownDescription": "Controls whether component snippets wrap their content in a React fragment or a `div`.",
-          "default": "fragment",
-          "enum": [
-            "fragment",
-            "div"
-          ],
-          "scope": "application"
-        }
-      }
-    },
-    "snippets": [
-      {
-        "path": "./lib/snippets/generated.code-snippets"
-      }
-    ]
-  },
-  "activationEvents": [
-    "onCommand:reactSnippets.search",
-    "onLanguage:javascript",
-    "onLanguage:javascriptreact",
-    "onLanguage:typescript",
-    "onLanguage:typescriptreact",
-    "onStartupFinished"
-  ],
-  "extensionKind": [
-    "ui",
-    "workspace"
-  ],
-  "icon": "images/logo.png",
-  "engines": {
-    "vscode": "^1.118.0"
-  },
-  "capabilities": {
-    "virtualWorkspaces": true,
-    "untrustedWorkspaces": {
-      "supported": true
-    }
   }
 }

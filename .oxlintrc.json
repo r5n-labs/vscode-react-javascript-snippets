@@ -23,7 +23,12 @@
     "no-useless-escape": "error",
     "no-useless-concat": "error",
     "no-useless-rename": "error",
-    "no-unused-vars": ["error", { "argsIgnorePattern": "^_" }],
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_"
+      }
+    ],
     "import/no-cycle": "warn",
     "import/no-self-import": "error",
     "import/no-duplicates": "error",
@@ -36,7 +41,13 @@
     "typescript/prefer-for-of": "error",
     "typescript/prefer-function-type": "error",
     "typescript/prefer-namespace-keyword": "error",
-    "typescript/triple-slash-reference": "error"
+    "typescript/triple-slash-reference": "error",
+    "no-underscore-dangle": [
+      "error",
+      {
+        "allow": ["_tag"]
+      }
+    ]
   },
   "overrides": [
     {
@@ -47,10 +58,10 @@
     }
   ],
   "ignorePatterns": [
-    "lib/",
-    "node_modules/",
-    "*.vsix",
-    "src/snippets/generated.code-snippets",
+    "**/lib/",
+    "**/node_modules/",
+    "**/*.vsix",
+    "extensions/vscode-snippets/src/snippets/generated.code-snippets",
     ".claude/"
   ]
 }

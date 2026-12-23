@@ -9,31 +9,31 @@ import {
   LanguageScopesError,
   resolveLanguageScopes,
   resolveSnippetScopes,
-} from '../src/helpers/buildSnippets';
-import { parseSnippet } from '../src/helpers/formatters';
-import { persistGeneratedSnippets } from '../src/helpers/persistGeneratedSnippets';
-import { replaceOrRemoveReactImport } from '../src/helpers/replaceOrRemoveReactImport';
-import componentsSnippets from '../src/sourceSnippets/components';
-import reactNativeSnippets from '../src/sourceSnippets/reactNative';
-import typescriptSnippets from '../src/sourceSnippets/typescript';
+} from '@r5n/snippets/helpers/buildSnippets';
+import { parseSnippet } from '@r5n/snippets/helpers/formatters';
+import { persistGeneratedSnippets } from '@r5n/snippets/helpers/persistGeneratedSnippets';
+import { replaceOrRemoveReactImport } from '@r5n/snippets/helpers/replaceOrRemoveReactImport';
+import componentsSnippets from '@r5n/snippets/sourceSnippets/components';
+import reactNativeSnippets from '@r5n/snippets/sourceSnippets/reactNative';
+import typescriptSnippets from '@r5n/snippets/sourceSnippets/typescript';
 import {
   isGeneratedSnippetAvailableForLanguage,
   parseGeneratedSnippetCatalog,
   type GeneratedSnippetCatalog,
   type GeneratedSnippet,
-} from '../src/snippetTypes';
+} from '@r5n/snippets/snippetTypes';
 import {
   DEFAULT_GENERATION_SETTINGS,
   Mappings,
   Placeholders,
   type GenerationSettings,
-} from '../src/types';
+} from '@r5n/snippets/types';
 
 const generatedSnippetsPath = fileURLToPath(
   new URL('../src/snippets/generated.code-snippets', import.meta.url),
 );
 const snippetDocumentationPath = fileURLToPath(
-  new URL('../docs/Snippets.md', import.meta.url),
+  new URL('../../../docs/Snippets.md', import.meta.url),
 );
 const packageManifestPath = fileURLToPath(
   new URL('../package.json', import.meta.url),

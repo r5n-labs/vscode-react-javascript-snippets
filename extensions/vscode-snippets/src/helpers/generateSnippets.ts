@@ -1,18 +1,12 @@
-import path from 'node:path';
+import { buildSnippets } from '@r5n/snippets/helpers/buildSnippets';
+import { persistGeneratedSnippets } from '@r5n/snippets/helpers/persistGeneratedSnippets';
 import { window } from 'vscode';
 
-import { buildSnippets } from './buildSnippets';
 import extensionConfig from './extensionConfig';
-import { persistGeneratedSnippets } from './persistGeneratedSnippets';
 
-const generatedSnippetsPath = path.join(
-  __dirname,
-  '..',
-  'snippets',
-  'generated.code-snippets',
-);
-
-const generateSnippets = async (): Promise<boolean> => {
+const generateSnippets = async (
+  generatedSnippetsPath: string,
+): Promise<boolean> => {
   const settings = extensionConfig();
   const content = buildSnippets(settings, (message) => {
     void window.showWarningMessage(message);

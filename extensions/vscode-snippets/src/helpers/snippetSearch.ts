@@ -1,28 +1,23 @@
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import { SnippetString, window } from 'vscode';
 
+import { parseSnippet } from '@r5n/snippets/helpers/formatters';
 import {
   isGeneratedSnippetAvailableForLanguage,
   parseGeneratedSnippetCatalog,
   type GeneratedSnippet,
-} from '../snippetTypes';
-
-import { parseSnippet } from './formatters';
+} from '@r5n/snippets/snippetTypes';
+import { SnippetString, window } from 'vscode';
 
 type GeneratedSnippetEntry = [string, GeneratedSnippet];
 
-const snippetSearch = async (): Promise<void> => {
+const snippetSearch = async (generatedSnippetsPath: string): Promise<void> => {
   const initiatingEditor = window.activeTextEditor;
   if (!initiatingEditor) return;
   const languageId = initiatingEditor.document.languageId;
 
   let snippetsArray: GeneratedSnippetEntry[];
   try {
-    const content = await readFile(
-      path.join(__dirname, '..', 'snippets', 'generated.code-snippets'),
-      'utf8',
-    );
+    const content = await readFile(generatedSnippetsPath, 'utf8');
     const snippets = parseGeneratedSnippetCatalog(JSON.parse(content));
     snippetsArray = Object.entries(snippets) as GeneratedSnippetEntry[];
   } catch {

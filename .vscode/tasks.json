@@ -2,15 +2,11 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "watch",
+      "label": "compile",
       "type": "process",
       "command": "bun",
-      "args": ["run", "watch"],
-      "problemMatcher": "$tsc-watch",
-      "isBackground": true,
-      "presentation": {
-        "reveal": "never"
-      },
+      "args": ["run", "compile"],
+      "problemMatcher": [],
       "group": {
         "kind": "build",
         "isDefault": true
