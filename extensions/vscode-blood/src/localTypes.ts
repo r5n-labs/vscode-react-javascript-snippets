@@ -74,12 +74,15 @@ export const registerLocalTypes = (
   const previous = new Map<string, UnitTypes>();
   const timers = new Map<string, NodeJS.Timeout>();
   const runs = new Map<string, AbortController>();
+  /** What is being loaded, because the editor asks again while it waits. */
+  const loading = new Map<string, string>();
 
   const cancel = (uri: string): void => {
     clearTimeout(timers.get(uri));
     timers.delete(uri);
     runs.get(uri)?.abort();
     runs.delete(uri);
+    loading.delete(uri);
   };
 
   const load = async (
@@ -91,7 +94,11 @@ export const registerLocalTypes = (
     runs.set(uri, run);
     const { code } = probe.sourceOf(document);
     const keys = units.map((unit) => unitText(document, unit));
-    const types = await probe.binderTypes(document, units, run.signal);
+    const types = await probe
+      .binderTypes(document, units, run.signal)
+      .finally(() => {
+        if (runs.get(uri) === run) loading.delete(uri);
+      });
     if (runs.get(uri) !== run) return;
     runs.delete(uri);
     if (types === 'Interrupted') loadLater(document, units);
@@ -124,7 +131,13 @@ export const registerLocalTypes = (
     units: readonly CodeUnit[],
   ): void => {
     const uri = document.uri.toString();
+    const wanted = [
+      document.version,
+      ...units.map(({ start, end }) => `${start}-${end}`),
+    ].join(' ');
+    if (loading.get(uri) === wanted) return;
     cancel(uri);
+    loading.set(uri, wanted);
     timers.set(
       uri,
       setTimeout(() => {

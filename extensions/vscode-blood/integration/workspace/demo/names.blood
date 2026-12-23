@@ -1,0 +1,14 @@
+namespace demo.names
+
+pub struct Point { left: u64, right: u64 }
+
+/// Adds the two sides.
+pub fn Point.total(p: Point) -> u64 { p.left + p.right }
+
+pub fn measure(text: str, extra: u64) -> u64 {
+    let point = Point { left: extra, right: text.len() }
+    let sum = point.total()
+    sum + point.left
+}
+
+test "measures" { assert measure("abc", 1) == 5 }

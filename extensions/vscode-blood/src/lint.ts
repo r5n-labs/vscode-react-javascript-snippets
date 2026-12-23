@@ -19,6 +19,7 @@ import {
   type TextDocument,
 } from 'vscode';
 
+import { readSettings } from './config';
 import { allowRule, fixesForLint, type Fix, type FixEdit } from './fixes';
 import {
   indexDeclarations,
@@ -278,8 +279,16 @@ export const registerLint = (
   };
 
   /** Also covers folders: deleting one reports only the folder itself. */
-  const forgetPath = ({ fsPath }: Uri): void =>
-    forget((file) => file === fsPath || file.startsWith(`${fsPath}${sep}`));
+  const forgetPath = ({ fsPath }: Uri): void => {
+    const isInside = (file: string): boolean =>
+      file === fsPath || file.startsWith(`${fsPath}${sep}`);
+    forget(isInside);
+    for (const [root, found] of errors) {
+      const kept = found.filter(({ file }) => !isInside(resolve(root, file)));
+      errors.set(root, kept);
+    }
+    showErrors();
+  };
 
   /** A manifest decides which project a file belongs to. */
   const forgetMoved = async (): Promise<void> => {
@@ -366,10 +375,12 @@ export const registerLint = (
   /** The server shows the errors of open files, so these are the others. */
   const showErrors = (): void => {
     errorCollection.clear();
+    const { serverEnabled } = readSettings();
     for (const [root, found] of errors) {
       const closed = Map.groupBy(found, ({ file }) => resolve(root, file));
       for (const [file, inFile] of closed) {
-        const isShown = findDocument(file) && !inFile.some(isInManifest);
+        const isShown =
+          serverEnabled && findDocument(file) && !inFile.some(isInManifest);
         if (isShown) continue;
         const lines = (readNow(file) ?? '').split('\n');
         errorCollection.set(

@@ -1,4 +1,11 @@
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -7,16 +14,20 @@ import {
   extensions,
   languages,
   Position,
+  Range,
   Selection,
   tasks,
   Uri,
   window,
   workspace,
+  type CodeAction,
   type CompletionList,
   type Diagnostic,
   type Hover,
+  type InlayHint,
   type Location,
   type LocationLink,
+  type SignatureHelp,
   type Task,
   type TextDocument,
 } from 'vscode';
@@ -59,6 +70,45 @@ const hoversAt = (document: TextDocument, text: string): Thenable<Hover[]> =>
     'vscode.executeHoverProvider',
     document.uri,
     positionOf(document, text),
+  );
+
+const hoverText = (hovers: readonly Hover[]): string =>
+  hovers
+    .flatMap(({ contents }) => contents)
+    .map((content) => (typeof content === 'string' ? content : content.value))
+    .join('\n');
+
+/** The position after a text. */
+const positionAfter = (document: TextDocument, text: string): Position =>
+  document.positionAt(
+    document.offsetAt(positionOf(document, text)) + text.length,
+  );
+
+const definitionsAt = async (
+  document: TextDocument,
+  position: Position,
+): Promise<{ readonly uri: Uri; readonly line: number }[]> => {
+  const found = await commands.executeCommand<(Location | LocationLink)[]>(
+    'vscode.executeDefinitionProvider',
+    document.uri,
+    position,
+  );
+  return found.map((definition) =>
+    'range' in definition
+      ? { uri: definition.uri, line: definition.range.start.line }
+      : { uri: definition.targetUri, line: definition.targetRange.start.line },
+  );
+};
+
+const quickFixesFor = (
+  uri: Uri,
+  { range }: Diagnostic,
+): Thenable<CodeAction[]> =>
+  commands.executeCommand<CodeAction[]>(
+    'vscode.executeCodeActionProvider',
+    uri,
+    range,
+    'quickfix',
   );
 
 const nonEmpty = <Item>(items: readonly Item[]): readonly Item[] | undefined =>
@@ -175,21 +225,195 @@ export const run = (): Promise<void> =>
         );
         assertEqual(hovers.length, 1);
 
-        const definitions = await commands.executeCommand<
-          (Location | LocationLink)[]
-        >(
-          'vscode.executeDefinitionProvider',
-          document.uri,
+        const definitions = await definitionsAt(
+          document,
           positionOf(document, 'add(1, 2) == 3'),
         );
         assertEqual(
-          definitions.map((definition) =>
-            'range' in definition
-              ? definition.range.start.line
-              : definition.targetRange.start.line,
-          ),
+          definitions.map(({ line }) => line),
           [2],
         );
+      },
+    },
+    {
+      name: 'shows the types of variables on hover and as hints',
+      run: async () => {
+        const document = await open('demo/names.blood');
+        const hovers = await eventually('the type of a variable', async () =>
+          nonEmpty(await hoversAt(document, 'sum + point')),
+        );
+        assertEqual(hovers.length, 1);
+        assertEqual(/\bsum: u64\b/.test(hoverText(hovers)), true);
+
+        const hints = await eventually('inlay hints', async () => {
+          const found = await commands.executeCommand<InlayHint[]>(
+            'vscode.executeInlayHintProvider',
+            document.uri,
+            new Range(0, 0, document.lineCount, 0),
+          );
+          return nonEmpty(found);
+        });
+        const labels = hints.map(({ label, position }) => [
+          position.line,
+          typeof label === 'string'
+            ? label
+            : label.map(({ value }) => value).join(''),
+        ]);
+        // The literal in the line above already names its type.
+        assertEqual(labels, [[9, ': u64']]);
+      },
+    },
+    {
+      name: 'finds fields, and names of the standard library',
+      run: async () => {
+        const document = await open('demo/names.blood');
+        const [field] = await eventually('the field', async () =>
+          nonEmpty(
+            await definitionsAt(
+              document,
+              positionAfter(document, 'sum + point.'),
+            ),
+          ),
+        );
+        assertEqual(field?.uri.toString(), document.uri.toString());
+        assertEqual(field?.line, 2);
+
+        const [method] = await eventually('a method of `str`', async () =>
+          nonEmpty(
+            await definitionsAt(
+              document,
+              positionAfter(document, 'right: text.'),
+            ),
+          ),
+        );
+        assertEqual(method?.uri.scheme, 'blood-std');
+        if (!method) return;
+        const library = await workspace.openTextDocument(method.uri);
+        assertEqual(library.languageId, 'blood');
+        assertEqual(/\blen\b/.test(library.lineAt(method.line).text), true);
+      },
+    },
+    {
+      name: 'completes members and shows parameters',
+      run: async () => {
+        const document = await open('demo/names.blood');
+        const labels = await eventually('the members of `Point`', async () => {
+          const { items } = await commands.executeCommand<CompletionList>(
+            'vscode.executeCompletionItemProvider',
+            document.uri,
+            positionAfter(document, 'sum + point.'),
+            '.',
+          );
+          const found = items.map(({ label }) =>
+            typeof label === 'string' ? label : label.label,
+          );
+          return found.includes('total') ? found : undefined;
+        });
+        assertEqual(
+          ['left', 'right', 'total'].filter((name) => !labels.includes(name)),
+          [],
+        );
+
+        const help = await eventually('the parameters of `measure`', async () =>
+          commands.executeCommand<SignatureHelp | undefined>(
+            'vscode.executeSignatureHelpProvider',
+            document.uri,
+            positionAfter(document, 'measure("abc", '),
+          ),
+        );
+        assertEqual(help.activeParameter, 1);
+        assertEqual(help.signatures[0]?.parameters.length, 2);
+      },
+    },
+    {
+      name: 'finds references',
+      run: async () => {
+        const document = await open('demo/names.blood');
+        const references = await eventually('the references', async () =>
+          nonEmpty(
+            await commands.executeCommand<Location[]>(
+              'vscode.executeReferenceProvider',
+              document.uri,
+              positionAfter(document, 'fn Point.'),
+            ),
+          ),
+        );
+        assertEqual(
+          references
+            .map(({ range }) => range.start.line)
+            .filter((line) => line !== 5),
+          [9],
+        );
+      },
+    },
+    {
+      name: 'fixes a compiler error',
+      run: async () => {
+        const uri = file('second/fixable.blood');
+        await writeFile(
+          uri.fsPath,
+          'namespace second.fixable\n\npub struct Bust {}\n\npub fn risky(n: u64) -> u64 fails { Bust } { if n > 3 { fail Bust {} } else { n } }\n\npub fn calm() -> u64 { risky(1) }\n',
+        );
+        const document = await open('second/fixable.blood');
+        const [error] = await eventually('the unhandled failure', () =>
+          nonEmpty(
+            diagnosticsFrom(uri, 'blood').filter(
+              ({ code }) => code === 'unhandled_failure',
+            ),
+          ),
+        );
+        if (!error) return;
+        assertEqual(error.message.startsWith('rejected'), false);
+        const [fix] = await quickFixesFor(uri, error);
+        assertEqual(fix?.isPreferred, true);
+        if (fix?.edit) await workspace.applyEdit(fix.edit);
+        assertEqual(
+          document.lineAt(6).text,
+          'pub fn calm() -> u64 fails { Bust } { risky(1)? }',
+        );
+        await eventually('the error to disappear', () =>
+          diagnosticsFrom(uri, 'blood').length === 0 ? true : undefined,
+        );
+        await document.save();
+      },
+    },
+    {
+      name: 'shows the errors of closed files after a save',
+      run: async () => {
+        const closed = file('second/closed.blood');
+        await writeFile(
+          closed.fsPath,
+          'namespace second.closed\n\npub fn three() -> str { 3 }\n',
+        );
+        const gone = file('second/gone.blood');
+        await writeFile(
+          gone.fsPath,
+          'namespace second.gone\n\npub fn four() -> str { 4 }\n',
+        );
+        const document = await open('second/fixable.blood');
+        await window.activeTextEditor?.edit((edit) =>
+          edit.insert(new Position(1, 0), '\n'),
+        );
+        await document.save();
+        const [error] = await eventually('the error of a closed file', () =>
+          nonEmpty(diagnosticsFrom(closed, 'blood')),
+        );
+        assertEqual(error?.code, 'type_mismatch');
+        assertEqual(error?.range.start.line, 2);
+
+        await eventually('the error of another file', () =>
+          nonEmpty(diagnosticsFrom(gone, 'blood')),
+        );
+        await rm(gone.fsPath);
+        await eventually('the error to go with its file', () =>
+          diagnosticsFrom(gone, 'blood').length === 0 ? true : undefined,
+        );
+
+        // The language server takes over when the file opens.
+        await open('second/closed.blood');
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        assertEqual(diagnosticsFrom(closed, 'blood').length, 1);
+        await rm(closed.fsPath);
       },
     },
     {
@@ -320,6 +544,24 @@ export const run = (): Promise<void> =>
               code === 'unmarked_copy' && range.start.line === 2,
           ),
           true,
+        );
+
+        const finding = findings.find(({ code }) => code === 'unmarked_copy');
+        if (!finding) return;
+        const fixes = await quickFixesFor(uri, finding);
+        assertEqual(
+          fixes.map(({ title }) => title),
+          [
+            'Add `@derive(Copy)`',
+            'Turn off `unmarked_copy` in blood-lint.json',
+          ],
+        );
+        const [{ edit } = {}] = fixes;
+        if (edit) await workspace.applyEdit(edit);
+        assertEqual(document.lineAt(2).text, '@derive(Copy)');
+        await document.save();
+        await eventually('the finding to disappear', () =>
+          diagnosticsFrom(uri, 'blood lint').length === 0 ? true : undefined,
         );
       },
     },
