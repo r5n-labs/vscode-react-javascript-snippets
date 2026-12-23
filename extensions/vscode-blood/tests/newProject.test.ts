@@ -6,6 +6,7 @@ import {
   readFile,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,11 +21,13 @@ const fileUri = (fsPath: string): FakeUri => ({ fsPath, scheme: 'file' });
 /** What the user does in each dialog, and what the extension did. */
 const user = {
   kind: 'Package',
+  place: '',
   parent: '',
   inputs: [] as string[],
   button: undefined as string | undefined,
 };
 let done: string[] = [];
+let shown = '';
 let openFolders: string[] = [];
 let command: () => Promise<void> = () => Promise.resolve();
 
@@ -51,7 +54,9 @@ await mock.module('vscode', () => ({
   },
   window: {
     showQuickPick: (items: readonly { readonly label: string }[]) =>
-      Promise.resolve(items.find(({ label }) => label === user.kind)),
+      Promise.resolve(
+        items.find(({ label }) => label === user.kind || label === user.place),
+      ),
     showOpenDialog: () => Promise.resolve([fileUri(user.parent)]),
     showInputBox: ({ prompt, value }: { prompt: string; value?: string }) => {
       if (value !== undefined) done.push(`name? ${value}: ${prompt}`);
@@ -61,6 +66,7 @@ await mock.module('vscode', () => ({
     showErrorMessage: ask('error'),
     showInformationMessage: ask('info'),
     showTextDocument: ({ fsPath }: FakeUri) => {
+      shown = fsPath;
       done.push(`show ${basename(fsPath)}`);
       return Promise.resolve();
     },
@@ -93,7 +99,9 @@ const FAKE_COMPILER = `#!/bin/sh
 echo "$*" >> '${calls}'
 case "$*" in
   *--name=*\\ *|*My\\ App) echo '{"ok":false,"error":"bad_package_name","message":"invalid name (pass --name PKG to choose a valid identifier)"}'; exit 2;;
+  *--name=con|*my.con|*/con) echo "{\\"ok\\":false,\\"error\\":\\"reserved_name\\",\\"message\\":\\"'con' is reserved; pick another name or pass --name PKG\\"}"; exit 2;;
 esac
+if [ -L "$3" ]; then echo '{"ok":false,"error":"not_a_dir","message":"not a directory"}'; exit 2; fi
 mkdir -p "$3"
 echo 'Package {}' > "$3/package.blood"
 echo "{\\"ok\\":true,\\"files\\":[\\"$3/package.blood\\",\\"$3/main.blood\\"]}"
@@ -102,6 +110,7 @@ echo "{\\"ok\\":true,\\"files\\":[\\"$3/package.blood\\",\\"$3/main.blood\\"]}"
 beforeEach(async () => {
   user.parent = await mkdtemp(join(base, 'parent-'));
   user.kind = 'Package';
+  user.place = '';
   user.inputs = [];
   user.button = undefined;
   done = [];
@@ -164,6 +173,39 @@ test('asks for a package name until blood accepts it', async () => {
     'name? my_app: invalid name',
     'name? still wrong: invalid name',
   ]);
+});
+
+test('asks for another name if only the package name is reserved', async () => {
+  user.inputs = ['my.con', 'con', 'my_app'];
+  const folder = join(user.parent, 'my.con');
+  expect(await runCommand()).toEqual([
+    `--json new ${folder}`,
+    `--json new ${folder} --name=con`,
+    `--json new ${folder} --name=my_app`,
+  ]);
+  expect(done.slice(0, 2)).toEqual([
+    "name? my_con: 'con' is reserved; pick another name",
+    "name? con: 'con' is reserved; pick another name",
+  ]);
+
+  done = [];
+  user.inputs = ['con', 'my_app'];
+  await runCommand();
+  expect(done).toEqual([
+    "error: The project was not created: 'con' is reserved; pick another name",
+  ]);
+});
+
+test('creates a project in an open folder that is a link', async () => {
+  const real = join(user.parent, 'real');
+  const link = join(user.parent, 'link');
+  await mkdir(real);
+  await symlink(real, link);
+  openFolders = [link];
+  user.place = 'Use "link"';
+  expect(await runCommand()).toEqual([`--json new ${real}`]);
+  expect(done).toEqual(['show main.blood']);
+  expect(shown).toBe(join(link, 'main.blood'));
 });
 
 test('does not touch a folder with files without a yes', async () => {

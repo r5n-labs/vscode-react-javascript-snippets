@@ -1,4 +1,4 @@
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 
@@ -167,6 +167,25 @@ const createProject = async (
   };
 };
 
+/**
+ * What blood says against the package name, if another name can help. A
+ * reserved name in the path itself, such as a folder called `con`, stays
+ * refused with every package name.
+ */
+const nameProblem = (
+  result: NewProjectResult,
+  folder: string,
+): string | undefined => {
+  if (result._tag !== 'Refused') return undefined;
+  const { reason, message } = result;
+  if (reason === 'bad_package_name') return message;
+  if (reason !== 'reserved_name') return undefined;
+  const [, refused] = /^'(.*?)'/.exec(message) ?? [];
+  return refused === undefined || folder.split(sep).includes(refused)
+    ? undefined
+    : message;
+};
+
 /** Asks for another package name for as long as blood refuses the present one. */
 const createWithName = async (
   binary: BloodBinary,
@@ -182,12 +201,11 @@ const createWithName = async (
         ...(name === undefined ? [] : [`--name=${name}`]),
       ]),
   );
-  if (result._tag !== 'Refused' || result.reason !== 'bad_package_name') {
-    return result;
-  }
+  const problem = nameProblem(result, folder);
+  if (problem === undefined) return result;
   const other = await window.showInputBox({
     title: `${TITLE}: Package Name`,
-    prompt: result.message,
+    prompt: problem,
     value: name ?? proposePackageName(basename(folder)),
     ignoreFocusOut: true,
   });
@@ -347,7 +365,9 @@ const newProject = async ({
   const folder = await askFolder();
   if (folder === undefined || !(await mayUse(folder))) return;
 
-  const result = await createWithName(binary, folder, kind.flags);
+  // blood refuses a link as the folder, even if it leads to a folder.
+  const target = await realpath(folder).catch(() => folder);
+  const result = await createWithName(binary, target, kind.flags);
   if (!result) return;
   if (result._tag !== 'Created') {
     output.error(`blood new ${folder}: ${result.message}`);
@@ -357,7 +377,11 @@ const newProject = async ({
     return;
   }
   output.info(`Created ${result.files.join(', ')}`);
-  await openProject(folder, kind, result.files, memory);
+  // The window knows the folder by the path that the user chose.
+  const files = result.files.map((file) =>
+    join(folder, relative(target, file)),
+  );
+  await openProject(folder, kind, files, memory);
 };
 
 /** Opening a folder restarts the extension, so the file is shown after that. */
