@@ -51,9 +51,8 @@
     "prefix": "prop",
     "description": "Test that checks a rule on generated values, once per seed",
     "body": [
-      "test \"${1:halving never makes a number larger}\" (seed: u64) {",
-      "\tlet tape = std.tape.fresh(seed)",
-      "\tlet ${2:n} = tape.draw<${3:u64}>()",
+      "test \"${1:halving never makes a number larger}\" (seed: u64, mut random: std.Tape) {",
+      "\tlet ${2:n} = random.draw<${3:u64}>()",
       "\tassert ${0:n / 2 <= n}",
       "}"
     ]

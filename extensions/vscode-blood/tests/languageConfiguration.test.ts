@@ -5,13 +5,23 @@ import configuration from '../language-configuration.json';
 const words = (text: string): string[] =>
   text.match(new RegExp(configuration.wordPattern, 'g')) ?? [];
 
-const { increaseIndentPattern, decreaseIndentPattern } =
+const { increaseIndentPattern, decreaseIndentPattern, indentNextLinePattern } =
   configuration.indentationRules;
 
-const continues = (before: string): boolean =>
-  configuration.onEnterRules.some(({ beforeText }) =>
-    new RegExp(beforeText).test(before),
-  );
+type EnterRule = {
+  readonly beforeText: string;
+  readonly afterText?: string;
+  readonly action: { readonly indent: string };
+};
+
+/** What the first matching rule does on Enter. VS Code tries them in order. */
+const actionOnEnter = (before: string, after = ''): string | undefined => {
+  const rules: readonly EnterRule[] = configuration.onEnterRules;
+  return rules.find(
+    ({ beforeText, afterText = '' }) =>
+      new RegExp(beforeText).test(before) && new RegExp(afterText).test(after),
+  )?.action.indent;
+};
 
 test('a word is a whole name, raw name or number', () => {
   expect(words('let r#type = $name + item.count')).toEqual([
@@ -40,6 +50,9 @@ test.each([
   'let total = sum(',
   'let items = [',
   'items.each({ mut item =>',
+  'rows.fold(0) { (sum, row) =>',
+  'items.sort_by({ (a: u64, b: u64) -> std.Ordering =>',
+  'items.each { bytes: [u8] => // note',
   'if open == \'{\' { // the brace is "{"',
   'let url = "https://example.com" + join(  ',
 ])('indents after %s', (line) => {
@@ -54,6 +67,7 @@ test.each([
   'let quote = "\\"{"',
   'fn unit() {}',
   '.Some(n) => n,',
+  '.Some(n) =>',
   '',
 ])('does not indent after %s', (line) => {
   expect(line).not.toMatch(new RegExp(increaseIndentPattern));
@@ -68,12 +82,32 @@ test('a closing bracket at the start of a line outdents it', () => {
   for (const line of ['f(x)', '// }', 'x }']) expect(line).not.toMatch(pattern);
 });
 
+test('only the line after the arrow of a match arm is indented', () => {
+  const pattern = new RegExp(indentNextLinePattern);
+
+  for (const line of ['.Some(n) =>', '"a => b" => // note', '_ if n > 1 =>']) {
+    expect(line).toMatch(pattern);
+  }
+  for (const line of ['.Some(n) => n,', '// n =>', 'let arrow = "=>"']) {
+    expect(line).not.toMatch(pattern);
+  }
+});
+
 test('Enter continues doc comments only', () => {
-  expect(continues('/// Adds two')).toBe(true);
-  expect(continues('    ///')).toBe(true);
-  expect(continues('// note')).toBe(false);
-  expect(continues('//// section ////')).toBe(false);
-  expect(continues('let a = 1 /// note')).toBe(false);
+  expect(actionOnEnter('/// Adds two')).toBe('none');
+  expect(actionOnEnter('    ///')).toBe('none');
+  expect(actionOnEnter('// note')).toBeUndefined();
+  expect(actionOnEnter('//// section ////')).toBeUndefined();
+  expect(actionOnEnter('let a = 1 /// note')).toBeUndefined();
+});
+
+test.each([
+  ['let doubled = items.map { x =>', '}'],
+  ['rows.fold(0) { (sum, row) =>', ' }'],
+  ['items.sort_by({ (a: u64, b: u64) -> std.Ordering =>', '})'],
+])('Enter opens an indented line in %s%s', (before, after) => {
+  expect(actionOnEnter(before, after)).toBe('indentOutdent');
+  expect(actionOnEnter(before)).toBeUndefined();
 });
 
 test('region markers do not match prose', () => {
