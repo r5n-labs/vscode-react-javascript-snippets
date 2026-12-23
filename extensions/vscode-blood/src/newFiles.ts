@@ -12,7 +12,9 @@ import {
 
 import { maskSkipped } from './scan';
 
-const NAMESPACE = /^[ \t]*namespace[ \t]+([\w.]+)/gm;
+const NAMESPACE = /^[ \t]*namespace[ \t]+([^;\n]*)/gm;
+/** `r#` makes a name of a keyword, as in `std.r#test`. */
+const NAMESPACE_NAME = /^(?:r#)?\w+(?:\.(?:r#)?\w+)*$/;
 const MANIFEST = /^(?:package|workspace)\.blood$/;
 
 export type SiblingFile = { readonly name: string; readonly text: string };
@@ -43,12 +45,24 @@ export const sharedNamespace = (
     compared.flatMap(({ text }) => {
       const names = Array.from(
         maskSkipped(text).matchAll(NAMESPACE),
-        ([, name]) => name,
+        ([, name = '']) => name.trim(),
       );
       return names.length === 0 ? [undefined] : names;
     }),
   );
-  return found.size === 1 ? [...found][0] : undefined;
+  const [name] = found;
+  return found.size === 1 && name !== undefined && NAMESPACE_NAME.test(name)
+    ? name
+    : undefined;
+};
+
+/** An open file can have changes that are not on the disk yet. */
+const readSource = async (path: string): Promise<string> => {
+  const open = workspace.textDocuments.find(
+    ({ uri }) => uri.scheme === 'file' && uri.fsPath === path,
+  );
+  // A file that cannot be read has no namespace, so there is no answer.
+  return open?.getText() ?? readFile(path, 'utf8').catch(() => '?');
 };
 
 const readSiblings = async (file: string): Promise<SiblingFile[]> => {
@@ -59,8 +73,7 @@ const readSiblings = async (file: string): Promise<SiblingFile[]> => {
       .filter((name) => isSource(name) && name !== basename(file))
       .map(async (name) => ({
         name,
-        // A file that cannot be read has no namespace, so there is no answer.
-        text: await readFile(join(folder, name), 'utf8').catch(() => '?'),
+        text: await readSource(join(folder, name)),
       })),
   );
 };

@@ -7,6 +7,7 @@ type Listener = (event: unknown) => void;
 
 let onCreate: Listener = () => {};
 let onActivate: Listener = () => {};
+let openDocuments: object[] = [];
 
 await mock.module('vscode', () => ({
   Disposable: { from: () => undefined },
@@ -23,6 +24,9 @@ await mock.module('vscode', () => ({
     },
   },
   workspace: {
+    get textDocuments() {
+      return openDocuments;
+    },
     onDidCreateFiles: (listener: Listener) => {
       onCreate = listener;
     },
@@ -47,6 +51,17 @@ test('needs one namespace that all files of the folder agree on', () => {
   expect(sharedNamespace('new.blood', [manifest])).toBeUndefined();
 });
 
+test('keeps the raw names of a namespace and accepts only whole ones', () => {
+  const namespaceFrom = (line: string): string | undefined =>
+    sharedNamespace('new.blood', [{ name: 'a.blood', text: `${line}\n` }]);
+
+  expect(namespaceFrom('namespace std.r#test;')).toBe('std.r#test');
+  expect(namespaceFrom('namespace r#fn.app // code\r')).toBe('r#fn.app');
+  expect(namespaceFrom('namespace app; fn f() {}')).toBe('app');
+  expect(namespaceFrom('namespace app.new-name')).toBeUndefined();
+  expect(namespaceFrom('namespace app.')).toBeUndefined();
+});
+
 test('leaves tests with their own namespace out for code only', () => {
   const siblings = [
     { name: 'cli.blood', text: 'namespace cli' },
@@ -57,7 +72,15 @@ test('leaves tests with their own namespace out for code only', () => {
 });
 
 test('writes the line once, into an empty file that the user opens', async () => {
-  await writeFile(join(folder, 'shop.blood'), 'namespace shop\n');
+  await writeFile(join(folder, 'shop.blood'), 'namespace old\n');
+  // The old side of a comparison has the same path as the file.
+  openDocuments = [
+    ['git', 'namespace old'],
+    ['file', 'namespace shop'],
+  ].map(([scheme, text]) => ({
+    uri: { scheme, fsPath: join(folder, 'shop.blood') },
+    getText: () => text,
+  }));
   const inserted: string[] = [];
   const editorOf = (name: string, text = '') => ({
     document: {
