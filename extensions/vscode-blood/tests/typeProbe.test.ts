@@ -40,7 +40,10 @@ const readingErrors = (text: string): [number, string][] => {
   }
   const open = openBracket(maskLiterals(text));
   if (open !== undefined) return [[open, 'unclosed_delimiter: unclosed']];
-  // It goes on reading after `let k =` and stops at the next word.
+  // It goes on reading after half a declaration, up to a word of the next one.
+  const next = /(?<=^pub fn\s+(?:pub )?)fn\b/m.exec(text)?.index;
+  if (next !== undefined) return [[next, 'syntax_error: expected `(`']];
+  // The same after `let k =`.
   const below = /(?<==\n\s*)let\b/.exec(text)?.index;
   if (below === undefined) return [];
   return [[below, 'syntax_error: `let` cannot start here']];
@@ -139,30 +142,39 @@ pub fn helper(s: str) -> u64 {
 pub fn below(s: str) -> str { "c" }
 `;
 
-/** Asks for the variables at `|`; `saved` is what the disk has. */
+/**
+ * Asks for the variables at `|`; `saved` is what the disk has. Another call can
+ * have other texts, as when somebody goes on writing.
+ */
 const askAt = (
-  marked: string,
-  other: string,
-  saved: string = other,
+  firstMarked: string,
+  firstOther: string,
+  saved: string = firstOther,
   errorsAtOnce = 10,
 ): {
-  readonly ask: () => Promise<string | undefined>;
+  readonly ask: (
+    marked?: string,
+    other?: string,
+  ) => Promise<string | undefined>;
   readonly runs: () => number;
+  /** The text of the other file in the last run. */
+  readonly lastOther: () => string | undefined;
 } => {
-  const offset = marked.indexOf('|');
-  const text = marked.replace('|', '');
-  const [question] = askAboutCursor(readSource(text), offset);
-  if (!question) throw new Error('no question');
   const disk = new Map([
     ['b.blood', saved],
-    [ASKED, text],
+    [ASKED, firstMarked.replace('|', '')],
   ]);
   const questions = createCompilerQuestions(async (path) => disk.get(path));
   let runs = 0;
+  let lastOther: string | undefined;
   return {
     runs: () => runs,
-    ask: () =>
-      questions.ask(
+    lastOther: () => lastOther,
+    ask: async (marked = firstMarked, other = firstOther) => {
+      const text = marked.replace('|', '');
+      const [question] = askAboutCursor(readSource(text), marked.indexOf('|'));
+      if (!question) throw new Error('no question');
+      return questions.ask(
         {
           path: ASKED,
           question,
@@ -171,13 +183,16 @@ const askAt = (
             [ASKED, text],
             ['b.blood', other],
           ]),
+          savedTexts: new Map(),
           check: async (texts) => {
             runs += 1;
+            lastOther = texts.get('b.blood') ?? saved;
             return fakeCheck(new Map([...disk, ...texts]), errorsAtOnce);
           },
         },
         newBudget(),
-      ),
+      );
+    },
   };
 };
 
@@ -216,6 +231,12 @@ describe('unfinished code does not hide an answer', () => {
     ['an open string in another file', inOther('s.len()', '"abc'), BOTH],
     ['an unknown type in a signature', inUnsaved('s: str', 's: Nope'), BOTH],
     ['an unknown type in a struct', inUnsaved('u64 }', 'Nope }'), BOTH],
+    [
+      'half a function',
+      inOther('pub fn below', 'pub fn\n\npub fn below'),
+      BOTH,
+    ],
+    ['half a function above', inAsked('fn good', 'pub fn\n\nfn good'), BOTH],
     ['an unknown type on the disk', inOther('u64 }', 'Nope }'), BOTH],
     ['an unknown name in the function above', inAsked('x\n', 'nothing'), BOTH],
     ['an open bracket in the function above', inAsked('x\n', 'x.f('), BOTH],
@@ -234,6 +255,54 @@ describe('unfinished code does not hide an answer', () => {
     const runs = asked.runs();
     expect(hasAnswer((await asked.ask()) ?? '')).toBe(true);
     expect(asked.runs()).toBe(runs + 1);
+  });
+
+  // Finished code begins with the same text as it had while it was open.
+  test.each([
+    ['a function', 'fn zz() -> u64 {\n', '    let k = 1\n    k\n}\n'],
+    ['a function at the margin', 'fn zz() -> u64 {\n', 'let k = 1\nk\n}\n'],
+    [
+      'a string',
+      'fn zz() -> u64 {\n    f("a\n',
+      '    d")\n    let k = 1\n    k\n}\n',
+    ],
+  ])('%s that is finished after a repair', async (_name, start, rest) => {
+    const inOne = askAt(`${ASKED_TEXT}\n${start}`, OTHER);
+    expect(namesIn(await inOne.ask())).toEqual(BOTH);
+    const last = `${ASKED_TEXT.replace('|', '')}\n${start}${rest}`;
+    const at = last.lastIndexOf('}');
+    const runs = inOne.runs();
+    const answer = await inOne.ask(`${last.slice(0, at)}|${last.slice(at)}`);
+    expect(namesIn(answer)).toEqual(['k']);
+    expect(inOne.runs()).toBe(runs + 1);
+
+    const inTwo = askAt(ASKED_TEXT, `${OTHER}\n${start}`);
+    await inTwo.ask();
+    const finished = `${OTHER}\n${start}${rest}`;
+    expect(namesIn(await inTwo.ask(ASKED_TEXT, finished))).toEqual(BOTH);
+    expect(inTwo.lastOther()).toBe(finished);
+  });
+
+  test('a refused declaration does not bring back others', async () => {
+    const changed = OTHER.replace(
+      's: str) -> str { "c" }',
+      's: str) -> u8 { 3 }',
+    );
+    for (const struct of ['{ size: Nope }', '{ size: ']) {
+      const text = changed.replace('{ size: u64 }', struct);
+      const asked = askAt(ASKED_TEXT, text, OTHER);
+      expect(namesIn(await asked.ask())).toEqual(BOTH);
+      expect(asked.lastOther()).toContain('Item { size: u64 }');
+      expect(asked.lastOther()).toContain('-> u8 { 3 }');
+    }
+  });
+
+  test('a type from a repair is hidden, the same type of a user is not', async () => {
+    const line = 'let ip = std.sys.IpFamily.V4';
+    const right = askAt(above(line)[0], OTHER);
+    expect(namesIn(await right.ask())).toEqual(['ip', ...BOTH]);
+    const wrong = askAt(above(`${line}\n    let k = wrong()`)[0], OTHER);
+    expect(namesIn(await wrong.ask())).toEqual(BOTH);
   });
 
   test('many errors need more than one question', async () => {
@@ -270,6 +339,7 @@ test('a type name that blood refuses costs only its list', async () => {
           [ASKED, text],
           ['b.blood', OTHER],
         ]),
+        savedTexts: new Map(),
         check: async (texts) => {
           used.push(/<\((.*)\)>/.exec(texts.get(ASKED) ?? '')?.[1] ?? '');
           return fakeCheck(texts);
@@ -484,12 +554,22 @@ describe('a name that can be a variable', () => {
     ['xs.map { count => 1 }', 'count'],
     ['match x { .Some(count) => 1 }', 'count'],
     ['match x { .Some(mut count) => 1 }', 'count'],
+    ['match x {\n  count if true => 1\n}', 'count'],
+    // Words with a meaning of their own that blood accepts as names.
+    ['let from = 1', 'from'],
+    ['let (view, scope) = pair', 'scope'],
+    ['let assert = 1', 'assert'],
+    ['fn f(str: u64) {}', 'str'],
+    ['let (u8, b) = pair', 'u8'],
+    ['match x { .Some(bool) => 1 }', 'bool'],
   ])('%s', (code, name) => {
     expect(bindsName(code, name)).toBe(true);
   });
 
   test.each([
     ['let y: u64 = x', 'u64'],
+    ['fn f(y: u64, z: str) {}', 'u64'],
+    ['fn f(y: Map<str, u64>) {}', 'str'],
     ['if true { 1 }', 'true'],
     ['match x { .Some(return) => 1 }', 'return'],
     ['let n = helper(1)', 'helper'],

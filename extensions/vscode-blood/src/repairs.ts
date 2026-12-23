@@ -39,6 +39,13 @@ export type Repair = {
   readonly text: string;
   /** Functions without their body. That holds as long as their text does. */
   readonly emptied: readonly Swap[];
+  /**
+   * Repairs of code that somebody still writes. The finished code can begin
+   * with the same piece, so they hold only as long as the whole file does.
+   */
+  readonly closed: readonly Swap[];
+  /** Whether a variable has got a value, and so a type, from the repair. */
+  readonly hasUnknown: boolean;
 };
 
 type Edit = Range & { readonly text: string };
@@ -281,32 +288,111 @@ const withCopies = (
     : [found];
 };
 
+type Emptied = {
+  readonly edits: readonly Edit[];
+  /** Whether brackets or quotes were open, so that a guess ended the code. */
+  readonly isGuess: boolean;
+};
+
 /** How to empty the functions in which blood found something unreadable. */
 const emptyRefused = (
   source: Source,
   refusals: readonly Refusal[],
-): readonly Edit[] => {
+): Emptied => {
   const { text } = source;
   const string = closeString(source, refusals);
-  if (string) return [string];
+  if (string) return { edits: [string], isGuess: true };
   // After an open bracket blood can complain about a later function.
   const unfinished = findUnfinished(source);
   if (unfinished.length > 0) {
-    return unfinished.flatMap((item) => emptyUnfinished(source, item) ?? []);
+    const edits = unfinished.flatMap(
+      (item) => emptyUnfinished(source, item) ?? [],
+    );
+    return { edits, isGuess: true };
   }
   const units = new Set(
     refusals.flatMap((refusal) => withCopies(source, offsetOf(text, refusal))),
   );
-  return [...units]
+  const edits = [...units]
     .map((unit) => emptyUnit(source, unit))
     .filter((edit) => edit.text !== text.slice(edit.start, edit.end));
+  return { edits, isGuess: false };
+};
+
+/** What the next question can use again. */
+const swapsOf = (
+  text: string,
+  { edits, isGuess }: Emptied,
+): Pick<Repair, 'emptied' | 'closed'> => {
+  const swaps = edits
+    .map((edit) => swapFor(text, edit))
+    // A piece with a hole will not come back.
+    .filter(({ piece }) => !piece.includes(ANY_HOLE));
+  if (!isGuess) return { emptied: swaps, closed: [] };
+  // The beginning of an open function can also be that of a finished one.
+  const closed = swaps.filter(
+    ({ piece }) => text.indexOf(piece) === text.lastIndexOf(piece),
+  );
+  return { emptied: [], closed };
+};
+
+/** What tells a declaration from the others of its file. */
+const headingOf = (
+  { text, code }: Source,
+  { head, end, keyword }: Item,
+): string | undefined => {
+  if (keyword === undefined) return undefined;
+  const heading = code.slice(head, end);
+  const name = /^(?:impl|test|prop)$/.test(keyword)
+    ? text.slice(head, end).split(/[{\n]/, 1)[0]?.trim()
+    : new RegExp(`\\b${keyword}\\s+(?:r#)?([\\w.]+)`).exec(heading)?.[1];
+  return name && `${keyword} ${name}`;
+};
+
+/** The same declaration in another text of the file, if that is certain. */
+const itemIn = (
+  other: Source,
+  source: Source,
+  item: Item,
+): string | undefined => {
+  const heading = headingOf(source, item);
+  if (heading === undefined) return undefined;
+  const same = (from: Source): Item[] =>
+    findItems(from).filter((found) => headingOf(from, found) === heading);
+  const [found, ...more] = same(other);
+  if (!found || more.length > 0 || same(source).length > 1) return undefined;
+  return isFinished(other.code, found)
+    ? `${other.text.slice(found.start, found.end).trimEnd()}\n`
+    : undefined;
+};
+
+/**
+ * The place that an error is about. After half a declaration, such as `pub fn`,
+ * blood goes on reading and refuses the first words of the next one.
+ */
+const placeOf = (
+  { text, code }: Source,
+  items: readonly Item[],
+  refusal: Refusal,
+): number => {
+  const offset = offsetOf(text, refusal);
+  if (refusal.code !== 'syntax_error') return offset;
+  const index = items.findLastIndex(({ start }) => start <= offset);
+  const item = items[index];
+  const above = items[index - 1];
+  if (!item?.keyword || !above) return offset;
+  const isHeading = /^(?:[a-z]+\s+)*$/.test(code.slice(item.head, offset));
+  const isWhole = code.slice(above.head, above.end).trimEnd().endsWith('}');
+  return isHeading && !isWhole ? above.head : offset;
 };
 
 const removeItem = (
-  { text, units }: Source,
+  source: Source,
   items: readonly Item[],
   offset: number,
+  lastRead: Source | undefined,
 ): Edit | undefined => {
+  const { text, units } = source;
   const line = lineAround(text, offset);
   // A doc comment that has nothing below it yet.
   const docs = /^(?:[ \t]*\/\/\/.*\n?)+/.exec(text.slice(line.start))?.[0];
@@ -324,27 +410,44 @@ const removeItem = (
   const finished = units.find(
     ({ start, end }) => item.start <= start && end < offset,
   );
-  const start = item.keyword === 'fn' && finished ? finished.end : item.start;
-  return replaceRange(text, { start, end: item.end }, '', '');
+  if (item.keyword === 'fn' && finished) {
+    return replaceRange(text, { start: finished.end, end: item.end }, '', '');
+  }
+  const last = lastRead && itemIn(lastRead, source, item);
+  const isOther =
+    last?.trimEnd() !== text.slice(item.start, item.end).trimEnd();
+  return replaceRange(
+    text,
+    item,
+    last !== undefined && isOther ? last : '',
+    '',
+  );
 };
 
-/** How to take away declarations that have no body to empty. */
+/**
+ * How to take away declarations that have no body to empty. `lastRead` is a
+ * text of the file that blood could read. Only the refused declaration comes
+ * from it, because the others can have changed since.
+ */
 const removeRefused = (
   source: Source,
   refusals: readonly Refusal[],
+  lastRead?: Source,
 ): readonly Edit[] => {
   const items = findItems(source);
   const unfinished = findUnfinished(source);
   const offsets =
     unfinished.length > 0
       ? unfinished.map(({ head }) => head)
-      : refusals.map((refusal) => offsetOf(source.text, refusal));
-  return offsets.flatMap((offset) => removeItem(source, items, offset) ?? []);
+      : refusals.map((refusal) => placeOf(source, items, refusal));
+  return offsets.flatMap(
+    (offset) => removeItem(source, items, offset, lastRead) ?? [],
+  );
 };
 
 /**
  * Changes a file that a question is not about. `lastRead` is a text of it that
- * blood could read, which is better than one without a declaration.
+ * blood could read: an earlier declaration is better than none.
  */
 export const repairFile = (
   text: string,
@@ -353,18 +456,25 @@ export const repairFile = (
 ): Repair | undefined => {
   const source = readSource(text);
   const emptied = emptyRefused(source, refusals);
-  if (emptied.length > 0) {
+  if (emptied.edits.length > 0) {
     return {
-      text: applyEdits(text, withoutRepeats(emptied)),
-      emptied: emptied.map((edit) => swapFor(text, edit)),
+      text: applyEdits(text, withoutRepeats(emptied.edits)),
+      ...swapsOf(text, emptied),
+      hasUnknown: false,
     };
   }
-  if (lastRead !== undefined && lastRead !== text) {
-    return { text: lastRead, emptied: [] };
-  }
-  const removed = removeRefused(source, refusals);
+  const removed = removeRefused(
+    source,
+    refusals,
+    lastRead === undefined ? undefined : readSource(lastRead),
+  );
   return removed.length > 0
-    ? { text: applyEdits(text, withoutRepeats(removed)), emptied: [] }
+    ? {
+        text: applyEdits(text, withoutRepeats(removed)),
+        emptied: [],
+        closed: [],
+        hasUnknown: false,
+      }
     : undefined;
 };
 
@@ -491,8 +601,9 @@ export const repairQuestion = (
   const asked = source.units.find(({ start, end }) =>
     HOLE.test(text.slice(start, end)),
   );
+  const items = findItems(source);
   const isAsked = (refusal: Refusal): boolean =>
-    asked !== undefined && contains(asked, offsetOf(text, refusal));
+    asked !== undefined && contains(asked, placeOf(source, items, refusal));
   const own = refusals.find(isAsked);
   const others = refusals.filter(
     (refusal) => refusal.stage === 'load' && !isAsked(refusal),
@@ -500,15 +611,18 @@ export const repairQuestion = (
   const isElsewhere = others.length > 0 || findUnfinished(source).length > 0;
 
   const edits = asked && own ? repairAround(source, asked, own) : [];
-  const emptied = isElsewhere ? emptyRefused(source, others) : [];
+  const emptied: Emptied = isElsewhere
+    ? emptyRefused(source, others)
+    : { edits: [], isGuess: false };
   const removed =
-    isElsewhere && emptied.length === 0 ? removeRefused(source, others) : [];
-  if (edits.length + emptied.length + removed.length === 0) return undefined;
+    isElsewhere && emptied.edits.length === 0
+      ? removeRefused(source, others)
+      : [];
+  const all = [...edits, ...emptied.edits, ...removed];
+  if (all.length === 0) return undefined;
   return {
-    text: applyEdits(text, withoutRepeats([...edits, ...emptied, ...removed])),
-    // A piece with a hole will not come back.
-    emptied: emptied
-      .map((edit) => swapFor(text, edit))
-      .filter(({ piece }) => !piece.includes(ANY_HOLE)),
+    text: applyEdits(text, withoutRepeats(all)),
+    ...swapsOf(text, emptied),
+    hasUnknown: edits.some((edit) => edit.text.includes(UNKNOWN)),
   };
 };

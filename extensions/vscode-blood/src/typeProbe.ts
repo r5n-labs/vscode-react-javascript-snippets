@@ -141,13 +141,18 @@ const signalOf = (
   return { signal: controller.signal, dispose: () => listener.dispose() };
 };
 
-/** The texts of open documents, which can differ from the files. */
-const openTextsIn = (root: string): Map<string, string> =>
+/**
+ * The texts of open documents. A document without changes can be older than the
+ * disk, where its file may be gone, so its text must not replace the file.
+ */
+const openTextsIn = (root: string, isDirty: boolean): Map<string, string> =>
   new Map(
     workspace.textDocuments
       .filter(
-        ({ languageId, uri }) =>
-          languageId === 'blood' && uri.scheme === 'file',
+        (document) =>
+          document.languageId === 'blood' &&
+          document.uri.scheme === 'file' &&
+          document.isDirty === isDirty,
       )
       .map(
         (document) =>
@@ -178,6 +183,8 @@ export const createTypeProbe = (
   const sources = new WeakMap<TextDocument, [number, Source]>();
   /** Answers for the present text of all documents. */
   const answers = new Map<string, unknown>();
+  /** Counts what makes answers old, also those that are still on their way. */
+  let changes = 0;
   const changedFiles = new EventEmitter<void>();
   let diskTimer: NodeJS.Timeout | undefined;
   let tooBig: LanguageStatusItem | undefined;
@@ -205,10 +212,14 @@ export const createTypeProbe = (
     tooBig.severity = LanguageStatusSeverity.Warning;
   };
 
+  const forgetAnswers = (): void => {
+    changes += 1;
+    answers.clear();
+  };
   const forget = (uri: Uri): void => {
     // blood changes its own folder, which has the name `.blood`, all the time.
     if (basename(uri.fsPath) === '.blood') return;
-    answers.clear();
+    forgetAnswers();
     for (const project of projects.values()) {
       project.questions.forget();
       project.isTooBig = false;
@@ -220,7 +231,7 @@ export const createTypeProbe = (
   const subscriptions = Disposable.from(
     changedFiles,
     workspace.onDidChangeTextDocument(({ document }) => {
-      if (document.languageId === 'blood') answers.clear();
+      if (document.languageId === 'blood') forgetAnswers();
     }),
     watcher,
     watcher.onDidChange(forget),
@@ -300,7 +311,8 @@ export const createTypeProbe = (
     const { root, mirror, database, questions } = project;
     const path = projectPath(root, document.uri.fsPath);
     if (!isSourcePath(path)) return undefined;
-    const openTexts = openTextsIn(root).set(path, source.text);
+    const openTexts = openTextsIn(root, true).set(path, source.text);
+    const savedTexts = openTextsIn(root, false);
     const files = await mirror.update(openTexts);
     project.isTooBig = files === undefined;
     reportSize();
@@ -316,6 +328,7 @@ export const createTypeProbe = (
           question,
           typeNames: names,
           openTexts,
+          savedTexts,
           check: async (texts, target) => {
             if (signal.aborted) return undefined;
             await mirror.write(texts);
@@ -361,7 +374,7 @@ export const createTypeProbe = (
     const source = sourceOf(document);
     const asked = questions(source);
     if (asked.length === 0) return undefined;
-    const { version } = document;
+    const asOf = changes;
     const cancellation = signalOf(token);
     const signal = AbortSignal.any([cancellation.signal, lifetime.signal]);
     for (const controller of project.background) controller.abort();
@@ -376,10 +389,10 @@ export const createTypeProbe = (
           const report = await askCompiler(question, budget, signal);
           const answer = report === undefined ? undefined : read(report);
           if (answer === undefined) continue;
-          if (document.version === version) answers.set(id, answer);
+          if (changes === asOf) answers.set(id, answer);
           return answer;
         }
-        if (!signal.aborted && document.version === version) {
+        if (!signal.aborted && changes === asOf) {
           answers.set(id, undefined);
         }
         return undefined;
@@ -447,7 +460,9 @@ export const createTypeProbe = (
       ),
     binderTypes: async (document, units, signal) => {
       const project = await projectOf(document);
-      if (!project || project.isTooBig) return undefined;
+      if (!project || project.isTooBig || lifetime.signal.aborted) {
+        return undefined;
+      }
       const source = sourceOf(document);
       const controller = new AbortController();
       const stop = AbortSignal.any([
@@ -457,6 +472,8 @@ export const createTypeProbe = (
       ]);
       project.background.add(controller);
       const types = await inTurn(project, async () => {
+        // Nothing is answered, so the caller asks for all of it again.
+        if (stop.aborted) return new Map<CodeUnit, UnitTypes>();
         const askCompiler = await prepare(project, document, source);
         return askCompiler
           ? askInCopies(source, units, MAX_ROUNDS, (question) =>

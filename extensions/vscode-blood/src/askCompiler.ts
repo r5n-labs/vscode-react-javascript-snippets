@@ -33,8 +33,10 @@ export type AskedFile = {
    * refuses a whole list for one name that the file cannot see.
    */
   readonly typeNames: readonly (readonly string[])[];
-  /** The texts of the files that are open in the editor, by path. */
+  /** Texts that replace those on the disk: this file and unsaved ones. */
   readonly openTexts: ReadonlyMap<string, string>;
+  /** Texts of open files without changes, as the disk had them. */
+  readonly savedTexts: ReadonlyMap<string, string>;
   /**
    * Checks a symbol or a file of the project with some texts replaced.
    * Resolves to undefined when it was cancelled.
@@ -84,25 +86,43 @@ const byFile = (
 ): ReadonlyMap<string, readonly Refusal[]> =>
   Map.groupBy(refusals, ({ file }) => file);
 
+type Closed = {
+  /** The text of the whole file, without a question in it. */
+  readonly live: string;
+  readonly swaps: readonly Swap[];
+};
+
 /** `readSaved` reads a file of the project from the disk. */
 export const createCompilerQuestions = (
   readSaved: (path: string) => Promise<string | undefined>,
 ): CompilerQuestions => {
   /** Functions that blood could not read, by file and text. */
   const emptied = new Map<string, Map<string, Swap>>();
+  /** Repairs of open brackets and quotes, for one text of a file each. */
+  const closed = new Map<string, Closed>();
   /** The last texts of open files that blood could read. */
   const readable = new Map<string, string>();
   /** How many lists of type names blood refused for a file. */
   const refusedLists = new Map<string, number>();
 
-  const remember = (path: string, swaps: readonly Swap[]): void => {
+  const remember = (path: string, live: string, repair: Repair): void => {
     const known = emptied.get(path) ?? new Map<string, Swap>();
     if (known.size > MAX_EMPTIED) known.clear();
-    for (const swap of swaps) known.set(swap.piece, swap);
+    for (const swap of repair.emptied) known.set(swap.piece, swap);
     emptied.set(path, known);
+    if (repair.closed.length === 0) return;
+    const last = closed.get(path);
+    const swaps = last?.live === live ? last.swaps : [];
+    closed.set(path, { live, swaps: [...swaps, ...repair.closed] });
   };
-  const withoutRefused = (path: string, text: string): string =>
-    swapPieces(text, emptied.get(path)?.values() ?? []);
+  /** `live` is the text of the file, `text` can have a question in it. */
+  const withoutRefused = (path: string, text: string, live: string): string => {
+    const guesses = closed.get(path);
+    return swapPieces(text, [
+      ...(guesses?.live === live ? guesses.swaps : []),
+      ...(emptied.get(path)?.values() ?? []),
+    ]);
+  };
 
   const repairOther = async (
     path: string,
@@ -116,21 +136,32 @@ export const createCompilerQuestions = (
   };
 
   const ask: CompilerQuestions['ask'] = async (
-    { path: asked, question, typeNames, openTexts, check },
+    { path: asked, question, typeNames, openTexts, savedTexts, check },
     budget,
   ) => {
     const texts = new Map(openTexts);
+    /** The files without repairs, all as they were for this question. */
+    const lives = new Map(openTexts);
+    const liveText = async (path: string): Promise<string | undefined> => {
+      const text = lives.get(path) ?? (await readSaved(path));
+      if (text !== undefined) lives.set(path, text);
+      return text;
+    };
     for (const path of emptied.keys()) {
       if (path === asked) continue;
-      const text = texts.get(path) ?? (await readSaved(path));
-      if (text !== undefined) texts.set(path, withoutRefused(path, text));
+      const text = await liveText(path);
+      if (text !== undefined) texts.set(path, withoutRefused(path, text, text));
     }
     const textWithNames = (): string =>
       withoutRefused(
         asked,
         question.textWith(typeNames[refusedLists.get(asked) ?? 0] ?? []),
+        openTexts.get(asked) ?? '',
       );
     texts.set(asked, textWithNames());
+    let hasUnknown = false;
+    const shown = (report: string): string =>
+      hasUnknown ? withoutUnknown(report) : report;
 
     for (;;) {
       budget.runs -= 1;
@@ -143,9 +174,12 @@ export const createCompilerQuestions = (
         for (const [path, open] of openTexts) {
           if (texts.get(path) === open) readable.set(path, open);
         }
+        for (const [path, saved] of savedTexts) {
+          if (!texts.has(path)) readable.set(path, saved);
+        }
       }
       const isOver = isRead && (hasAnswer(report) || !isAboutOnePlace(text));
-      if (isOver || budget.runs <= 0) return withoutUnknown(report);
+      if (isOver || budget.runs <= 0) return shown(report);
 
       const files = byFile(firstOf(refusals));
       const own = refusals.filter(({ file }) => file === asked);
@@ -154,6 +188,7 @@ export const createCompilerQuestions = (
         if (refused >= typeNames.length) return report;
         refusedLists.set(asked, refused);
         texts.set(asked, textWithNames());
+        hasUnknown = false;
         continue;
       }
       const repairs = await Promise.all(
@@ -161,23 +196,23 @@ export const createCompilerQuestions = (
           if (path === asked) {
             return [path, repairQuestion(text, found)] as const;
           }
-          const live = openTexts.get(path);
-          const other = texts.get(path) ?? live ?? (await readSaved(path));
+          const other = texts.get(path) ?? (await liveText(path));
           return [
             path,
             isRead || other === undefined
               ? undefined
-              : await repairOther(path, other, live, found),
+              : await repairOther(path, other, openTexts.get(path), found),
           ] as const;
         }),
       );
       const useful = repairs.flatMap(([path, repair]) =>
         repair && repair.text !== texts.get(path) ? [{ path, repair }] : [],
       );
-      if (useful.length === 0) return withoutUnknown(report);
+      if (useful.length === 0) return shown(report);
       for (const { path, repair } of useful) {
         texts.set(path, repair.text);
-        remember(path, repair.emptied);
+        hasUnknown ||= repair.hasUnknown;
+        remember(path, lives.get(path) ?? '', repair);
       }
     }
   };
@@ -186,6 +221,7 @@ export const createCompilerQuestions = (
     ask,
     forget: () => {
       emptied.clear();
+      closed.clear();
       refusedLists.clear();
     },
   };

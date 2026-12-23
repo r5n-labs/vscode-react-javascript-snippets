@@ -58,6 +58,17 @@ export const registerLocalTypes = (
   const loading = new Map<string, string>();
   let retry: NodeJS.Timeout | undefined;
   let isRetryWanted = false;
+  /** Counts changes of any text: blood may answer now what it refused before. */
+  let edits = 0;
+
+  const retryLater = (): void => {
+    isRetryWanted = true;
+    clearTimeout(retry);
+    retry = setTimeout(() => {
+      isRetryWanted = false;
+      changed.fire();
+    }, PAUSE_MS);
+  };
 
   const cancel = (uri: string): void => {
     clearTimeout(timers.get(uri));
@@ -65,6 +76,10 @@ export const registerLocalTypes = (
     runs.get(uri)?.abort();
     runs.delete(uri);
     loading.delete(uri);
+  };
+
+  const cancelAll = (): void => {
+    for (const uri of [...timers.keys(), ...runs.keys()]) cancel(uri);
   };
 
   const load = async (
@@ -75,6 +90,7 @@ export const registerLocalTypes = (
     const run = new AbortController();
     runs.set(uri, run);
     const source = probe.sourceOf(document);
+    const asOf = edits;
     const answers = await probe
       .binderTypes(document, units, run.signal)
       .finally(() => {
@@ -84,6 +100,8 @@ export const registerLocalTypes = (
     runs.delete(uri);
     if (!answers) return;
     cache.store(uri, source, answers);
+    // Somebody may have repaired the code while blood was reading it.
+    if (edits !== asOf && cache.retryRefused()) retryLater();
     const interrupted = units.filter((unit) => !answers.has(unit));
     if (interrupted.length > 0) loadLater(document, interrupted);
     if (answers.size > 0) changed.fire();
@@ -136,6 +154,8 @@ export const registerLocalTypes = (
   };
 
   const forget = (): void => {
+    // An answer on its way belongs to the old files.
+    cancelAll();
     cache.forget();
     changed.fire();
   };
@@ -150,13 +170,8 @@ export const registerLocalTypes = (
     workspace.onDidChangeTextDocument(({ document }) => {
       if (document.languageId !== 'blood') return;
       // The editor asks again for this document, but not for the others.
-      if (cache.retryRefused()) isRetryWanted = true;
-      if (!isRetryWanted) return;
-      clearTimeout(retry);
-      retry = setTimeout(() => {
-        isRetryWanted = false;
-        changed.fire();
-      }, PAUSE_MS);
+      edits += 1;
+      if (cache.retryRefused() || isRetryWanted) retryLater();
     }),
     workspace.onDidCloseTextDocument((document) => {
       const uri = document.uri.toString();
@@ -213,7 +228,7 @@ export const registerLocalTypes = (
     },
     dispose: () => {
       clearTimeout(retry);
-      for (const uri of [...timers.keys(), ...runs.keys()]) cancel(uri);
+      cancelAll();
       subscriptions.dispose();
     },
   };
