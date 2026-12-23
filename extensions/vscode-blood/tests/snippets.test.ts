@@ -189,8 +189,8 @@ describe.skipIf(binary === undefined)('with an installed blood', () => {
   test('every snippet compiles and every test snippet passes', async () => {
     if (binary === undefined) return;
     const cwd = await createProject(projectFiles());
-    const run = (command: string): Promise<ProcessResult> =>
-      runProcess(binary.path, [command, '--no-color'], {
+    const run = (...args: readonly string[]): Promise<ProcessResult> =>
+      runProcess(binary.path, [...args, '--no-color'], {
         cwd,
         timeoutMs: 60_000,
       });
@@ -199,5 +199,13 @@ describe.skipIf(binary === undefined)('with an installed blood', () => {
     // needed. They share the project store, so they run one after the other.
     expect(await run('check')).toMatchObject({ _tag: 'Exited', code: 0 });
     expect(await run('test')).toMatchObject({ _tag: 'Exited', code: 0 });
-  }, 130_000);
+
+    // Fuzzing skips a test that does not take its random values from blood.
+    const name = /^test "([^"]+)"/.exec(take('prop'))?.[1] ?? '';
+    expect(await run('test', '-k', name, '--fuzz', '1s')).toMatchObject({
+      _tag: 'Exited',
+      code: 0,
+      stdout: expect.stringContaining('passed=1 failed=0 skipped=0'),
+    });
+  }, 190_000);
 });
