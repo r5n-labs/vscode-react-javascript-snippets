@@ -21,6 +21,7 @@ import {
   Uri,
   window,
   workspace,
+  WorkspaceEdit,
   type CodeAction,
   type CodeLens,
   type CompletionList,
@@ -32,7 +33,6 @@ import {
   type SignatureHelp,
   type Task,
   type TextDocument,
-  type WorkspaceEdit,
 } from 'vscode';
 
 import {
@@ -212,10 +212,12 @@ const testsIn = (uri: Uri, atLeast: number): Promise<unknown[]> =>
     return found.length >= atLeast ? found : undefined;
   });
 
-/** Runs tests with a command of VS Code and returns the state of each. */
-const runTests = async (command: string): Promise<Record<string, number>> => {
+/** The state of each test that ran because of an action. */
+const resultsAfter = async (
+  act: () => Thenable<unknown>,
+): Promise<Record<string, number>> => {
   const previous = (await readLatestResults())?.completedAt ?? 0;
-  await commands.executeCommand(command);
+  await act();
   const { items } = await eventually('the stored test results', async () => {
     const latest = await readLatestResults();
     return latest && latest.completedAt > previous ? latest : undefined;
@@ -227,6 +229,26 @@ const runTests = async (command: string): Promise<Record<string, number>> => {
         : [],
     ),
   );
+};
+
+/** Runs tests with a command of VS Code. */
+const runTests = (command: string): Promise<Record<string, number>> =>
+  resultsAfter(() => commands.executeCommand(command));
+
+const replaceAndSave = async (
+  document: TextDocument,
+  old: string,
+  text: string,
+): Promise<void> => {
+  const edit = new WorkspaceEdit();
+  const start = positionOf(document, old);
+  edit.replace(
+    document.uri,
+    new Range(start, positionAfter(document, old)),
+    text,
+  );
+  await workspace.applyEdit(edit);
+  await document.save();
 };
 
 export const run = (): Promise<void> =>
@@ -451,6 +473,46 @@ export const run = (): Promise<void> =>
             ['stock.blood', [[4, 'width']]],
           ],
         );
+      },
+    },
+    {
+      name: 'renames a variable where it means the same',
+      run: async () => {
+        const names = await open('demo/names.blood');
+        const renameTo = (name: string): Thenable<WorkspaceEdit> =>
+          commands.executeCommand<WorkspaceEdit>(
+            'vscode.executeDocumentRenameProvider',
+            names.uri,
+            positionOf(names, 'extra, right'),
+            name,
+          );
+        const edit = await renameTo('margin');
+        assertEqual(
+          edit
+            .entries()
+            .map(([uri, edits]) => [
+              basename(uri.path),
+              edits.map(({ range }) => [
+                range.start.line,
+                names.getText(range),
+              ]),
+            ]),
+          [
+            [
+              'names.blood',
+              [
+                [7, 'extra'],
+                [8, 'extra'],
+              ],
+            ],
+          ],
+        );
+        // `text` is the other parameter.
+        const refusal = await Promise.resolve(renameTo('text')).then(
+          () => '',
+          (error: unknown) => String(error),
+        );
+        assertEqual(/`text` does not work here/.test(refusal), true);
       },
     },
     {
@@ -882,6 +944,31 @@ export const run = (): Promise<void> =>
           adds: PASSED,
           'adds wrong': FAILED,
         });
+      },
+    },
+    {
+      name: 'runs the tests again that a save can change',
+      run: async () => {
+        const document = await open('demo/calc.blood');
+        await testsIn(document.uri, 2);
+        const original = document.getText();
+        await commands.executeCommand('testing.startContinuousRun');
+        try {
+          // The first save can run more, if Blood has not seen the tests yet.
+          const first = await resultsAfter(() =>
+            replaceAndSave(document, 'add(1, 2) == 3', 'add(2, 2) == 3'),
+          );
+          assertEqual(first['adds'], FAILED);
+          assertEqual(
+            await resultsAfter(() =>
+              replaceAndSave(document, 'sum == 4', 'sum == 3'),
+            ),
+            { 'adds wrong': PASSED },
+          );
+        } finally {
+          await commands.executeCommand('testing.stopContinuousRun');
+          await replaceAndSave(document, document.getText(), original);
+        }
       },
     },
     {
