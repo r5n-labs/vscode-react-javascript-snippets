@@ -232,22 +232,21 @@ export const indexDeclarations = (
 };
 
 /**
- * Moves a range from the saved text to the text in the editor, which can be
- * newer. Returns nothing when the edit touched the lines of the range.
+ * Moves ranges from one text to another one, such as from the saved text to
+ * the text in the editor. A range gets no new place when the edit touched its
+ * lines.
  */
-export const moveRange = (
-  range: TextRange,
-  saved: string,
-  current: string,
-): TextRange | undefined => {
-  const before = saved.split(/\r?\n/);
-  const after = current.split(/\r?\n/);
+export const createRangeMover = (
+  from: string,
+  to: string,
+): ((range: TextRange) => TextRange | undefined) => {
+  if (from === to) return (range) => range;
+  const before = from.split(/\r?\n/);
+  const after = to.split(/\r?\n/);
   const shortest = Math.min(before.length, after.length);
 
   let same = 0;
   while (same < shortest && before[same] === after[same]) same += 1;
-  if (range.endLine < same) return range;
-
   let sameAtEnd = 0;
   while (
     sameAtEnd < shortest - same &&
@@ -255,13 +254,16 @@ export const moveRange = (
   ) {
     sameAtEnd += 1;
   }
-  if (range.startLine < before.length - sameAtEnd) return undefined;
 
   const shift = after.length - before.length;
-  return {
-    ...range,
-    startLine: range.startLine + shift,
-    endLine: range.endLine + shift,
+  return (range) => {
+    if (range.endLine < same) return range;
+    if (range.startLine < before.length - sameAtEnd) return undefined;
+    return {
+      ...range,
+      startLine: range.startLine + shift,
+      endLine: range.endLine + shift,
+    };
   };
 };
 
