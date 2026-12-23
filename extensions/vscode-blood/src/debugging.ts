@@ -96,16 +96,29 @@ export const readEntry = (manifest: string): string | undefined =>
     manifest.replaceAll(/("(?:[^"\\\n]|\\.)*")|\/\/.*/g, '$1'),
   )?.[1];
 
-/** The full name of the `main` that a source declares. */
+/**
+ * The full name of the `main` that a source declares. A file can have several
+ * namespaces, and each one runs to the next.
+ */
 export const mainOf = (text: string): string | undefined => {
-  const namespace = /^[ \t]*namespace[ \t]+([\w.#]+)/m.exec(
-    maskSkipped(text),
-  )?.[1];
-  const hasMain = scanDeclarations(text).some(
+  const main = scanDeclarations(text).find(
     ({ kind, name }) => kind === 'fn' && name === 'main',
   );
-  return hasMain && namespace !== undefined ? `${namespace}.main` : undefined;
+  if (!main) return undefined;
+  const above = maskSkipped(text).split('\n').slice(0, main.line).join('\n');
+  const namespace = [...above.matchAll(/^[ \t]*namespace[ \t]+([\w.#]+)/gm)].at(
+    -1,
+  )?.[1];
+  return namespace === undefined ? undefined : `${namespace}.main`;
 };
+
+/**
+ * The name becomes an argument of blood and a folder that is removed later, so
+ * text such as `../x` or `--release` must not get through. It can come from a
+ * manifest of a project that the user has only just opened.
+ */
+const isFunctionName = (entry: string): boolean =>
+  /^[A-Za-z_][\w.#]*$/.test(entry);
 
 /** Returns the reason as text when a configuration has a wrong value. */
 export const readLaunch = (
@@ -123,13 +136,7 @@ export const readLaunch = (
   }
   if (root !== undefined && !isText(root)) return '"root" must be a string';
   if (cwd !== undefined && !isText(cwd)) return '"cwd" must be a string';
-  if (entry === undefined) {
-    return { entry, root, cwd, args, env: env as Record<string, string> };
-  }
-  // The name also becomes a file name and an argument of blood.
-  if (!isText(entry) || !/^[A-Za-z_][\w.#]*$/.test(entry)) {
-    return '"entry" must be the full name of a function, such as app.main';
-  }
+  if (entry !== undefined && !isText(entry)) return '"entry" must be a string';
   return { entry, root, cwd, args, env: env as Record<string, string> };
 };
 
@@ -394,18 +401,24 @@ export const registerDebugging = (
   const { output } = session;
   const lifetime = new AbortController();
   /** The program of each debug session, by the id of the session. */
-  const running = new Map<string, string>();
-  const folders = new Set<string>();
+  const running = new Map<string, Program>();
   /** Programs that CodeLLDB starts again without asking this extension. */
   const lent = new Set<string>();
-  let work: Promise<unknown> = Promise.resolve();
+  /** The last step for each build folder. */
+  const queues = new Map<string, Promise<unknown>>();
 
   /** A build and the removal of an older program must not overlap. */
-  const enqueue = <Result>(step: () => Promise<Result>): Promise<Result> => {
-    const result = work.then(step);
-    work = result.catch((error: unknown) => {
-      output.warn(`Cannot prepare a debug session: ${String(error)}`);
-    });
+  const enqueue = <Result>(
+    folder: string,
+    step: () => Promise<Result>,
+  ): Promise<Result> => {
+    const result = (queues.get(folder) ?? Promise.resolve()).then(step);
+    queues.set(
+      folder,
+      result.catch((error: unknown) => {
+        output.warn(`Cannot prepare a debug session: ${String(error)}`);
+      }),
+    );
     return result;
   };
 
@@ -418,65 +431,76 @@ export const registerDebugging = (
   const programPath = ({ directory, entry }: Program): string =>
     join(folderOf(directory), entry, entry);
 
-  const build = (program: Program): Promise<Build> =>
-    enqueue(async () => {
-      const { directory, entry } = program;
-      const folder = folderOf(directory);
-      folders.add(folder);
-      const result = await window.withProgress(
-        {
-          location: ProgressLocation.Notification,
-          title: `Building ${entry} for the debugger`,
-          cancellable: true,
-        },
-        async (_progress, token) => {
-          const abort = new AbortController();
-          token.onCancellationRequested(() => abort.abort());
-          return session.run(
-            directory,
-            [
-              'build',
-              entry,
-              '--dev',
-              '--symbols',
-              '-o',
-              programPath(program),
-              // The store of the project stays free for the user's own builds.
-              '--db',
-              join(folder, 'store'),
-            ],
-            { signal: AbortSignal.any([abort.signal, lifetime.signal]) },
-          );
-        },
-      );
-      if (result._tag === 'Cancelled') return { _tag: 'Cancelled' };
-      if (result._tag !== 'Exited') {
-        return {
-          _tag: 'Failed',
-          reason:
-            result._tag === 'SpawnFailed' ? result.message : 'it took too long',
-        };
-      }
-      const text = result.stderr.trim();
-      if (result.code === 0) {
-        // For example that `dsymutil` is missing.
-        if (text !== '') output.warn(`blood build ${entry}: ${text}`);
-        return { _tag: 'Built' };
-      }
-      output.error(`blood build ${entry} failed in ${directory}:\n${text}`);
+  const compile = (program: Program, cancel: AbortSignal) => {
+    const { directory, entry } = program;
+    const folder = folderOf(directory);
+    const args = [
+      'build',
+      entry,
+      '--dev',
+      '--symbols',
+      '-o',
+      programPath(program),
+      '--db',
+      join(folder, 'store'),
+    ];
+    // With a store of its own, the build need not wait in the queue of the
+    // session, where a long test run could hold it up.
+    return enqueue(folder, () => {
+      output.debug(`blood ${args.join(' ')} (in ${directory})`);
+      return runProcess(session.binary.path, args, {
+        cwd: directory,
+        signal: AbortSignal.any([cancel, lifetime.signal]),
+      });
+    });
+  };
+
+  const build = async (program: Program): Promise<Build> => {
+    const { directory, entry } = program;
+    const result = await window.withProgress(
+      {
+        location: ProgressLocation.Notification,
+        title: `Building ${entry} for the debugger`,
+        cancellable: true,
+      },
+      (_progress, token) => {
+        const abort = new AbortController();
+        token.onCancellationRequested(() => abort.abort());
+        return compile(program, abort.signal);
+      },
+    );
+    if (result._tag === 'Cancelled') return { _tag: 'Cancelled' };
+    if (result._tag !== 'Exited') {
       return {
         _tag: 'Failed',
-        reason: text.split('\n', 1)[0] || `exit status ${result.code}`,
+        reason:
+          result._tag === 'SpawnFailed' ? result.message : 'it took too long',
       };
-    });
+    }
+    const text = result.stderr.trim();
+    if (result.code === 0) {
+      // For example that `dsymutil` is missing.
+      if (text !== '') output.warn(`blood build ${entry}: ${text}`);
+      return { _tag: 'Built' };
+    }
+    output.error(`blood build ${entry} failed in ${directory}:\n${text}`);
+    return {
+      _tag: 'Failed',
+      reason: text.split('\n', 1)[0] || `exit status ${result.code}`,
+    };
+  };
 
   const release = (id: string): Promise<void> => {
     const program = running.get(id);
     running.delete(id);
-    if (program === undefined || lent.has(program)) return Promise.resolve();
-    return enqueue(async () => {
-      if ([...running.values()].includes(program)) return;
-      await rm(dirname(program), { recursive: true, force: true });
+    if (program === undefined) return Promise.resolve();
+    const path = programPath(program);
+    if (lent.has(path)) return Promise.resolve();
+    return enqueue(folderOf(program.directory), async () => {
+      const isUsed = [...running.values()].some(
+        (other) => programPath(other) === path,
+      );
+      if (!isUsed) await rm(dirname(path), { recursive: true, force: true });
     });
   };
 
@@ -514,6 +538,11 @@ export const registerDebugging = (
     const choice = await locateProgram(session, request, base);
     if (choice._tag === 'Cancelled') return undefined;
     if (choice._tag === 'Refused') return refuse(choice.reason);
+    if (!isFunctionName(choice.entry)) {
+      return refuse(
+        `The entry "${choice.entry}" is not the full name of a function, such as app.main`,
+      );
+    }
 
     const adapter = await findAdapter();
     if (adapter._tag === 'Missing') {
@@ -590,10 +619,11 @@ export const registerDebugging = (
   /** Runs at each start, also after Restart, which does not resolve again. */
   const createAdapter = async (
     id: string,
-    { root, entry, program }: DebugConfiguration,
+    { root, entry }: DebugConfiguration,
   ): Promise<DebugAdapterExecutable> => {
+    const program: Program = { directory: root, entry };
     running.set(id, program);
-    const built = await build({ directory: root, entry });
+    const built = await build(program);
     const adapter = built._tag === 'Built' ? await findAdapter() : undefined;
     if (adapter?._tag === 'LldbDap') {
       return new DebugAdapterExecutable(adapter.path);
@@ -671,13 +701,11 @@ export const registerDebugging = (
     dispose: async () => {
       subscriptions.dispose();
       lifetime.abort();
-      await enqueue(async () => {
-        await Promise.all(
-          [...folders].map((folder) =>
-            rm(folder, { recursive: true, force: true }),
-          ),
-        );
-      });
+      await Promise.all(
+        [...queues.keys()].map((folder) =>
+          enqueue(folder, () => rm(folder, { recursive: true, force: true })),
+        ),
+      );
     },
   };
 };

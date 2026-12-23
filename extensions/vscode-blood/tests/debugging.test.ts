@@ -6,7 +6,6 @@ import { delimiter, dirname, join } from 'node:path';
 
 import type { DebugConfiguration, Memento, Uri } from 'vscode';
 
-import type { ProcessResult } from '../src/process';
 import type { BloodSession } from '../src/session';
 
 type DebugSession = {
@@ -30,6 +29,8 @@ const editor: {
   resolve?: Provider['resolveDebugConfigurationWithSubstitutedVariables'];
   factory?: Factory;
   end?: (session: DebugSession) => void;
+  /** Presses Cancel in the last notification. */
+  cancel?: () => void;
   readonly errors: string[];
 } = { errors: [] };
 
@@ -75,7 +76,16 @@ await mock.module('vscode', () => ({
     withProgress: (
       _options: unknown,
       task: (progress: unknown, token: unknown) => unknown,
-    ) => task({}, { onCancellationRequested: () => nothing }),
+    ) =>
+      task(
+        {},
+        {
+          onCancellationRequested: (listener: () => void) => {
+            editor.cancel = listener;
+            return nothing;
+          },
+        },
+      ),
   },
   workspace: {
     getWorkspaceFolder: () => undefined,
@@ -83,6 +93,7 @@ await mock.module('vscode', () => ({
   },
 }));
 
+const { CancellationError } = await import('vscode');
 const {
   correctMessage,
   mainOf,
@@ -109,9 +120,14 @@ test('names the main function of a file by its namespace', () => {
     'app.tool.main',
   );
   expect(mainOf('namespace app\n// fn main() {}\nfn run() {}')).toBe(undefined);
+  expect(
+    mainOf(
+      'namespace app.util\nfn one() {}\nnamespace app\nfn main() {}\nnamespace app.more\n',
+    ),
+  ).toBe('app.main');
 });
 
-test('refuses values that would reach blood as something else', () => {
+test('refuses values of the wrong type', () => {
   const launch = { type: 'blood', name: 'x', request: 'launch' };
 
   expect(readLaunch({ ...launch, entry: 'app.main' })).toMatchObject({
@@ -120,8 +136,7 @@ test('refuses values that would reach blood as something else', () => {
     env: {},
   });
   for (const wrong of [
-    { entry: '--release' },
-    { entry: '../main' },
+    { entry: 1 },
     { args: 'one two' },
     { env: { COUNT: 1 } },
     { request: 'attach' },
@@ -185,52 +200,73 @@ describe('messages of the debugger', () => {
 const start = (id: string, configuration: DebugConfiguration) =>
   editor.factory?.createDebugAdapterDescriptor({ id, configuration });
 
+const failureOf = (id: string, configuration: DebugConfiguration) =>
+  Promise.resolve(start(id, configuration)).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+
+/**
+ * Builds `app.main`, never finishes `app.slow` and refuses every other entry.
+ * The arguments are those of `blood build ENTRY --dev --symbols -o OUT --db DB`.
+ */
+const FAKE_BLOOD = `#!/bin/sh
+mkdir -p "$(dirname "$6")" "$8"
+case "$2" in
+  app.main) : > "$6" ;;
+  app.slow) exec sleep 60 ;;
+  *) printf '[load] rejected unbound_name: x (main.blood)\\n --> main.blood\\n' >&2
+    exit 1 ;;
+esac
+`;
+
 describe.skipIf(process.platform === 'win32')('programs', () => {
   const searchPath = process.env['PATH'];
   let folder = '';
-  let answer: ProcessResult;
   let feature: ReturnType<typeof registerDebugging>;
 
-  const ok = { _tag: 'Exited', code: 0, stdout: '', stderr: '' } as const;
-  const launch = async (): Promise<DebugConfiguration> => {
+  const launch = async (name = 'app'): Promise<DebugConfiguration> => {
     const configuration = await editor.resolve?.(undefined, {
       type: 'blood',
       name: 'x',
       request: 'launch',
-      root: join(folder, 'app'),
+      root: join(folder, name),
     });
-    if (!configuration) throw new Error(editor.errors.join('\n'));
+    if (!configuration) throw new Error(editor.errors.at(-1));
     return configuration;
   };
   /** The removal of a program is queued, and so is the next build. */
   const settle = async (): Promise<void> => {
-    answer = { ...ok, code: 1 };
-    await launch()
-      .then((other) => start('settle', { ...other, entry: 'app.other' }))
-      .catch(() => undefined);
-    answer = ok;
+    await failureOf('settle', { ...(await launch()), entry: 'app.other' });
   };
 
   beforeAll(async () => {
     folder = await realpath(await mkdtemp(join(tmpdir(), 'blood-debug-')));
-    await mkdir(join(folder, 'app'));
-    await writeFile(
-      join(folder, 'app', 'package.blood'),
-      'Package { name: "app", entry: "app.main" }',
-    );
+    for (const [name, entry] of [
+      ['app', 'app.main'],
+      ['other', 'app.main'],
+      ['hostile', '../../../precious/x'],
+      ['parent', '..'],
+      ['option', '--release'],
+    ] as const) {
+      await mkdir(join(folder, name));
+      await writeFile(
+        join(folder, name, 'package.blood'),
+        `Package { name: "app", entry: "${entry}" }`,
+      );
+    }
+    await writeFile(join(folder, 'blood'), FAKE_BLOOD, { mode: 0o755 });
     await writeFile(join(folder, 'lldb-dap'), '', { mode: 0o755 });
     process.env['PATH'] = [folder, searchPath].join(delimiter);
-    answer = ok;
     const session = {
-      output: { warn: () => undefined, error: () => undefined },
-      run: async (_root: string, args: readonly string[]) => {
-        const program = args[args.indexOf('-o') + 1] ?? '';
-        const store = args[args.indexOf('--db') + 1] ?? '';
-        await mkdir(dirname(program), { recursive: true });
-        await mkdir(store, { recursive: true });
-        if (answer === ok) await writeFile(program, '');
-        return answer;
+      output: {
+        debug: () => undefined,
+        warn: () => undefined,
+        error: () => undefined,
       },
+      binary: { path: join(folder, 'blood') },
+      // The project is busy, for example with a long test run.
+      run: () => new Promise(() => undefined),
     } as unknown as BloodSession;
     feature = registerDebugging(
       session,
@@ -270,20 +306,37 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
 
   test('a refused build stops the session with the first error', async () => {
     const configuration = await launch();
-    answer = {
-      ...ok,
-      code: 1,
-      stderr: '[load] rejected unbound_name: x (main.blood)\n --> main.blood\n',
-    };
-    const failure = await Promise.resolve(start('broken', configuration)).catch(
-      (error: unknown) => error,
-    );
-    answer = ok;
+    const failure = await failureOf('broken', {
+      ...configuration,
+      entry: 'app.broken',
+    });
 
     expect(String(failure)).toBe(
-      'Error: Blood cannot build app.main: [load] rejected unbound_name: x (main.blood)',
+      'Error: Blood cannot build app.broken: [load] rejected unbound_name: x (main.blood)',
     );
   });
+
+  test('Cancel stops a build, and another project does not wait for it', async () => {
+    const slow = failureOf('slow', {
+      ...(await launch()),
+      entry: 'app.slow',
+    });
+    const { cancel } = editor;
+    const other = await launch('other');
+    await start('other', other);
+    expect(existsSync(String(other['program']))).toBeTrue();
+
+    cancel?.();
+    expect(await slow).toBeInstanceOf(CancellationError);
+  });
+
+  test.each(['hostile', 'parent', 'option'])(
+    'the entry of a manifest must be a name: %s',
+    async (name) => {
+      const failure = await launch(name).catch(String);
+      expect(String(failure)).toContain('is not the full name of a function');
+    },
+  );
 
   test('nothing is left when the extension stops', async () => {
     const configuration = await launch();
