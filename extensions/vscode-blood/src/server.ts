@@ -522,9 +522,15 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
     isOutdated: async () => (await readToolchainPin(root)) !== pin,
     stop: async () => {
       stopping = true;
+      // Questions that wait for a change get no answer from here on.
+      opened.clear();
       changes.dispose();
       try {
-        if (client.isRunning()) await client.dispose(SHUTDOWN_TIMEOUT_MS);
+        if (client.isRunning()) {
+          // It runs before its providers are there, and they would stay.
+          await client.start();
+          await client.dispose(SHUTDOWN_TIMEOUT_MS);
+        }
       } catch (error) {
         output.warn(`[${label}] ${messageOf(error)}`);
       }
