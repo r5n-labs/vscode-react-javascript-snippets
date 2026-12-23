@@ -58,7 +58,7 @@ Everything in the second table comes from your installed compiler: from `blood l
 
 ## What does not exist yet
 
-- Go to definition and rename for local variables and parameters.
+- Go to definition for local variables and parameters.
 - Formatting. Blood 0.0.20 has no formatter.
 - Values of variables in the debugger, because Blood 0.0.20 does not describe them. Tests and single files without a package cannot be debugged.
 - VS Code for the Web.
@@ -89,13 +89,14 @@ Blood has no ready-made release for Windows or Intel Macs. On those computers yo
 
 ## Changes in the whole project
 
-**Rename Symbol** (F2) works for functions, types, constants, fields, variants, traits, services, layers and the operations of traits and services. Blood checks each rename in a private copy of the project. You get the edit only if the copy compiles and still means the same, and otherwise the reason. This can take ten seconds or more.
+**Rename Symbol** (F2) works for functions, types, constants, fields, variants, traits, services, layers, the operations of traits and services, and for variables and parameters. Blood checks each rename in a private copy of the project. You get the edit only if the copy compiles and still means the same, and otherwise the reason. This can take ten seconds or more.
 
 - The project must have no errors, because an error can hide a place that uses the name.
 - Comments and plain text keep the old name. Names in `${...}` change too.
 - Rename an operation where its trait or service declares it.
 - Blood does not check the `entry` in `package.blood`. Write a new name there first.
 - Fields inside a variant cannot be renamed.
+- A variable gets a new name in its own function only, and the name must start with a small letter. On a word that names a field too, as in `Line { count }`, you rename the field. Parameters of a layer, and of an operation without a body, cannot be renamed.
 
 **Pass … on to all callers** is a quick fix for a missing `needs` or an unhandled failure, and an action in those clauses of a function. It changes the callers level by level and shows the result as one change to review. It stops at `main`, tests, layers, implementations and calls inside a `try`, and says why.
 
@@ -141,6 +142,8 @@ The Test Explorer has a profile for each way in which Blood can run a test. Open
 | Run with …Sanitizer  | Runs the tests with AddressSanitizer, ThreadSanitizer or UndefinedBehaviorSanitizer. |
 
 A run saves your open Blood files first, unless you turned off `testing.saveBeforeTest`.
+
+**Tests on save:** click the eye in the Test Explorer, or beside a test, file or project, to turn on continuous run for the profile Run. Each save then runs those of the chosen tests whose result it can change. Blood decides that: it compares everything that a test reaches, so a new comment runs nothing. If it cannot tell, for example because of a syntax error, all of the chosen tests of the project run. A new save stops the run of the one before. Nothing runs while another Blood file of the project is unsaved. A test that reads other files does not notice when only those change.
 
 **Run Tests That Reach This**, in the menu of the editor, runs every test that uses the function, type, constant or `impl` at the cursor, also through other functions.
 

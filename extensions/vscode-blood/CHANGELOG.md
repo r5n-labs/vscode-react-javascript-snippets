@@ -7,6 +7,8 @@ All notable changes to Blood Lang Tools are listed here. The format follows [Kee
 ### Added
 
 - Rename Symbol for functions, types, constants, fields, variants, traits, services, layers and operations. Blood checks each rename in a private copy of the project first.
+- Rename Symbol for variables and parameters. Blood confirms that every place still means the same variable, and otherwise the name stays.
+- Tests on save: turn on continuous run for the profile Run, and each save runs the tests whose result it can change.
 - Debugging with breakpoints, stepping and the call stack, through `lldb-dap` or CodeLLDB. Values of variables are not shown, because Blood does not describe them yet.
 - A Run button in the editor title and above every `main` that Blood can start, also in single files.
 - Run Tests That Reach This, which runs every test that uses the code at the cursor.
