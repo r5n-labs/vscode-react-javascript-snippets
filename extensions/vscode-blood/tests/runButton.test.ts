@@ -25,6 +25,7 @@ const visible: unknown[] = [];
 let announce: (files: unknown) => void = () => undefined;
 let workspaceFolder = '';
 let picked: string | undefined;
+let functions: { readonly name: string; readonly file: string }[] = [];
 
 const documentOf = (uri: FakeUri) => ({
   uri,
@@ -95,9 +96,19 @@ const register = (): void => {
   registerRunButton(
     {
       rootFor: ({ fsPath }: FakeUri) => findProjectRoot(dirname(fsPath)),
+      run: () =>
+        Promise.resolve({
+          _tag: 'Exited',
+          code: 0,
+          stdout: JSON.stringify(
+            functions.map((row) => ({ ...row, kind: 'fn' })),
+          ),
+          stderr: '',
+        }),
     } as unknown as BloodSession,
     {
-      hasEntry: (folder) => Promise.resolve(folder.endsWith('/one')),
+      readEntry: (folder) =>
+        Promise.resolve(folder.endsWith('/one') ? 'one.main' : undefined),
       resolveTask: (task: Task) => Promise.resolve(task),
     },
   );
@@ -109,6 +120,13 @@ beforeAll(async () => {
     'ws/workspace.blood': 'Workspace { members: ["apps/*"] }',
     'ws/apps/one/package.blood': 'Package { name: "one", entry: "one.main" }',
     'ws/apps/one/lib.blood': 'namespace one.lib;\nfn helper() {}\n',
+    'ws/apps/one/one_tests.blood': 'namespace one.tests;\nfn main() {}\n',
+    'ws/apps/one/tool.blood':
+      'namespace one.tool;\nfn main() needs { std.sys.Stdio } {}\n',
+    'ws/apps/one/plain.blood': 'namespace one.plain;\nfn main() {}\n',
+    'ws/apps/one/script.blood': 'fn main() needs { std.sys.Stdio } {}\n',
+    'ws/apps/two/scripts/hello.blood':
+      '#!/usr/bin/env -S blood run\nfn main() {}\n',
     'ws/apps/two/package.blood': 'Package { name: "two" }',
     'ws/apps/two/src/deep.blood': 'namespace two.deep;\nfn main() {}\n',
     'ws/apps/two/both.blood':
@@ -131,6 +149,7 @@ beforeEach(() => {
   started.length = 0;
   messages.length = 0;
   picked = undefined;
+  functions = [];
   workspaceFolder = join(base, 'ws');
 });
 
@@ -151,6 +170,25 @@ fn domain() {}
 // fn main() {}
 `),
   ).toEqual(['a.main']);
+});
+
+test('a main of a type or with another result is no program', () => {
+  expect(
+    names(`namespace a;
+pub struct Tool { x: u64 }
+pub fn Tool.main() {}
+namespace b;
+fn main() -> str { "x" }
+namespace c;
+fn main() -> std.Result<(), str> { .Ok(()) }
+namespace d;
+fn main() -> () {}
+namespace e;
+fn e.main() needs { std.sys.Fs } fails { std.sys.IoError } {}
+namespace f;
+fn main() -> u64 { 0 }
+`),
+  ).toEqual(['d.main', 'e.main']);
 });
 
 test('a script starts the main of its first namespace', () => {
@@ -205,6 +243,35 @@ test('a library file runs the entry of its package, if there is one', async () =
   ]);
   expect(started[0]?.definition).not.toHaveProperty('args');
   expect(messages).toHaveLength(1);
+});
+
+test('a main that blood refuses gives way to the entry of the package', async () => {
+  await run('ws/apps/one/one_tests.blood');
+  // The entry of this package is another program, and this one has `needs`.
+  await run('ws/apps/one/tool.blood');
+  await run('ws/apps/one/plain.blood');
+
+  expect(started.map(({ definition }) => definition['args'])).toEqual([
+    undefined,
+    undefined,
+    ['one.plain.main'],
+  ]);
+});
+
+test('a main without a namespace runs as a file if its name is not enough', async () => {
+  const hello = 'ws/apps/two/scripts/hello.blood';
+  const own = { name: 'main', file: 'apps/two/scripts/hello.blood' };
+  functions = [own, { name: 'two.t.main', file: 'apps/two/t_tests.blood' }];
+  await run(hello);
+  functions = [own, { name: 'two.deep.main', file: 'apps/two/deep.blood' }];
+  await run(hello, 'main');
+  await run('ws/apps/one/script.blood');
+
+  expect(started.map(({ definition }) => definition)).toMatchObject([
+    { args: ['main'], root: 'apps/two' },
+    { args: ['scripts/hello.blood'], root: 'apps/two' },
+    { args: ['script.blood'], root: 'apps/one' },
+  ]);
 });
 
 test('a script runs as a file, also outside the workspace', async () => {
