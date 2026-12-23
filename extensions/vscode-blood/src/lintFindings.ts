@@ -27,12 +27,19 @@ export type LintFinding = {
   readonly definition: string;
   /** Missing when the finding is about the whole definition. */
   readonly span?: LintSpan | undefined;
+  /** Whether `blood lint --fix` would fix it. */
+  readonly isFixable?: boolean;
 };
 
 export type LintReport =
   | { readonly _tag: 'Linted'; readonly findings: readonly LintFinding[] }
   /** The project has errors, so blood did not lint it. */
-  | { readonly _tag: 'Refused'; readonly reason: string }
+  | {
+      readonly _tag: 'Refused';
+      readonly reason: string;
+      /** The errors, as blood prints them. */
+      readonly errors: readonly string[];
+    }
   | { readonly _tag: 'Unreadable'; readonly reason: string };
 
 export type TextRange = {
@@ -84,6 +91,7 @@ const readFinding = (value: unknown): LintFinding | undefined => {
     suggestion: typeof suggestion === 'string' ? suggestion : undefined,
     definition: typeof definition === 'string' ? definition : '',
     span: readSpan(value['span']),
+    ...(value['fixable'] === true ? { isFixable: true } : {}),
   };
 };
 
@@ -99,13 +107,16 @@ export const parseLintReport = (output: string): LintReport => {
   }
   if (json['ok'] === false) {
     // A broken manifest gives a message, broken sources give a stage.
-    const { message, stage } = json;
+    const { message, stage, diagnostics } = json;
     return {
       _tag: 'Refused',
       reason:
         typeof message === 'string'
           ? message
           : `errors at stage ${String(stage)}`,
+      errors: Array.isArray(diagnostics)
+        ? diagnostics.filter((entry) => typeof entry === 'string')
+        : [],
     };
   }
   const rows = json['findings'];

@@ -1,17 +1,25 @@
-import { readFile, stat } from 'node:fs/promises';
-import { dirname, resolve, sep } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 
 import {
+  CodeAction,
+  CodeActionKind,
+  commands,
   Diagnostic,
   DiagnosticSeverity,
+  DiagnosticTag,
   Disposable,
   languages,
   Range,
   tasks,
   Uri,
+  window,
   workspace,
+  type TextDocument,
 } from 'vscode';
 
+import { allowRule, fixesForLint, type Fix, type FixEdit } from './fixes';
 import {
   indexDeclarations,
   moveRange,
@@ -23,8 +31,17 @@ import {
   type NamedDeclaration,
   type TextRange,
 } from './lintFindings';
+import {
+  focusLint,
+  parseCheckErrors,
+  parseManifestError,
+  UNNECESSARY,
+  type ProjectError,
+} from './problems';
 import type { ProcessResult } from './process';
+import { toAction, toEdit } from './quickFixes';
 import { findProjectRoot } from './roots';
+import { ERROR_SOURCE } from './serverDiagnostics';
 import { databaseFolder } from './serverMessages';
 import type { BloodSession } from './session';
 import {
@@ -34,9 +51,14 @@ import {
   TASK_TYPE,
   taskDirectory,
 } from './tasks';
+import { toUtf16Column } from './testResults';
+import { readSource, type Source } from './typedHoles';
 
 const COLLECTION = 'blood-lint';
 const SOURCE = 'blood lint';
+const SETTINGS = 'blood-lint.json';
+const ALLOW_COMMAND = 'bloodTools.lint.allowRule';
+const FIX_ALL = CodeActionKind.SourceFixAll.append('blood');
 const DEBOUNCE_MS = 300;
 // A lint that hangs would hold up every other command for the project.
 const TIMEOUT_MS = 5 * 60_000;
@@ -51,6 +73,18 @@ type PlacedFinding = {
   readonly file: string;
   readonly range: TextRange;
   readonly finding: LintFinding;
+};
+
+/** What was published for a file, and the text that it is about. */
+type PublishedFile = {
+  readonly root: string;
+  readonly text: string;
+  readonly findings: readonly {
+    readonly finding: LintFinding;
+    /** All that blood marked. */
+    readonly range: TextRange;
+    readonly diagnostic: Diagnostic;
+  }[];
 };
 
 type ScannedFile = {
@@ -72,6 +106,21 @@ const readText = async (file: string): Promise<string | undefined> => {
   }
 };
 
+const readNow = (file: string): string | undefined => {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+};
+
+const findDocument = (file: string): TextDocument | undefined =>
+  workspace.textDocuments.find(({ uri }) => uri.fsPath === file);
+
+/** The server reports nothing for these files. */
+const isInManifest = ({ code }: ProjectError): boolean =>
+  code === 'manifest' || code === 'lint_settings';
+
 const scanFile = async (
   file: string,
   previous: ScannedFile | undefined,
@@ -87,20 +136,52 @@ const scanFile = async (
   }
 };
 
-const toDiagnostic = ({ finding, range }: PlacedFinding): Diagnostic => {
+const lineStarts = (text: string): number[] => {
+  const starts = [0];
+  for (const match of text.matchAll(/\n/g)) starts.push(match.index + 1);
+  return starts;
+};
+
+const toOffsets = (
+  starts: readonly number[],
+  { startLine, startColumn, endLine, endColumn }: TextRange,
+): { readonly start: number; readonly end: number } => ({
+  start: (starts[startLine] ?? 0) + startColumn,
+  end: (starts[endLine] ?? 0) + endColumn,
+});
+
+const toRange = (
+  starts: readonly number[],
+  { start, end }: { readonly start: number; readonly end: number },
+): Range => {
+  const lineOf = (offset: number): number =>
+    Math.max(
+      0,
+      starts.findLastIndex((first) => first <= offset),
+    );
+  const [first, last] = [lineOf(start), lineOf(end)];
+  return new Range(
+    first,
+    start - (starts[first] ?? 0),
+    last,
+    end - (starts[last] ?? 0),
+  );
+};
+
+const toDiagnostic = (
+  { finding, range }: PlacedFinding,
+  source: Source,
+  starts: readonly number[],
+): Diagnostic => {
   const { message, rule, severity, suggestion } = finding;
   const diagnostic = new Diagnostic(
-    new Range(
-      range.startLine,
-      range.startColumn,
-      range.endLine,
-      range.endColumn,
-    ),
+    toRange(starts, focusLint(finding, source, toOffsets(starts, range))),
     suggestion === undefined ? message : `${message}\nhelp: ${suggestion}`,
     SEVERITIES[severity],
   );
   diagnostic.source = SOURCE;
   diagnostic.code = rule;
+  if (UNNECESSARY.has(rule)) diagnostic.tags = [DiagnosticTag.Unnecessary];
   return diagnostic;
 };
 
@@ -179,15 +260,17 @@ export const registerLint = (
   const collection = languages.createDiagnosticCollection(COLLECTION);
   const timers = new Map<string, NodeJS.Timeout>();
   const runs = new Map<string, AbortController>();
-  /** Which project published the findings of a file. */
-  const published = new Map<string, string>();
+  const published = new Map<string, PublishedFile>();
+  const errorCollection = languages.createDiagnosticCollection('blood-errors');
+  /** Errors of the last run, by project. */
+  const errors = new Map<string, readonly ProjectError[]>();
   const scans = new Map<string, ReadonlyMap<string, ScannedFile>>();
   let isDisposed = false;
 
   const forget = (
     isForgotten: (file: string, root: string) => boolean,
   ): void => {
-    for (const [file, root] of published) {
+    for (const [file, { root }] of published) {
       if (!isForgotten(file, root)) continue;
       collection.delete(Uri.file(file));
       published.delete(file);
@@ -201,9 +284,9 @@ export const registerLint = (
   /** A manifest decides which project a file belongs to. */
   const forgetMoved = async (): Promise<void> => {
     const entries = await Promise.all(
-      Array.from(published, async ([file, owner]) => ({
+      Array.from(published, async ([file, { root }]) => ({
         file,
-        hasMoved: (await findProjectRoot(dirname(file))) !== owner,
+        hasMoved: (await findProjectRoot(dirname(file))) !== root,
       })),
     );
     const moved = new Set(
@@ -254,44 +337,93 @@ export const registerLint = (
     return { placed, skipped };
   };
 
-  const publish = (root: string, placed: readonly PlacedFinding[]): void => {
-    const byFile = new Map<string, Diagnostic[]>();
-    for (const item of placed) {
-      const diagnostics = byFile.get(item.file) ?? [];
-      byFile.set(item.file, diagnostics);
-      diagnostics.push(toDiagnostic(item));
-    }
+  const publish = async (
+    root: string,
+    placed: readonly PlacedFinding[],
+    signal: AbortSignal,
+  ): Promise<void> => {
+    const byFile = Map.groupBy(placed, ({ file }) => file);
+    const saved = await readTexts(byFile.keys());
+    if (signal.aborted) return;
     forget((file, owner) => owner === root && !byFile.has(file));
-    for (const [file, diagnostics] of byFile) {
-      collection.set(Uri.file(file), diagnostics);
-      published.set(file, root);
+    for (const [file, items] of byFile) {
+      const text = findDocument(file)?.getText() ?? saved.get(file) ?? '';
+      const source = readSource(text);
+      const starts = lineStarts(text);
+      const findings = items.map((item) => ({
+        finding: item.finding,
+        range: item.range,
+        diagnostic: toDiagnostic(item, source, starts),
+      }));
+      collection.set(
+        Uri.file(file),
+        findings.map(({ diagnostic }) => diagnostic),
+      );
+      published.set(file, { root, text, findings });
     }
   };
 
-  /** Failures end up in the log only: the next save tries again. */
+  /** The server shows the errors of open files, so these are the others. */
+  const showErrors = (): void => {
+    errorCollection.clear();
+    for (const [root, found] of errors) {
+      const closed = Map.groupBy(found, ({ file }) => resolve(root, file));
+      for (const [file, inFile] of closed) {
+        const isShown = findDocument(file) && !inFile.some(isInManifest);
+        if (isShown) continue;
+        const lines = (readNow(file) ?? '').split('\n');
+        errorCollection.set(
+          Uri.file(file),
+          inFile.map(({ code, message, line, column }) => {
+            const text = lines[line] ?? '';
+            const start = toUtf16Column(text, column);
+            const word = /^(?:[\w.]+|"[^"]*"|\S)/.exec(text.slice(start))?.[0];
+            const diagnostic = new Diagnostic(
+              new Range(line, start, line, start + (word?.length ?? 1)),
+              message,
+              DiagnosticSeverity.Error,
+            );
+            diagnostic.source = ERROR_SOURCE;
+            diagnostic.code = code;
+            return diagnostic;
+          }),
+        );
+      }
+    }
+  };
+
+  /** Without an answer the last findings stay: the next save tries again. */
   const readFindings = (
     root: string,
     result: ProcessResult,
-  ): readonly LintFinding[] => {
+  ): readonly LintFinding[] | undefined => {
     if (result._tag !== 'Exited') {
       output.warn(
         `blood lint did not finish in ${root}: ${
           result._tag === 'SpawnFailed' ? result.message : result._tag
         }`,
       );
-      return [];
+      return undefined;
     }
     // Exit code 1 means warnings as well as errors, so only the output counts.
     const report = parseLintReport(result.stdout);
-    if (report._tag === 'Linted') return report.findings;
+    if (report._tag === 'Linted') {
+      errors.delete(root);
+      return report.findings;
+    }
     if (report._tag === 'Refused') {
       output.info(`blood lint skipped ${root}: ${report.reason}`);
-      return [];
+      const inManifest = parseManifestError(report.reason, readNow);
+      errors.set(root, [
+        ...(inManifest ? [inManifest] : []),
+        ...parseCheckErrors(report.errors),
+      ]);
+      return undefined;
     }
     output.warn(
       `blood lint exited with status ${result.code} in ${root} and ${report.reason}. ${result.stderr.trim()}`,
     );
-    return [];
+    return undefined;
   };
 
   const lint = async (root: string, run: AbortController): Promise<void> => {
@@ -307,6 +439,8 @@ export const registerLint = (
     if (signal.aborted) return;
 
     const findings = readFindings(root, result);
+    showErrors();
+    if (!findings) return;
     const [spans, names] = await Promise.all([
       placeSpans(root, findings),
       placeNames(root, findings),
@@ -318,7 +452,7 @@ export const registerLint = (
     for (const reason of [...spans.skipped, ...names.skipped]) {
       output.info(`blood lint cannot place a finding: ${reason}`);
     }
-    publish(root, placed);
+    await publish(root, placed, signal);
   };
 
   const cancel = (root: string): void => {
@@ -349,6 +483,91 @@ export const registerLint = (
     );
   };
 
+  /** The present findings of a document, moved along with later edits. */
+  const findingsIn = (
+    document: TextDocument,
+  ): {
+    readonly fixes: readonly Fix[];
+    readonly diagnostic: Diagnostic;
+    readonly range: Range;
+  }[] => {
+    const file = published.get(document.uri.fsPath);
+    if (!file) return [];
+    const text = document.getText();
+    const source = readSource(text);
+    const starts = lineStarts(text);
+    return file.findings.flatMap(({ finding, range, diagnostic }) => {
+      const moved = moveRange(range, file.text, text);
+      if (!moved) return [];
+      const marked = toOffsets(starts, moved);
+      const focused = focusLint(finding, source, marked);
+      const fixes = fixesForLint(source, finding, marked, focused);
+      return [{ fixes, diagnostic, range: toRange(starts, focused) }];
+    });
+  };
+
+  const actionsFor = (
+    document: TextDocument,
+    diagnostics: readonly Diagnostic[],
+    isFixAll: boolean,
+  ): CodeAction[] => {
+    const found = findingsIn(document);
+    if (isFixAll) {
+      const edits: FixEdit[] = [];
+      for (const fix of found.flatMap(({ fixes }) => fixes)) {
+        const isFree = fix.edits.every(({ start, end }) =>
+          edits.every((edit) => end < edit.start || edit.end < start),
+        );
+        if (fix.isPreferred && isFree) edits.push(...fix.edits);
+      }
+      if (edits.length === 0) return [];
+      const action = new CodeAction('Fix all lint findings', FIX_ALL);
+      action.edit = toEdit(document, { edits });
+      return [action];
+    }
+    return diagnostics.flatMap((diagnostic) => {
+      const { code, message, source } = diagnostic;
+      if (source !== SOURCE) return [];
+      const same = found.find(
+        ({ diagnostic: own, range }) =>
+          own.code === code &&
+          own.message === message &&
+          range.start.isEqual(diagnostic.range.start),
+      );
+      const allow = new CodeAction(
+        `Turn off \`${String(code)}\` in ${SETTINGS}`,
+        CodeActionKind.QuickFix,
+      );
+      allow.diagnostics = [diagnostic];
+      allow.command = {
+        command: ALLOW_COMMAND,
+        title: allow.title,
+        arguments: [document.uri, code],
+      };
+      return [
+        ...(same?.fixes ?? []).map((fix) =>
+          toAction(document, diagnostic, fix),
+        ),
+        allow,
+      ];
+    });
+  };
+
+  const allow = async (uri: Uri, rule: string): Promise<void> => {
+    const root = await session.rootFor(uri);
+    if (root === undefined) return;
+    const file = join(root, SETTINGS);
+    const settings = allowRule(await readText(file), rule);
+    if (settings === undefined || findDocument(file)?.isDirty) {
+      void window.showWarningMessage(
+        `Cannot change ${file}. Add "${rule}" to "allow" in it.`,
+      );
+      return;
+    }
+    await writeFile(file, settings);
+    schedule(root);
+  };
+
   const watcher = workspace.createFileSystemWatcher(
     '**/*.blood',
     true,
@@ -358,7 +577,19 @@ export const registerLint = (
 
   const listeners = Disposable.from(
     collection,
+    errorCollection,
+    commands.registerCommand(ALLOW_COMMAND, allow),
+    languages.registerCodeActionsProvider(
+      { language: 'blood', scheme: 'file' },
+      {
+        provideCodeActions: (document, _range, { diagnostics, only }) =>
+          actionsFor(document, diagnostics, only?.contains(FIX_ALL) === true),
+      },
+      { providedCodeActionKinds: [CodeActionKind.QuickFix, FIX_ALL] },
+    ),
     watcher,
+    workspace.onDidOpenTextDocument(showErrors),
+    workspace.onDidCloseTextDocument(showErrors),
     watcher.onDidDelete(forgetPath),
     // The watcher reports neither folders nor files outside the workspace.
     workspace.onDidDeleteFiles(({ files }) => files.forEach(forgetPath)),
@@ -369,7 +600,8 @@ export const registerLint = (
       removed.forEach(({ uri }) => forgetPath(uri)),
     ),
     workspace.onDidSaveTextDocument(async (document) => {
-      if (!isBloodFile(document)) return;
+      const isSettings = basename(document.fileName) === SETTINGS;
+      if (!isBloodFile(document) && !isSettings) return;
       const root = await session.rootFor(document.uri);
       if (isManifest(document.fileName)) await forgetMoved();
       if (root !== undefined) schedule(root);

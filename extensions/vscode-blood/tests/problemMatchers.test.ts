@@ -57,6 +57,18 @@ describe('$blood', () => {
     },
   );
 
+  test('reads an error about a whole definition', () => {
+    const [problem] = match(
+      'blood',
+      '[contract] rejected invalid_copy: field `x` holds text, which never copies (P) (in c.blood:16:1)',
+    );
+    expect(problem).toMatchObject({
+      place: 'c.blood:16:1',
+      code: 'invalid_copy',
+      message: 'field `x` holds text, which never copies (P)',
+    });
+  });
+
   test('uses the last location of a message that names several', async () => {
     const [problem, ...others] = match(
       'blood',

@@ -249,7 +249,7 @@
     "problemPatterns": [
       {
         "name": "blood",
-        "regexp": "^(?:refused request: )?\\[[a-z]+\\] (?:rejected (\\w+): )?(.+) at ([^:]+\\.blood):(\\d+):(\\d+)(?: \\(expr \\d+\\))?(?:: .*)?$",
+        "regexp": "^(?:refused request: )?\\[[a-z]+\\] (?:rejected (\\w+): )?(.+) (?:at |\\(in )([^:]+\\.blood):(\\d+):(\\d+)\\)?(?: \\(expr \\d+\\))?(?:: .*)?$",
         "code": 1,
         "message": 2,
         "file": 3,

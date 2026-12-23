@@ -1,8 +1,79 @@
+import { join } from 'node:path';
+
+import {
+  Diagnostic,
+  DiagnosticRelatedInformation,
+  DiagnosticTag,
+  Location,
+  Position,
+  Range,
+  Uri,
+  workspace,
+  type TextDocument,
+} from 'vscode';
+
+import { explain, narrow, UNNECESSARY } from './problems';
 import type { ServerHooks } from './serverHooks';
+import { toUtf16Column } from './testResults';
+import { readSource, type Source } from './typedHoles';
+
+/** The source name of errors, whether they come from the server or not. */
+export const ERROR_SOURCE = 'blood';
+
+const openDocument = (uri: Uri): TextDocument | undefined =>
+  workspace.textDocuments.find(
+    (document) => document.uri.toString() === uri.toString(),
+  );
+
+const improve = (
+  root: string,
+  diagnostic: Diagnostic,
+  document: TextDocument | undefined,
+  source: Source | undefined,
+): Diagnostic => {
+  const code = String(diagnostic.code ?? '');
+  const { message, notes } = explain(code, diagnostic.message);
+  const range = ((): Range => {
+    if (!document || !source) return diagnostic.range;
+    const { start, end } = narrow(code, message, source, {
+      start: document.offsetAt(diagnostic.range.start),
+      end: document.offsetAt(diagnostic.range.end),
+    });
+    return new Range(document.positionAt(start), document.positionAt(end));
+  })();
+
+  const improved = new Diagnostic(range, message, diagnostic.severity);
+  improved.source = diagnostic.source ?? ERROR_SOURCE;
+  if (diagnostic.code !== undefined) improved.code = diagnostic.code;
+  improved.tags = [
+    ...(diagnostic.tags ?? []),
+    ...(UNNECESSARY.has(code) ? [DiagnosticTag.Unnecessary] : []),
+  ];
+  improved.relatedInformation = [
+    ...(diagnostic.relatedInformation ?? []),
+    ...notes.map(({ text, file, line, column }) => {
+      const uri = Uri.file(join(root, file));
+      const lineText = openDocument(uri)?.getText().split('\n')[line];
+      const start = new Position(
+        line,
+        lineText === undefined ? column : toUtf16Column(lineText, column),
+      );
+      return new DiagnosticRelatedInformation(new Location(uri, start), text);
+    }),
+  ];
+  return improved;
+};
 
 /** Makes the errors of `blood lsp` easier to read and to act on. */
 export const improveDiagnostics: ServerHooks['diagnostics'] = (
-  _root,
-  _uri,
+  root,
+  uri,
   diagnostics,
-) => [...diagnostics];
+) => {
+  if (diagnostics.length === 0) return [];
+  const document = openDocument(uri);
+  const source = document && readSource(document.getText());
+  return diagnostics.map((diagnostic) =>
+    improve(root, diagnostic, document, source),
+  );
+};

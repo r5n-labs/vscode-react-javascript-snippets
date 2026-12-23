@@ -44,6 +44,11 @@ describe('parseLintReport', () => {
     expect(parseLintReport(await read('refused.json'))).toEqual({
       _tag: 'Refused',
       reason: 'errors at stage check',
+      errors: [
+        expect.stringContaining('rejected use_after_move'),
+        expect.stringContaining('rejected type_mismatch'),
+        expect.stringContaining('rejected unknown_field'),
+      ],
     });
     expect(
       parseLintReport(
@@ -52,6 +57,7 @@ describe('parseLintReport', () => {
     ).toEqual({
       _tag: 'Refused',
       reason: "/w/package.blood: 3:14: 'version' wants a quoted string",
+      errors: [],
     });
     expect(parseLintReport('')._tag).toBe('Unreadable');
     expect(parseLintReport('{"count":1}')._tag).toBe('Unreadable');
@@ -71,6 +77,7 @@ describe('parseLintReport', () => {
         'add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it',
       definition: 'Pair',
       span: undefined,
+      isFixable: true,
     });
   });
 });

@@ -1,0 +1,383 @@
+import { describe, expect, test } from 'bun:test';
+
+import {
+  addDerive,
+  allowRule,
+  fixesForError,
+  fixesForLint,
+  type FixEdit,
+} from '../src/fixes';
+import {
+  explain,
+  focusLint,
+  narrow,
+  parseCheckErrors,
+  parseManifestError,
+} from '../src/problems';
+import { findDeclarations } from '../src/symbols';
+import { readSource } from '../src/typedHoles';
+
+/** `«...»` marks what blood 0.0.19 reported for the code. */
+const marked = (
+  code: string,
+): { text: string; range: { start: number; end: number } } => ({
+  text: code.replace(/[«»]/g, ''),
+  range: { start: code.indexOf('«'), end: code.indexOf('»') - 1 },
+});
+
+const apply = (text: string, edits: readonly FixEdit[]): string =>
+  edits
+    .toSorted((a, b) => b.start - a.start)
+    .reduce(
+      (result, { start, end, text: added }) =>
+        result.slice(0, start) + added + result.slice(end),
+      text,
+    );
+
+describe('the text of an error', () => {
+  test('is shown once, without its code', () => {
+    const text = 'no `yy` field on p1.P: it has `x`';
+    expect(
+      explain(
+        'unknown_field',
+        `rejected unknown_field: ${text}\nhint: ${text}`,
+      ),
+    ).toEqual({ message: text, notes: [] });
+  });
+
+  test('keeps a hint that says more', () => {
+    expect(
+      explain(
+        'trait_impl',
+        'rejected trait_impl: no impl of `std.Show` for `p1.P`\nhint: add `@derive(std.Show)` on `p1.P`',
+      ).message,
+    ).toBe(
+      'no impl of `std.Show` for `p1.P`\nhint: add `@derive(std.Show)` on `p1.P`',
+    );
+  });
+
+  test('is explained where blood gives only a name or nothing', () => {
+    expect(explain('provider_cycle', 'rejected provider_cycle').message).toBe(
+      'These providers need each other: remove the cycle.',
+    );
+    expect(
+      explain('missing_struct_field', 'rejected missing_struct_field: y')
+        .message,
+    ).toContain('`y` is missing');
+    expect(
+      explain(
+        'literal_out_of_range',
+        "rejected literal_out_of_range\nhint: the literal is outside its type's range",
+      ).message,
+    ).toBe("the literal is outside its type's range");
+  });
+
+  test('gives its notes as places', () => {
+    const { message, notes } = explain(
+      'use_after_move',
+      'rejected use_after_move: use of moved value `s`\nnote: `s` moved here: at lib/main.blood:6:22 (expr 5)',
+    );
+    expect(message).toBe('use of moved value `s`');
+    expect(notes).toEqual([
+      { text: '`s` moved here', file: 'lib/main.blood', line: 5, column: 21 },
+    ]);
+  });
+});
+
+test.each([
+  [
+    'type_mismatch',
+    'expected `str`',
+    'fn f() -> str {\n    «let n: u64 = 3\n    n\n»}',
+    'n',
+  ],
+  ['unknown_field', 'no `yy` field on P', 'fn f(p: P) -> u64 { «p.yy» }', 'yy'],
+  [
+    'extra_struct_field',
+    'no field `zz`',
+    'fn f() -> P { P { zz: «1» } }',
+    'zz',
+  ],
+  [
+    'provider_cycle',
+    '',
+    'fn f() { «provide { LA, LB } { g() }» }',
+    'provide { LA, LB }',
+  ],
+  [
+    'unreachable_match_arm',
+    '',
+    'fn f() { match m { .A => 1, .A => «3» } }',
+    '.A => 3',
+  ],
+  ['linear_not_consumed', 'linear value `h`', 'fn f() { let h = «mk()» }', 'h'],
+  [
+    'invalid_copy',
+    'field `x` holds text',
+    '«»@derive(Copy)\nstruct P { x: str }',
+    'x',
+  ],
+  ['unterminated_string', '', 'fn f() -> str { «»"abc }\n', '"abc }'],
+  [
+    'refutable_let',
+    '',
+    'fn f() { «let .Some(x) = o; x » }',
+    'let .Some(x) = o',
+  ],
+  ['dot_call', '', 'fn f() { «s.nope()» }', 's.nope()'],
+])('%s underlines what it is about', (code, message, source, expected) => {
+  const { text, range } = marked(source);
+  const { start, end } = narrow(code, message, readSource(text), range);
+  expect(text.slice(start, end)).toBe(expected);
+});
+
+// The compiler accepted the result of each of these fixes.
+test.each([
+  [
+    'unbound_name',
+    'Note is not bound; did you mean std.tape.Note?',
+    'fn f(x: «Note») {}',
+    'fn f(x: std.tape.Note) {}',
+  ],
+  [
+    'unhandled_failure',
+    '`p.g` raises `p.E`, which is not handled here',
+    'fn f() -> u64 { «g()» }',
+    'fn f() -> u64 fails { E } { g()? }',
+  ],
+  [
+    'unhandled_failure',
+    '`p.g` raises `p.E`, which is not handled here',
+    'fn f() -> u64 fails { D } { «g()» }',
+    'fn f() -> u64 fails { D, E } { g()? }',
+  ],
+  [
+    'unhandled_failure',
+    '`p.g` raises `p.E`, which is not handled here',
+    'test "a" { «g()» }',
+    'test "a" { g()? }',
+  ],
+  [
+    'service_wiring',
+    'write `needs { std.sys.Clock }` on it',
+    'fn f() -> u64 fails { E } { «g()» }',
+    'fn f() -> u64 needs { std.sys.Clock } fails { E } { g() }',
+  ],
+  [
+    'trait_impl',
+    'hint: add `@derive(std.Show)` on `p.P`',
+    '@derive(Copy)\nstruct P { x: u64 }\nfn f(p: P) { «show(p)» }',
+    '@derive(Copy, std.Show)\nstruct P { x: u64 }\nfn f(p: P) { show(p) }',
+  ],
+  [
+    'derive_attr',
+    'remove Clone; types implement Clone',
+    '@derive(«Clone»)\nstruct P { x: str }',
+    'struct P { x: str }',
+  ],
+  [
+    'derive_attr',
+    'remove Clone; types implement Clone',
+    '@derive(Copy, «Clone»)\nstruct P { x: u64 }',
+    '@derive(Copy)\nstruct P { x: u64 }',
+  ],
+  [
+    'convention_mismatch',
+    'the callee writes it: write `mut` at the call',
+    'fn f() { g(«v») }',
+    'fn f() { g(mut v) }',
+  ],
+  [
+    'syntax_error',
+    'Blood has no `as` cast operator; use `.to_u32()` instead',
+    'fn f(x: u64) -> u32 { x «as» u32 }',
+    'fn f(x: u64) -> u32 { x.to_u32() }',
+  ],
+])('%s has a fix: %s', (code, message, source, expected) => {
+  const { text, range } = marked(`namespace p\n${source}`);
+  const [fix] = fixesForError(readSource(text), {
+    code,
+    message,
+    range,
+    namespace: 'p',
+    related: [],
+  });
+  expect(apply(text, fix?.edits ?? [])).toBe(`namespace p\n${expected}`);
+});
+
+test('a moved value is cloned where it was moved', () => {
+  const text = 'fn f() { let n = eat(move s); n + s.len() }';
+  const start = text.indexOf('s.len');
+  const [fix] = fixesForError(readSource(text), {
+    code: 'use_after_move',
+    message: 'use of moved value `s` (moved at expr 5)',
+    range: { start, end: start + 1 },
+    namespace: undefined,
+    related: [text.indexOf('move s')],
+  });
+  expect(apply(text, fix?.edits ?? [])).toBe(
+    'fn f() { let n = eat(s.clone()); n + s.len() }',
+  );
+});
+
+const fixed = (
+  rule: string,
+  message: string,
+  source: string,
+  isWhole = false,
+): string | undefined => {
+  const { text, range } = marked(source);
+  const finding = {
+    rule,
+    message,
+    severity: 'warning',
+    definition: '',
+    isFixable: true,
+    span: isWhole
+      ? undefined
+      : { file: '', line: 1, codePointColumn: 1, byteLength: 1 },
+  } as const;
+  const code = readSource(text);
+  const focused = focusLint(finding, code, range);
+  const [fix] = fixesForLint(code, finding, range, focused);
+  return fix && apply(text, fix.edits);
+};
+
+describe('a lint finding', () => {
+  test.each([
+    [
+      'needless_clone',
+      'copy at its last use',
+      'fn f() { let b = «a.clone()» }',
+      'fn f() { let b = a }',
+    ],
+    [
+      'needless_get_cloned',
+      '',
+      'fn f() { «m.get_cloned(k)» }',
+      'fn f() { m.get_view(k) }',
+    ],
+    [
+      'dead_provide_arena',
+      '',
+      'fn f() { «provide { std.mem.Arena } { x + 1 }» }',
+      'fn f() { x + 1 }',
+    ],
+    [
+      'irrefutable_let_assert',
+      '',
+      'fn f() { «let assert W { v } = w; v » }',
+      'fn f() { let W { v } = w; v  }',
+    ],
+    [
+      'unused_closure_param',
+      'closure parameter `b` is never read',
+      'fn f() { g(«{ a, b => a }») }',
+      'fn f() { g({ a, _b => a }) }',
+    ],
+    [
+      'unused_local',
+      'local binding `dead` is never read',
+      'fn f() {\n    «let dead = 1\n    x\n»}',
+      'fn f() {\n    let _dead = 1\n    x\n}',
+    ],
+  ])('%s has a fix', (rule, message, source, expected) => {
+    expect(fixed(rule, message, source)).toBe(expected);
+  });
+
+  test('about a list in the header removes the entry', () => {
+    const message = '`needs { std.sys.Fs }` is never used';
+    expect(
+      fixed(
+        'unused_needs',
+        message,
+        'fn «f»() needs { std.sys.Fs } { 1 }',
+        true,
+      ),
+    ).toBe('fn f() { 1 }');
+    expect(
+      fixed(
+        'unused_needs',
+        message,
+        'fn «f»() needs { A, std.sys.Fs } { 1 }',
+        true,
+      ),
+    ).toBe('fn f() needs { A } { 1 }');
+  });
+
+  test('about a local that is written later has no simple fix', () => {
+    expect(
+      fixed(
+        'unused_local',
+        'local binding `a` is never read',
+        'fn f() {\n    «let a = 0\n    a = 5\n»}',
+      ),
+    ).toBeUndefined();
+  });
+
+  test('can be turned off in the settings', () => {
+    expect(allowRule(undefined, 'x')).toBe(
+      '{\n  "allow": [\n    "x"\n  ]\n}\n',
+    );
+    expect(
+      JSON.parse(allowRule('{"lexicon":true,"allow":["a"]}', 'x') ?? ''),
+    ).toEqual({ lexicon: true, allow: ['a', 'x'] });
+    expect(allowRule('{"allow":["x"]}', 'x')).toBeUndefined();
+    expect(allowRule('{ broken', 'x')).toBeUndefined();
+  });
+});
+
+const add = (text: string): string => {
+  const source = readSource(text);
+  const [declaration] = findDeclarations(source);
+  return declaration
+    ? apply(text, [addDerive(source, declaration, 'Copy')])
+    : '';
+};
+
+test('a derive joins the one that is there', () => {
+  expect(add('/// Doc.\nstruct P {}')).toBe(
+    '/// Doc.\n@derive(Copy)\nstruct P {}',
+  );
+  expect(add('@derive(Hash)\n@repr(C)\nstruct P {}')).toBe(
+    '@derive(Hash, Copy)\n@repr(C)\nstruct P {}',
+  );
+});
+
+test('errors of closed files come from the answer that refused a lint', () => {
+  expect(
+    parseCheckErrors([
+      '[load] rejected syntax_error: expected `)` (a.blood) at a.blood:1:1\n --> a.blood:1:1',
+      '[check] rejected type_mismatch: expected `str`, found `u64` (m1.c2) at lib/c.blood:4:22 (expr 0)\n --> lib/c.blood:4:22',
+      '[contract] rejected invalid_copy: field `x` holds text (P) (in c.blood:16:1)',
+    ]),
+  ).toEqual([
+    {
+      code: 'type_mismatch',
+      message: 'expected `str`, found `u64`',
+      file: 'lib/c.blood',
+      line: 3,
+      column: 21,
+    },
+    {
+      code: 'invalid_copy',
+      message: 'field `x` holds text',
+      file: 'c.blood',
+      line: 15,
+      column: 0,
+    },
+  ]);
+});
+
+test('errors in a manifest and in the lint settings get a place', () => {
+  expect(
+    parseManifestError("/w/package.blood: 1:28: no field 'nme'", () => ''),
+  ).toMatchObject({ file: '/w/package.blood', line: 0, column: 27 });
+  expect(
+    parseManifestError(
+      'unknown lint rule nope in /w/blood-lint.json',
+      () => '{\n  "allow": ["a", "nope"]\n}',
+    ),
+  ).toMatchObject({ file: '/w/blood-lint.json', line: 1, column: 17 });
+  expect(parseManifestError('manifest missing', () => '')).toBeUndefined();
+});

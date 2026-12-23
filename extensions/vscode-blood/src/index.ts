@@ -140,7 +140,7 @@ const registerLanguage = (
   return [
     servers,
     names,
-    registerQuickFixes(session, offers),
+    registerQuickFixes(offers),
     ...(types ? [types] : []),
     ...(probe ? [probe] : []),
   ];
