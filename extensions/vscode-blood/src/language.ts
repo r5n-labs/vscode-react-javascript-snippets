@@ -1,10 +1,14 @@
+import { dirname } from 'node:path';
+
 import { Disposable, languages, type ExtensionContext } from 'vscode';
 
 import type { Settings } from './config';
 import { registerLocalTypes } from './localTypes';
+import { removeOldCopies } from './mirror';
 import { registerNames } from './names';
 import { registerQuickFixes } from './quickFixes';
 import type { ServerHooks, ServerOffers, ServerPlaced } from './serverHooks';
+import { databaseFolder } from './serverMessages';
 import type { BloodSession } from './session';
 import { createTypeProbe } from './typeProbe';
 
@@ -33,6 +37,13 @@ export const registerLanguageHelp = (
   }: { readonly offers: ServerOffers; readonly placed: ServerPlaced },
 ): LanguageHelp => {
   const storage = storageUri ?? globalStorageUri;
+  // Also with types turned off: version 0.2.0 copied every file of a project.
+  removeOldCopies(dirname(databaseFolder(storage.fsPath, '', 'types'))).catch(
+    (error: unknown) =>
+      session.output.warn(
+        `Cannot remove old copies of projects: ${String(error)}`,
+      ),
+  );
   const probe = typesEnabled ? createTypeProbe(session, storage) : undefined;
   const types =
     probe &&
