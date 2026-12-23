@@ -1,4 +1,9 @@
-import { bodyAfter, splitStatements, type Range } from './statements';
+import {
+  bodyAfter,
+  closingBracket,
+  splitStatements,
+  type Range,
+} from './statements';
 import type { Source } from './typedHoles';
 
 /** A definition as `blood map` lists it. */
@@ -58,7 +63,7 @@ export const parseSymbols = (output: string): BloodSymbol[] | undefined => {
   }));
 };
 
-const parentOf = (name: string): string =>
+export const parentOf = (name: string): string =>
   name.slice(0, Math.max(0, name.lastIndexOf('.')));
 export const lastPart = (name: string): string =>
   name.slice(name.lastIndexOf('.') + 1);
@@ -144,6 +149,18 @@ export const fullNames = (
 };
 
 const HAS_MEMBERS = new Set(['struct', 'enum', 'trait', 'service']);
+/** The kind of a symbol that stands for a variant with fields. */
+const VARIANT = 'variant';
+
+/** The symbol whose members are the fields of a variant. */
+export const variantSymbol = (
+  owner: BloodSymbol,
+  name: string,
+): BloodSymbol => ({
+  ...owner,
+  name: `${owner.name}.${name}`,
+  kind: VARIANT,
+});
 
 /** What a path of names means, without any local variables. */
 export const resolvePath = (
@@ -173,8 +190,9 @@ export const ownersOf = (type: string): string[] => {
   if (bare.startsWith('[')) return ['std.slice'];
   if (bare.startsWith('buf<')) return ['std.buf'];
   const name = /^[A-Za-z_][\w.]*/.exec(bare)?.[0];
-  // Without a dot it is a parameter such as `T`.
-  return name?.includes('.') && !/\s->/.test(bare) ? [name] : [];
+  // Without a dot it is a parameter such as `T`, or a type of a project
+  // without a namespace. Only the symbol table can tell.
+  return name === undefined || /\s->/.test(bare) ? [] : [name];
 };
 
 /** The parameters in a signature, such as `mut v: std.Vec<T>`. */
@@ -242,6 +260,29 @@ export type DeclarationSite = {
 const DECLARATION =
   /^([ \t]*(?:@[\w.]+(?:\([^()\n]*\))?[ \t]+)*(?:(?:pub|priv|linear|shareable|extern|default|suspend)[ \t]+)*)(fn|struct|enum|trait|type|const|service|layer|bundle)[ \t]+(?:r#)?([A-Za-z_][\w.#]*)/gm;
 const NAMESPACE = /^[ \t]*namespace[ \t]+([\w.]+)/gm;
+const TYPE_KINDS = new Set(['struct', 'enum', 'trait', 'type', 'service']);
+
+/**
+ * The braces of a declaration. `type`, `const` and `fn f() = @intrinsic(...)`
+ * have a value after `=` instead, and the next braces belong to other code.
+ */
+const bodyOf = (code: string, start: number): Range | undefined => {
+  const body = bodyAfter(code, start);
+  if (!body) return undefined;
+  for (let offset = start; offset < body.start - 1; offset += 1) {
+    if ('([{'.includes(code[offset] ?? '')) {
+      offset = closingBracket(code, offset) ?? body.start;
+      continue;
+    }
+    if (/^[^=<>!]=[^=>]/.test(code.slice(offset - 1, offset + 2))) {
+      return undefined;
+    }
+  }
+  return body;
+};
+
+const inNamespace = (name: string, namespace: string | undefined): string =>
+  namespace === undefined ? name : `${namespace}.${name}`;
 
 /** All top-level declarations with their full names. */
 export const findDeclarations = ({ code }: Source): DeclarationSite[] => {
@@ -249,7 +290,10 @@ export const findDeclarations = ({ code }: Source): DeclarationSite[] => {
     offset: match.index,
     name: match[1] ?? '',
   }));
-  const found: DeclarationSite[] = [];
+  const found: (Omit<DeclarationSite, 'fullName'> & {
+    readonly namespace: string | undefined;
+    readonly written: string;
+  })[] = [];
   for (const match of code.matchAll(DECLARATION)) {
     const [whole, before = '', kind = '', name = ''] = match;
     const previous = found.at(-1);
@@ -257,31 +301,75 @@ export const findDeclarations = ({ code }: Source): DeclarationSite[] => {
     // Members of an `impl` or a `layer` belong to the block around them.
     if (/^[ \t]/.test(before)) continue;
     const end = match.index + whole.length;
-    const namespace = namespaces.findLast(
-      ({ offset }) => offset < match.index,
-    )?.name;
-    const plain = name.replaceAll('r#', '');
-    // A declaration can also give its name in full, even one outside.
-    const isFull =
-      namespace === undefined ||
-      /^(?:std|bind|cli|ws)\./.test(plain) ||
-      plain.startsWith(`${namespace}.`);
     found.push({
       name: { start: end - name.length, end },
       start: match.index,
-      body: kind === 'const' ? undefined : bodyAfter(code, end),
-      fullName: isFull ? plain : `${namespace}.${plain}`,
+      body: bodyOf(code, end),
       kind,
+      namespace: namespaces.findLast(({ offset }) => offset < match.index)
+        ?.name,
+      written: name.replaceAll('r#', ''),
     });
   }
-  return found;
+
+  const types = new Set(
+    found
+      .filter(
+        ({ kind, written }) =>
+          TYPE_KINDS.has(kind) && /^[a-z_]\w*$/.test(written),
+      )
+      .map(({ written, namespace }) => inNamespace(written, namespace)),
+  );
+  return found.map(({ namespace, written, ...site }) => {
+    // Blood reads `Line.total` in the namespace, but `shop.Line.total` as a
+    // full name, unless the same file has a type with a lower-case name.
+    const owner = parentOf(written);
+    const isFull =
+      /^[a-z_]/.test(owner) && !types.has(inNamespace(owner, namespace));
+    return {
+      ...site,
+      fullName: isFull ? written : inNamespace(written, namespace),
+    };
+  });
 };
 
+/** A variant such as `Paid { at: u64 }` has fields, as a struct has. */
+const findVariant = (
+  source: Source,
+  owner: DeclarationSite,
+  name: string,
+): DeclarationSite | undefined => {
+  if (owner.kind !== 'enum') return undefined;
+  const { code } = source;
+  const at = findMembers(source, owner).find(
+    (member) => member.name === name,
+  )?.at;
+  const brace = at && /^\s*\{/.exec(code.slice(at.end))?.[0].length;
+  if (!at || brace === undefined) return undefined;
+  const start = at.end + brace;
+  const end = closingBracket(code, start - 1);
+  return end === undefined
+    ? undefined
+    : {
+        name: at,
+        start: at.start,
+        body: { start, end },
+        fullName: `${owner.fullName}.${name}`,
+        kind: VARIANT,
+      };
+};
+
+/** A declaration, or a variant with braces, by its full name. */
 export const findDeclaration = (
   source: Source,
   name: string,
-): DeclarationSite | undefined =>
-  findDeclarations(source).find(({ fullName }) => fullName === name);
+): DeclarationSite | undefined => {
+  const all = findDeclarations(source);
+  const found = all.find(({ fullName }) => fullName === name);
+  if (found) return found;
+  const owner = all.find(({ fullName }) => fullName === parentOf(name));
+  return owner && findVariant(source, owner, lastPart(name));
+};
 
 export type Member = {
   readonly name: string;
@@ -328,7 +416,9 @@ export const derivedTraits = (
 const MEMBER =
   /^((?:@[\w.]+(?:\([^()]*\))?\s*)*(?:(?:pub|priv|default)\s+)*)(fn\s+)?(?:r#)?([A-Za-z_]\w*)/;
 
-/** Fields of a struct, variants of an enum, operations of the others. */
+const HAS_NAMED_PARTS = new Set(['struct', 'enum', VARIANT]);
+
+/** Fields of a struct or variant, variants of an enum, operations of others. */
 export const findMembers = (
   { text, code }: Source,
   { body, kind }: DeclarationSite,
@@ -339,7 +429,7 @@ export const findMembers = (
     if (!match) return [];
     const [whole, modifiers = '', operation, name = ''] = match;
     const isOperation = operation !== undefined;
-    if (!isOperation && kind !== 'struct' && kind !== 'enum') return [];
+    if (!isOperation && !HAS_NAMED_PARTS.has(kind)) return [];
     const end = range.start + whole.length;
     return [
       {
@@ -352,6 +442,20 @@ export const findMembers = (
       },
     ];
   });
+};
+
+/** The member that a declaration names at an offset. */
+export const memberAt = (
+  source: Source,
+  owner: DeclarationSite,
+  offset: number,
+): { readonly owner: DeclarationSite; readonly member: Member } | undefined => {
+  const members = findMembers(source, owner);
+  const member = members.find(({ at }) => at.start === offset);
+  if (member) return { owner, member };
+  const around = members.findLast(({ at }) => at.start < offset);
+  const variant = around && findVariant(source, owner, around.name);
+  return variant && memberAt(source, variant, offset);
 };
 
 const MAX_BODY_LINES = 16;
