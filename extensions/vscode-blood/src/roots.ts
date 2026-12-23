@@ -12,27 +12,51 @@ const isFile = async (path: string): Promise<boolean> => {
   }
 };
 
-/** Removes `//` comments, but not the text of strings that contain `//`. */
+/** Blanks `//` comments, but not the text of strings that contain `//`. */
 const withoutComments = (manifest: string): string =>
-  manifest.replaceAll(/("(?:[^"\\\n]|\\.)*")|\/\/.*/g, '$1');
+  manifest.replaceAll(
+    /("(?:[^"\\\n]|\\.)*")|\/\/.*/g,
+    (match, text?: string) => text ?? ' '.repeat(match.length),
+  );
+
+export type ToolchainPin = {
+  readonly version: string;
+  /** Where the quoted version is in the manifest. */
+  readonly start: number;
+  readonly end: number;
+};
+
+export const findToolchainPin = (
+  manifest: string,
+): ToolchainPin | undefined => {
+  const match = /\btoolchain\s*:\s*("([^"]*)")/d.exec(
+    withoutComments(manifest),
+  );
+  const [start, end] = match?.indices?.[1] ?? [];
+  const version = match?.[2];
+  if (version === undefined || start === undefined || end === undefined) {
+    return undefined;
+  }
+  return { version, start, end };
+};
 
 export const parseToolchainPin = (manifest: string): string | undefined =>
-  /\btoolchain\s*:\s*"([^"]*)"/.exec(withoutComments(manifest))?.[1];
+  findToolchainPin(manifest)?.version;
+
+/** The manifest that blood reads for a project root. */
+export const rootManifest = async (root: string): Promise<string> => {
+  const workspaceManifest = join(root, WORKSPACE_MANIFEST);
+  return (await isFile(workspaceManifest))
+    ? workspaceManifest
+    : join(root, PACKAGE_MANIFEST);
+};
 
 /** The compiler version that a project root asks for, if it names one. */
 export const readToolchainPin = async (
   root: string,
 ): Promise<string | undefined> => {
-  const workspaceManifest = join(root, WORKSPACE_MANIFEST);
   try {
-    return parseToolchainPin(
-      await readFile(
-        (await isFile(workspaceManifest))
-          ? workspaceManifest
-          : join(root, PACKAGE_MANIFEST),
-        'utf8',
-      ),
-    );
+    return parseToolchainPin(await readFile(await rootManifest(root), 'utf8'));
   } catch {
     return undefined;
   }

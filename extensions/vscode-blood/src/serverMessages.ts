@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { basename, extname, join } from 'node:path';
+import { basename, join } from 'node:path';
+
+import { MINIMUM_VERSION, type BinaryLookup } from './binary';
 
 export type ServerExit = {
   readonly code: number | null;
@@ -11,11 +13,16 @@ export type ServerExit = {
 export type ServerFailure =
   | { readonly _tag: 'NotStarted'; readonly message: string }
   | { readonly _tag: 'ToolchainMissing'; readonly version: string }
+  /** The project asks for a version that blood no longer accepts. */
+  | { readonly _tag: 'PinTooOld'; readonly message: string }
+  /** The project asks for something that is no version. */
+  | { readonly _tag: 'PinInvalid'; readonly message: string }
   | { readonly _tag: 'Refused'; readonly message: string }
   | { readonly _tag: 'Stopped'; readonly message: string };
 
 export type ServerState =
   | { readonly _tag: 'NoProject' }
+  | { readonly _tag: 'TurnedOff' }
   | { readonly _tag: 'Starting' }
   | {
       readonly _tag: 'Running';
@@ -30,14 +37,19 @@ export type ServerStatus = {
   readonly detail: string;
   readonly severity: 'information' | 'warning' | 'error';
   readonly busy: boolean;
-  readonly action: 'restart' | 'showOutput' | undefined;
+  readonly action:
+    | 'restart'
+    | 'lookAgain'
+    | 'changePin'
+    | 'showOutput'
+    | undefined;
 };
 
 /**
  * `blood lsp` reads the project's own store when it finds one, and then a
  * `blood check` or `blood test` at the same moment leaves it without
  * diagnostics. With another `--db` folder it keeps a temporary store instead.
- * blood 0.0.19 neither creates this folder nor writes to it.
+ * blood neither creates this folder nor writes to it.
  */
 export const databaseFolder = (
   storage: string,
@@ -89,7 +101,13 @@ export const explainExit = (
       ?.slice('blood: '.length);
     // What follows the semicolon is advice for the command line.
     if (reason !== undefined) {
-      return { _tag: 'Refused', message: reason.split('; ')[0] ?? reason };
+      const message = (reason.split('; ')[0] ?? reason).replace(/^\.\//, '');
+      const _tag = / pins Blood \S+, which is older than /.test(message)
+        ? 'PinTooOld'
+        : message.includes("'toolchain' wants a version")
+          ? 'PinInvalid'
+          : 'Refused';
+      return { _tag, message };
     }
   }
   const how = signal === null ? `with status ${code}` : `by ${signal}`;
@@ -127,6 +145,36 @@ export const parseServerWarning = (line: string): string | undefined => {
     : `Diagnostics are out of date: ${message}`;
 };
 
+/** The status while there is no compiler to work with. */
+export const describeRejected = (
+  lookup: Exclude<BinaryLookup, { _tag: 'Found' }>,
+): ServerStatus => {
+  const status = { busy: false, action: 'lookAgain' } as const;
+  switch (lookup._tag) {
+    case 'NotFound':
+      return {
+        ...status,
+        text: 'Blood not found',
+        detail: 'Install Blood or set bloodTools.path',
+        severity: 'warning',
+      };
+    case 'Outdated':
+      return {
+        ...status,
+        text: `Blood ${lookup.version}`,
+        detail: `Needs Blood ${MINIMUM_VERSION} or newer: run blood update`,
+        severity: 'error',
+      };
+    case 'Unusable':
+      return {
+        ...status,
+        text: 'Blood does not start',
+        detail: `${lookup.path}: ${lookup.reason}`,
+        severity: 'error',
+      };
+  }
+};
+
 export const describeState = (
   installedVersion: string,
   state: ServerState,
@@ -144,6 +192,12 @@ export const describeState = (
       return {
         ...status,
         detail: 'No project: language features need a package.blood',
+        action: undefined,
+      };
+    case 'TurnedOff':
+      return {
+        ...status,
+        detail: 'Language server is turned off in the settings',
         action: undefined,
       };
     case 'Starting':
@@ -167,6 +221,8 @@ export const describeState = (
         ...status,
         detail: describeFailure(state.failure),
         severity: 'error',
+        // The next start would fail in the same way.
+        action: state.failure._tag === 'PinTooOld' ? 'changePin' : 'restart',
       };
   }
 };
@@ -193,12 +249,16 @@ export const isProjectSource = (path: string): boolean =>
   !/(?:^|[\\/])\.blood(?:[\\/]|$)/.test(path);
 
 /**
- * Whether a created or deleted path, relative to its workspace folder, can be
- * a folder of sources. VS Code reports such a folder without its files.
+ * Whether a path, relative to its workspace folder, can be a folder that the
+ * user writes sources in. VS Code reports a new folder without its files.
  */
 export const isSourceFolder = (path: string): boolean =>
-  extname(path) === '' &&
   !/(?:^|[\\/])(?:\.|(?:target|node_modules)(?:[\\/]|$))/.test(path);
 
+export const MANIFESTS: readonly string[] = [
+  'package.blood',
+  'workspace.blood',
+];
+
 export const isManifest = (path: string): boolean =>
-  ['package.blood', 'workspace.blood'].includes(basename(path));
+  MANIFESTS.includes(basename(path));

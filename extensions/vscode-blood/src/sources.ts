@@ -1,5 +1,5 @@
 import { readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 
 /** Selects files and folders by name. The top is the listed folder itself. */
 type NameFilter = (name: string, isAtTop: boolean) => boolean;
@@ -46,4 +46,39 @@ export const listBloodFiles = async (
       }),
   );
   return files.flat();
+};
+
+export type SourceFolders = {
+  readonly add: (files: readonly string[]) => void;
+  /** Forgets a deleted path. Tells whether it was a folder with sources. */
+  readonly remove: (path: string) => boolean;
+};
+
+/**
+ * Remembers the folders that hold sources. A deleted folder is one event
+ * without its files, and nobody can ask a deleted path what it was.
+ */
+export const createSourceFolders = (): SourceFolders => {
+  const folders = new Set<string>();
+  return {
+    add: (files) => {
+      for (const file of files) {
+        let folder = dirname(file);
+        // The folders above a known one are known too.
+        while (!folders.has(folder)) {
+          folders.add(folder);
+          folder = dirname(folder);
+        }
+      }
+    },
+    remove: (path) => {
+      if (!folders.has(path)) return false;
+      for (const folder of folders) {
+        if (folder === path || folder.startsWith(`${path}${sep}`)) {
+          folders.delete(folder);
+        }
+      }
+      return true;
+    },
+  };
 };

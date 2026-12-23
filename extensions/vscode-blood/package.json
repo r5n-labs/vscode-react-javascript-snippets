@@ -185,13 +185,13 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "Absolute path of the `blood` binary. When empty, the extension looks on `PATH` and then in `~/.blood/bin`."
+          "markdownDescription": "Absolute path of the `blood` binary. When empty, the extension takes the first one that works on `PATH` and then in `~/.blood/bin`."
         },
         "bloodTools.server.enabled": {
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "markdownDescription": "Run `blood lsp` for diagnostics, hover, go to definition, symbols and folding. Turn this off if another Blood extension already runs it."
+          "markdownDescription": "Run `blood lsp`, which shows errors while you type, hovers, definitions, symbols and folding. Turn this off if another extension already runs it. Types, completion, signature help, references and quick fixes keep working, and errors then appear when you save if `#bloodTools.lint.onSave#` is on."
         },
         "bloodTools.types.enabled": {
           "type": "boolean",

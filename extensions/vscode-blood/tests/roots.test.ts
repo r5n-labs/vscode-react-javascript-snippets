@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 
 import {
   findProjectRoot,
+  findToolchainPin,
   isWorkspaceMember,
-  parseToolchainPin,
   parseWorkspaceMembers,
 } from '../src/roots';
 
@@ -95,13 +95,15 @@ test('commented members are ignored', () => {
   expect(parseWorkspaceMembers('Workspace {}')).toBeUndefined();
 });
 
-test('reads the pinned compiler version', () => {
-  expect(parseToolchainPin('Package {\n  toolchain: "0.0.19"\n}')).toBe(
-    '0.0.19',
-  );
+test('finds the pinned compiler version and its place', () => {
+  const manifest =
+    'Package {\n  name: "a" // toolchain: "0.0.18"\n  toolchain: "0.0.20"\n}';
+  const pin = findToolchainPin(manifest);
+  expect(pin?.version).toBe('0.0.20');
+  expect(manifest.slice(pin?.start, pin?.end)).toBe('"0.0.20"');
   expect(
-    parseToolchainPin(
-      'Package {\n  homepage: "https://x.y" // toolchain: "0.0.18"\n}',
+    findToolchainPin(
+      'Package {\n  homepage: "https://x.y" // toolchain: "0.0.20"\n}',
     ),
   ).toBeUndefined();
 });

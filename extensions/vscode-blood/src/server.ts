@@ -1,37 +1,35 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { once } from 'node:events';
-import { stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { basename, dirname } from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 import {
+  commands,
+  Diagnostic,
+  DiagnosticSeverity,
   Disposable,
   EventEmitter,
   languages,
-  LanguageStatusSeverity,
   LogLevel,
-  ProcessExecution,
-  Task,
-  TaskRevealKind,
-  tasks,
-  TaskScope,
+  Position,
+  Range,
   Uri,
   window,
   workspace,
   type CancellationToken,
-  type Command,
   type Hover,
   type LogOutputChannel,
-  type Position,
   type TextDocument,
 } from 'vscode';
 import {
   CloseAction,
+  DidChangeTextDocumentNotification,
   DidCloseTextDocumentNotification,
   DidOpenTextDocumentNotification,
   DidSaveTextDocumentNotification,
   ErrorAction,
+  FoldingRangeRequest,
   HoverRequest,
   LanguageClient,
   RevealOutputChannelOn,
@@ -41,9 +39,12 @@ import {
   type Middleware,
 } from 'vscode-languageclient/node';
 
+import { createChangeQueue, type ChangeQueue } from './changeQueue';
 import { CONFIGURATION_SECTION } from './config';
+import { hasEditor } from './editors';
 import { bloodEnvironment } from './process';
-import { readToolchainPin } from './roots';
+import { findToolchainPin, readToolchainPin, rootManifest } from './roots';
+import { ERROR_SOURCE } from './serverDiagnostics';
 import type {
   ServerCapability,
   ServerHooks,
@@ -59,15 +60,17 @@ import {
   isManifest,
   isProjectSource,
   isSourceFolder,
+  MANIFESTS,
   messageDocument,
   parseServerWarning,
   type ServerExit,
   type ServerFailure,
   type ServerState,
-  type ServerStatus,
 } from './serverMessages';
 import type { BloodSession } from './session';
-import { isOwnSource, listBloodFiles } from './sources';
+import { createSourceFolders, isOwnSource, listBloodFiles } from './sources';
+import { createStatusItem } from './statusItem';
+import { runInTerminal } from './terminal';
 
 const LANGUAGE = 'blood';
 const TRACE_SETTING = `${CONFIGURATION_SECTION}.trace.server`;
@@ -79,26 +82,17 @@ const STDERR_LINES_KEPT = 20;
 const SHUTDOWN_TIMEOUT_MS = 1500;
 const EXIT_GRACE_MS = 1000;
 const DISK_CHANGE_DELAY_MS = 300;
+/** The pause in typing after which the server checks the text. */
+const TYPING_PAUSE_MS = 250;
+const CHANGE_PIN_TIMEOUT_MS = 30_000;
 // One server takes hundreds of megabytes, so it does not outlive its documents
 // for long.
 const UNUSED_SERVER_DELAY_MS = 60_000;
 
-const SEVERITIES: Readonly<
-  Record<ServerStatus['severity'], LanguageStatusSeverity>
-> = {
-  information: LanguageStatusSeverity.Information,
-  warning: LanguageStatusSeverity.Warning,
-  error: LanguageStatusSeverity.Error,
-};
-
-const ACTIONS: Readonly<Record<NonNullable<ServerStatus['action']>, Command>> =
-  {
-    restart: { title: 'Restart', command: 'bloodTools.restart' },
-    showOutput: { title: 'Show Output', command: 'bloodTools.showOutput' },
-  };
-
 export type ServerRegistration = {
   readonly offers: ServerOffers;
+  /** Whether a project has no server because its last one failed. */
+  readonly hasFailed: () => boolean;
   /** Resolves when every server process has ended. It never rejects. */
   readonly dispose: () => Promise<void>;
 };
@@ -128,7 +122,7 @@ type ProjectServer = {
   readonly open: (document: TextDocument) => Promise<void>;
   readonly close: (document: TextDocument) => Promise<void>;
   /** Makes the server read the project from disk again. */
-  readonly refresh: () => Promise<void>;
+  readonly refresh: () => void;
   /** Whether the project now asks for another compiler version. */
   readonly isOutdated: () => Promise<boolean>;
   readonly stop: () => Promise<void>;
@@ -160,6 +154,11 @@ const canBeFolder = (uri: Uri): boolean =>
 
 const isBlood = (document: TextDocument): boolean =>
   !document.isClosed && document.languageId === LANGUAGE;
+
+const positionIn = (text: string, offset: number): Position => {
+  const lines = text.slice(0, offset).split('\n');
+  return new Position(lines.length - 1, lines.at(-1)?.length ?? 0);
+};
 
 const traceLevel = (): LogLevel =>
   workspace
@@ -215,6 +214,10 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
   const mayRestart = createRestartBudget(RESTART_LIMIT, RESTART_WINDOW_MS);
   /** Documents the running process knows about. */
   const opened = new Map<string, TextDocument>();
+  /** When the server got a text that has not been saved since. */
+  const sentAt = new Map<string, number>();
+  /** A question that is no work for the server: a folder has no text. */
+  const askIfReady = { textDocument: { uri: Uri.file(root).toString() } };
   let state: ServerState = { _tag: 'Starting' };
   let running: ServerProcess | undefined;
   /** blood reads the pinned version only when it starts. */
@@ -236,6 +239,60 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
     output.error(`[${label}] ${describeFailure(failure)}`);
     setState({ _tag: 'Failed', failure });
     host.onFailure(failure);
+  };
+
+  const send = async (documents: readonly TextDocument[]): Promise<void> => {
+    const [anyDocument] = opened.values();
+    if (documents.length === 0 && anyDocument) {
+      // blood ignores watched files but reads the whole project after a save.
+      await client.sendNotification(
+        DidSaveTextDocumentNotification.type,
+        client.code2ProtocolConverter.asSaveTextDocumentParams(anyDocument),
+      );
+    }
+    for (const document of documents) {
+      const uri = document.uri.toString();
+      if (!opened.has(uri)) continue;
+      sentAt.set(uri, Date.now());
+      await client.sendNotification(
+        DidChangeTextDocumentNotification.type,
+        client.code2ProtocolConverter.asChangeTextDocumentParams(document),
+      );
+    }
+  };
+  const createChanges = (): ChangeQueue<TextDocument> =>
+    createChangeQueue({
+      delayMs: TYPING_PAUSE_MS,
+      send,
+      // blood answers questions in order, so only after its check.
+      caughtUp: () => client.sendRequest(FoldingRangeRequest.type, askIfReady),
+    });
+  let changes = createChanges();
+
+  /** Forgets what belongs to a server process that has ended. */
+  const forgetProcess = (): void => {
+    opened.clear();
+    sentAt.clear();
+    changes.dispose();
+    changes = createChanges();
+  };
+
+  /**
+   * Whether the server has checked a saved text already. It needs a save only
+   * for what it reads from the disk: the manifests, and which files exist.
+   */
+  const isChecked = async (document: TextDocument): Promise<boolean> => {
+    const uri = document.uri.toString();
+    const sent = sentAt.get(uri);
+    sentAt.delete(uri);
+    const hasWarning = state._tag === 'Running' && state.warning !== undefined;
+    if (sent === undefined || changes.has(uri)) return false;
+    if (hasWarning || isManifest(document.fileName)) return false;
+    const file = await stat(document.uri.fsPath).catch(() => undefined);
+    // Some file systems do not know when a file was made and say 0.
+    return (
+      file !== undefined && file.birthtimeMs > 0 && file.birthtimeMs < sent
+    );
   };
 
   const spawnServer = async (): Promise<ChildProcessWithoutNullStreams> => {
@@ -289,7 +346,7 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
     },
     closed: async () => {
       const doNotRestart = { action: CloseAction.DoNotRestart, handled: true };
-      opened.clear();
+      forgetProcess();
       if (stopping || running === undefined) return doNotRestart;
       const failure = explainExit(await endProcess(running), wasReady);
       // A server that never became ready would only fail in the same way again.
@@ -319,21 +376,27 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       setWarning(undefined);
       await next(document);
     },
-    didChange: async (event, next) => {
-      if (!opened.has(event.document.uri.toString())) return;
-      setWarning(undefined);
-      await next(event);
-    },
     willSave: async (event, next) => {
       if (opened.has(event.document.uri.toString())) await next(event);
     },
-    didSave: async (document, next) => {
-      if (!opened.has(document.uri.toString())) return;
+    // The queue sends the text itself, so the next two never call `next`.
+    didChange: async ({ document }) => {
+      const uri = document.uri.toString();
+      if (!opened.has(uri)) return;
       setWarning(undefined);
-      await next(document);
+      changes.add(uri, document);
+    },
+    didSave: async (document) => {
+      if (!opened.has(document.uri.toString())) return;
+      const isDone = await isChecked(document);
+      setWarning(undefined);
+      if (!isDone) changes.refresh();
     },
     didClose: async (document, next) => {
-      if (opened.delete(document.uri.toString())) await next(document);
+      const uri = document.uri.toString();
+      changes.drop(uri);
+      sentAt.delete(uri);
+      if (opened.delete(uri)) await next(document);
     },
     sendRequest: async <P, R>(
       type: string | MessageSignature,
@@ -345,11 +408,16 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
         token?: CancellationToken,
       ) => Promise<R>,
     ): Promise<R> => {
+      if (params === askIfReady) return next(type, params, token);
       const uri = messageDocument(params);
-      if (uri === undefined) return next(type, params, token);
-      await host.placed(uri);
-      // Every document request of the protocol may be answered with null.
-      return opened.has(uri) ? next(type, params, token) : (null as R);
+      if (uri !== undefined) await host.placed(uri);
+      const isOpen = (): boolean => uri === undefined || opened.has(uri);
+      // The question is about the text on the screen, so that goes first.
+      if (isOpen()) await changes.sent();
+      return isOpen() && !token?.isCancellationRequested
+        ? next(type, params, token)
+        : // Every request of the protocol that gets here may have no answer.
+          (null as R);
     },
     provideHover: async (document, position, token, next) => {
       const answer = (await next(document, position, token)) ?? undefined;
@@ -434,6 +502,7 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
   return {
     state: () => state,
     has: (capability) =>
+      state._tag === 'Running' &&
       Boolean(client.initializeResult?.capabilities[capability]),
     // Before the server is ready there is no provider. The client then opens
     // the documents of this root itself, through the same gate.
@@ -449,20 +518,19 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       if (provider) await provider.send(document);
       opened.delete(document.uri.toString());
     },
-    refresh: async () => {
-      // blood ignores watched files but reads the whole project after a save.
-      const [document] = opened.values();
-      if (document === undefined) return;
-      await client
-        .getFeature(DidSaveTextDocumentNotification.method)
-        .getProvider(document)
-        ?.send(document);
-    },
+    refresh: () => changes.refresh(),
     isOutdated: async () => (await readToolchainPin(root)) !== pin,
     stop: async () => {
       stopping = true;
+      // Questions that wait for a change get no answer from here on.
+      opened.clear();
+      changes.dispose();
       try {
-        if (client.isRunning()) await client.dispose(SHUTDOWN_TIMEOUT_MS);
+        if (client.isRunning()) {
+          // It runs before its providers are there, and they would stay.
+          await client.start();
+          await client.dispose(SHUTDOWN_TIMEOUT_MS);
+        }
       } catch (error) {
         output.warn(`[${label}] ${messageOf(error)}`);
       }
@@ -470,31 +538,6 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       output.info(`[${label}] The language server has stopped`);
     },
   };
-};
-
-/** Installs a compiler in a visible terminal. Resolves to whether it worked. */
-const installToolchain = async (
-  binaryPath: string,
-  version: string,
-): Promise<boolean> => {
-  const task = new Task(
-    { type: 'blood', command: 'toolchain' },
-    TaskScope.Workspace,
-    `Install Blood ${version}`,
-    'Blood Lang Tools',
-    new ProcessExecution(binaryPath, ['toolchain', 'install', version], {
-      cwd: homedir(),
-    }),
-  );
-  task.presentationOptions = { reveal: TaskRevealKind.Always };
-  const execution = await tasks.executeTask(task);
-  return new Promise((resolve) => {
-    const listener = tasks.onDidEndTaskProcess((event) => {
-      if (event.execution !== execution) return;
-      listener.dispose();
-      resolve(event.exitCode === 0);
-    });
-  });
 };
 
 /**
@@ -512,13 +555,14 @@ export const registerServers = (
   const routes = new Map<string, string | undefined>();
   const placing = new Map<string, Promise<void>>();
   const stops = new Set<Promise<void>>();
-  const offeredToolchains = new Set<string>();
+  const offered = new Set<string>();
   const changedOnDisk = new Map<string, Uri>();
   const trace = createTraceChannel(output);
-  const status = languages.createLanguageStatusItem('bloodTools.server', {
-    language: LANGUAGE,
-  });
-  status.name = 'Blood Lang Tools';
+  const status = createStatusItem('bloodTools.server');
+  const pinProblems = languages.createDiagnosticCollection(
+    `${CONFIGURATION_SECTION}.pin`,
+  );
+  const folders = createSourceFolders();
   let disposed = false;
   let diskTimer: NodeJS.Timeout | undefined;
   let unusedTimer: NodeJS.Timeout | undefined;
@@ -533,19 +577,14 @@ export const registerServers = (
       routes.has(uri) && root === undefined
         ? { _tag: 'NoProject' }
         : (server?.state() ?? { _tag: 'Starting' });
-    const { text, detail, severity, busy, action } = describeState(
-      binary.version,
-      state,
-    );
-    status.text = text;
-    status.detail = detail;
-    status.severity = SEVERITIES[severity];
-    status.busy = busy;
-    status.command = action && ACTIONS[action];
+    status.show(describeState(binary.version, state));
   };
 
   const retire = (root: string, server: ProjectServer): void => {
     servers.delete(root);
+    for (const manifest of MANIFESTS) {
+      pinProblems.delete(Uri.file(join(root, manifest)));
+    }
     const stop = server.stop().finally(() => stops.delete(stop));
     stops.add(stop);
   };
@@ -562,15 +601,93 @@ export const registerServers = (
   };
 
   const offerToolchain = async (version: string): Promise<void> => {
-    if (offeredToolchains.has(version)) return;
-    offeredToolchains.add(version);
+    if (offered.has(version)) return;
+    offered.add(version);
     const install = `Install Blood ${version}`;
     const choice = await window.showWarningMessage(
       `This project needs Blood ${version}, which is not installed. Language features stay off until it is. Installing it downloads over 100 MB.`,
       install,
     );
     if (choice !== install) return;
-    if (await installToolchain(binary.path, version)) await replaceStale();
+    const args = ['toolchain', 'install', version];
+    if (await runInTerminal(binary.path, args, install)) {
+      // Tests and lint could not run without it either.
+      await commands.executeCommand('bloodTools.restart');
+    }
+  };
+
+  /** Lets blood write its own version into the manifest of a project. */
+  const changePin = async (root: string): Promise<void> => {
+    const manifest = await rootManifest(root);
+    const isDirty = workspace.textDocuments.some(
+      (document) => document.isDirty && document.uri.fsPath === manifest,
+    );
+    if (isDirty) {
+      void window.showWarningMessage(
+        `Save ${basename(manifest)} first: blood writes the new version into it.`,
+      );
+      return;
+    }
+    const result = await session.run(
+      root,
+      ['toolchain', 'use', binary.version],
+      { timeoutMs: CHANGE_PIN_TIMEOUT_MS },
+    );
+    if (result._tag !== 'Exited' || result.code !== 0) {
+      const reason = result._tag === 'Exited' ? result.stderr : result._tag;
+      void window.showErrorMessage(
+        `Blood could not change the version in ${manifest}: ${reason.trim()}`,
+      );
+      return;
+    }
+    output.info(`${manifest} now asks for Blood ${binary.version}`);
+    await replaceStale();
+  };
+
+  const showPinProblem = async (
+    root: string,
+    message: string,
+  ): Promise<void> => {
+    const manifest = await rootManifest(root);
+    const text = await readFile(manifest, 'utf8').catch(() => '');
+    const pin = findToolchainPin(text);
+    if (!pin || servers.get(root)?.state()._tag !== 'Failed') return;
+    const problem = new Diagnostic(
+      new Range(positionIn(text, pin.start), positionIn(text, pin.end)),
+      message,
+      DiagnosticSeverity.Error,
+    );
+    problem.source = ERROR_SOURCE;
+    pinProblems.set(Uri.file(manifest), [problem]);
+  };
+
+  const offerPin = async (root: string, message: string): Promise<void> => {
+    const key = `${root} ${message}`;
+    if (offered.has(key)) return;
+    offered.add(key);
+    const use = `Use Blood ${binary.version} in This Project`;
+    const choice = await window.showErrorMessage(
+      `${message}. Language features, tests and lint stay off in ${basename(root)} until it names a newer version.`,
+      use,
+    );
+    if (choice === use) await changePin(root);
+  };
+
+  const handleFailure = async (
+    root: string,
+    failure: ServerFailure,
+  ): Promise<void> => {
+    switch (failure._tag) {
+      case 'ToolchainMissing':
+        return offerToolchain(failure.version);
+      case 'PinInvalid':
+        return showPinProblem(root, failure.message);
+      case 'PinTooOld':
+        await showPinProblem(root, failure.message);
+        return offerPin(root, failure.message);
+      default:
+        return undefined;
+    }
   };
 
   const serverFor = (root: string): ProjectServer => {
@@ -585,13 +702,13 @@ export const registerServers = (
       placed: (uri) => placing.get(uri),
       onStateChange: updateStatus,
       onFailure: (failure) => {
-        if (failure._tag !== 'ToolchainMissing') return;
-        offerToolchain(failure.version).catch((error: unknown) =>
-          output.error(`Cannot install the toolchain: ${messageOf(error)}`),
+        handleFailure(root, failure).catch((error: unknown) =>
+          output.error(`Cannot change the toolchain: ${messageOf(error)}`),
         );
       },
     });
     servers.set(root, server);
+    void listBloodFiles(root, isOwnSource).then(folders.add);
     return server;
   };
 
@@ -626,8 +743,23 @@ export const registerServers = (
     return placed;
   };
 
+  /**
+   * Each document costs the server a check of the whole project, once when it
+   * opens and once when it closes, so it only gets those with an editor.
+   */
   const placeAll = async (): Promise<void> => {
-    await Promise.all(workspace.textDocuments.filter(isBlood).map(place));
+    await Promise.all(
+      workspace.textDocuments
+        .filter((document) => isBlood(document) && hasEditor(document))
+        .map(place),
+    );
+  };
+  const placeNew = (): void => {
+    for (const document of workspace.textDocuments) {
+      const uri = document.uri.toString();
+      if (!isBlood(document) || routes.has(uri) || placing.has(uri)) continue;
+      if (hasEditor(document)) void place(document);
+    }
   };
 
   const forget = async (document: TextDocument): Promise<void> => {
@@ -656,25 +788,20 @@ export const registerServers = (
     // A manifest can move documents to another root and can change the pin.
     if (uris.some((uri) => isManifest(uri.fsPath))) await replaceStale();
 
-    const open = new Set(
-      workspace.textDocuments.map((document) => document.uri.toString()),
-    );
-    // The editor reports changes of open documents itself. A checkout can
-    // change thousands of files, so each folder is looked up once.
-    const folders = new Map(
+    // The servers get changes of their documents from the editor. A checkout
+    // can change thousands of files, so each folder is looked up once.
+    const parents = new Map(
       uris
-        .filter((uri) => !open.has(uri.toString()))
+        .filter((uri) => !routes.has(uri.toString()))
         .map((uri) => [dirname(uri.fsPath), uri]),
     );
     const roots = await Promise.all(
-      Array.from(folders.values(), (uri) => session.rootFor(uri)),
+      Array.from(parents.values(), (uri) => session.rootFor(uri)),
     );
     if (disposed) return;
-    await Promise.all(
-      Array.from(new Set(roots), (root) =>
-        root === undefined ? undefined : servers.get(root)?.refresh(),
-      ),
-    );
+    for (const root of new Set(roots)) {
+      if (root !== undefined) servers.get(root)?.refresh();
+    }
   };
   const onDiskChange = (uri: Uri): void => {
     if (disposed || !isProjectSource(uri.fsPath)) return;
@@ -687,24 +814,16 @@ export const registerServers = (
     }, DISK_CHANGE_DELAY_MS);
   };
 
-  // Programs also write files without an extension, such as the data files of
-  // a database, and a refresh makes blood check the whole project again.
-  const plainFiles = new Set<string>();
   const onFolderCreated = async (uri: Uri): Promise<void> => {
     if (!canBeFolder(uri)) return;
     const entry = await stat(uri.fsPath).catch(() => undefined);
-    if (entry?.isFile()) {
-      plainFiles.add(uri.toString());
-      return;
-    }
+    if (!entry?.isDirectory()) return;
     const sources = await listBloodFiles(uri.fsPath, isOwnSource);
+    folders.add(sources);
     if (sources.length > 0) onDiskChange(uri);
   };
   const onFolderDeleted = (uri: Uri): void => {
-    // Nobody can tell any more what else a deleted path was.
-    if (!plainFiles.delete(uri.toString()) && canBeFolder(uri)) {
-      onDiskChange(uri);
-    }
+    if (folders.remove(uri.fsPath)) onDiskChange(uri);
   };
 
   const watcher = workspace.createFileSystemWatcher('**/*.blood');
@@ -712,18 +831,28 @@ export const registerServers = (
   const folderWatcher = workspace.createFileSystemWatcher('**', false, true);
   const subscriptions = Disposable.from(
     status,
+    pinProblems,
     trace,
+    commands.registerCommand('bloodTools.changePin', async () => {
+      const uri = window.activeTextEditor?.document.uri.toString();
+      const root = uri === undefined ? undefined : routes.get(uri);
+      if (root !== undefined) await changePin(root);
+    }),
     watcher,
-    watcher.onDidCreate(onDiskChange),
+    watcher.onDidCreate((uri) => {
+      folders.add([uri.fsPath]);
+      onDiskChange(uri);
+    }),
     watcher.onDidChange(onDiskChange),
     watcher.onDidDelete(onDiskChange),
     folderWatcher,
     folderWatcher.onDidCreate((uri) => void onFolderCreated(uri)),
     folderWatcher.onDidDelete(onFolderDeleted),
     window.onDidChangeActiveTextEditor(updateStatus),
-    workspace.onDidOpenTextDocument((document) => {
-      if (isBlood(document)) void place(document);
-    }),
+    // A document opens before its editor and tab do.
+    workspace.onDidOpenTextDocument(placeNew),
+    window.onDidChangeVisibleTextEditors(placeNew),
+    window.tabGroups.onDidChangeTabs(placeNew),
     workspace.onDidCloseTextDocument((document) => {
       forget(document).catch((error: unknown) =>
         output.error(`Cannot close ${document.uri}: ${messageOf(error)}`),
@@ -738,12 +867,16 @@ export const registerServers = (
       const root = routes.get(document.uri.toString());
       return root !== undefined && servers.get(root)?.has(capability) === true;
     },
+    hasFailed: () =>
+      [...servers.values()].some((server) => server.state()._tag === 'Failed'),
     dispose: async () => {
       disposed = true;
       clearTimeout(diskTimer);
       clearTimeout(unusedTimer);
-      subscriptions.dispose();
+      // It clears the problems of a root, and VS Code throws on a disposed
+      // collection, so the subscriptions go last.
       for (const [root, server] of servers) retire(root, server);
+      subscriptions.dispose();
       await Promise.all(stops);
     },
   };

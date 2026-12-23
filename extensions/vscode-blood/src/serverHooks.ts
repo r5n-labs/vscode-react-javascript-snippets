@@ -14,8 +14,9 @@ export type DefinitionResult = Definition | LocationLink[];
 /**
  * What the extension adds to the answers of `blood lsp`. VS Code shows the
  * hovers of all providers below each other and merges definitions badly, so
- * additions go through the language client instead of a second provider. A
- * hook never throws; without an answer it returns undefined.
+ * where a server answers, additions go through the language client instead of
+ * a second provider. A hook never throws; without an answer it returns
+ * undefined.
  */
 export type ServerHooks = {
   /**
@@ -46,6 +47,8 @@ export type ServerHooks = {
 
 /** Features that a newer `blood lsp` can have, by their protocol name. */
 export type ServerCapability =
+  | 'hoverProvider'
+  | 'definitionProvider'
   | 'completionProvider'
   | 'inlayHintProvider'
   | 'referencesProvider'
