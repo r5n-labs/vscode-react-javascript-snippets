@@ -11,7 +11,7 @@ type Problem = {
   readonly message: string | undefined;
 };
 
-/** Text captured from blood 0.0.19, piped and in an 80 column terminal. */
+/** Text captured from blood, piped and in an 80 column terminal. */
 const read = (path: string): Promise<string> =>
   Bun.file(join(import.meta.dir, 'fixtures', 'lint', path)).text();
 
@@ -85,6 +85,19 @@ describe('$blood', () => {
       'sub/deep/bad.blood:7:27',
       'sub/deep/bad.blood:9:24',
     ]);
+  });
+
+  test('reads the error of a test that does not compile', () => {
+    const [problem] = match(
+      'blood',
+      'refused shop.adds: prices: [check] rejected type_mismatch: expected `str`, found `u64` (shop.adds) at lib.blood:7:40 (expr 1)',
+    );
+    expect(problem).toEqual({
+      place: 'lib.blood:7:40',
+      code: 'type_mismatch',
+      severity: undefined,
+      message: 'expected `str`, found `u64` (shop.adds)',
+    });
   });
 
   test('ignores what the program itself prints', () => {

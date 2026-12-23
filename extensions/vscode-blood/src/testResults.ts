@@ -9,7 +9,12 @@ import {
   scanDeclarations,
   type Declaration,
 } from './scan';
-import { describeTrace, type Replay, type TraceEvent } from './testReplay';
+import {
+  describeTrace,
+  type Replay,
+  type TestMode,
+  type TraceEvent,
+} from './testReplay';
 
 export type ListedTest = {
   /** The full name, such as `app.math.adds`. It is unique in a project. */
@@ -32,6 +37,12 @@ export type SourceLocation = {
   readonly column: number | undefined;
 };
 
+/**
+ * Why another run can say more: other blood commands stopped this one, the
+ * virtual machine reached a limit, or blood shortened the values.
+ */
+export type RetryReason = 'Superseded' | 'VmLimit' | 'Cut';
+
 export type TestFailure = {
   readonly message: string;
   readonly location?: SourceLocation | undefined;
@@ -44,8 +55,7 @@ export type TestFailure = {
   readonly unplaced?: string | undefined;
   /** Whether blood can write the received text into the source. */
   readonly isSnapshot?: boolean | undefined;
-  /** Whether blood shortened the message. */
-  readonly isCut?: boolean | undefined;
+  readonly retry?: RetryReason | undefined;
   /** Whether the virtual machine can run the test, which a trace needs. */
   readonly isTraceable?: boolean | undefined;
 };
@@ -160,22 +170,51 @@ export const readTestListing = (result: ProcessResult): TestListing => {
   };
 };
 
+/** The tests of a file with the name that the `namespace` above gives them. */
+const scanTests = (
+  text: string,
+): { readonly fullName: string; readonly declaration: Declaration }[] => {
+  const declarations = scanDeclarations(text).filter(
+    ({ kind }) => kind === 'test',
+  );
+  if (declarations.length === 0) return [];
+  const namespaces = text.split('\n').flatMap((content, line) => {
+    const name = /^[ \t]*namespace[ \t]+([\w.#]+)/.exec(content)?.[1];
+    return name === undefined ? [] : [{ name, line }];
+  });
+  let passed = 0;
+  return declarations.map((declaration) => {
+    while ((namespaces[passed]?.line ?? Infinity) < declaration.line) {
+      passed += 1;
+    }
+    const namespace = namespaces[passed - 1]?.name;
+    return {
+      fullName: [namespace, declaration.name].filter(Boolean).join('.'),
+      declaration,
+    };
+  });
+};
+
 /**
  * Finds the declaration of each test of one file. A dotted title can match
  * more than one name, so the longest title wins: `app.b.c` is `test "b.c"`
- * before it is `test "c"`.
+ * before it is `test "c"`. The full name decides where a file repeats a title
+ * in several namespaces.
  */
 export const locateTests = (
   text: string,
   names: readonly string[],
 ): ReadonlyMap<string, Declaration> => {
-  const declarations = scanDeclarations(text).filter(
-    ({ kind }) => kind === 'test',
+  const tests = scanTests(text);
+  const declarations = tests.map(({ declaration }) => declaration);
+  const byFullName = new Map(
+    tests.map(({ fullName, declaration }) => [fullName, declaration]),
   );
   const located = new Map<string, Declaration>();
   for (const name of names) {
-    let best: Declaration | undefined;
-    for (const declaration of declarations) {
+    const exact = byFullName.get(name);
+    let best = exact;
+    for (const declaration of exact ? [] : declarations) {
       if (!matchesQualifiedName(name, declaration.name)) continue;
       if (best && best.name.length >= declaration.name.length) continue;
       best = declaration;
@@ -191,12 +230,8 @@ export const locateTests = (
  * loads the whole project. It is empty for a file without tests.
  */
 export const testSignature = (text: string): string => {
-  const names = scanDeclarations(text)
-    .filter(({ kind }) => kind === 'test')
-    .map(({ name }) => name);
-  if (names.length === 0) return '';
-  const namespace = /^[ \t]*namespace[ \t]+([\w.#]+)/m.exec(text)?.[1] ?? '';
-  return JSON.stringify([namespace, ...names]);
+  const names = scanTests(text).map(({ fullName }) => fullName);
+  return names.length === 0 ? '' : JSON.stringify(names);
 };
 
 /** Whether a file can belong to a project, judged by its path in a folder. */
@@ -283,6 +318,7 @@ const describeAssert = (values: string): TestFailure =>
     : {
         message: `assert failed: ${values}`,
         comparison: readComparison(values),
+        ...(/"…? \(len \d+\)/.test(values) ? { retry: 'Cut' } : {}),
       };
 
 const unescapeText = (text: string): string =>
@@ -294,7 +330,7 @@ const unescapeText = (text: string): string =>
 const describeLabel = (values: string): TestFailure => {
   const cut = /^"([\s\S]*)"… \(len \d+\) != ""/.exec(values);
   return cut
-    ? { message: `${unescapeText(cut[1] ?? '')}…`, isCut: true }
+    ? { message: `${unescapeText(cut[1] ?? '')}…`, retry: 'Cut' }
     : { message: values.replace(/^"([\s\S]*)" != ""$/, '$1') };
 };
 
@@ -352,10 +388,14 @@ const describeFailure = (detail: string): TestFailure => {
   };
 };
 
-const describeRefusal = (why: string): TestFailure => ({
-  message: why.trimEnd(),
-  location: readDiagnosticLocation(why),
-});
+const describeRefusal = (why: string): TestFailure =>
+  /(?:^|: )(?:superseded (?:before|K2) |source was superseded by )/.test(why)
+    ? {
+        message:
+          'The source changed and another blood command ran before this test. Run the test again.',
+        retry: 'Superseded',
+      }
+    : { message: why.trimEnd(), location: readDiagnosticLocation(why) };
 
 const joinOutput = (parts: readonly string[]): string =>
   parts
@@ -386,6 +426,18 @@ const readObservation = (
     rerun === '' ? '' : `Run again: ${rerun}`,
   ]);
   const stop = textOf(observation, 'stop');
+  const isInVm = textOf(observation, 'engine') === 'vm';
+  const token = textOf(observation, 'original');
+  const generated =
+    token === ''
+      ? {}
+      : {
+          replay: {
+            token,
+            smallest: textOf(observation, 'reduced') || undefined,
+            command: rerun,
+          },
+        };
 
   switch (stop) {
     case 'Complete':
@@ -396,7 +448,6 @@ const readObservation = (
       const { unplaced, ...failure } = describeFailure(
         stderr.includes('blood failure: ') ? stderr : detail,
       );
-      const token = textOf(observation, 'original');
       const [frame] = recordsOf(observation, 'frames');
       const isInTest =
         frame !== undefined &&
@@ -407,30 +458,26 @@ const readObservation = (
         failure: {
           ...failure,
           ...(isInTest && unplaced !== undefined ? { unplaced } : {}),
-          ...(token === ''
-            ? {}
-            : {
-                replay: {
-                  token,
-                  smallest: textOf(observation, 'reduced') || undefined,
-                  command: rerun,
-                },
-              }),
-          ...(textOf(observation, 'engine') === 'vm' ||
-          textOf(choice, 'tier') === 'Pure'
+          ...generated,
+          ...(isInVm || textOf(choice, 'tier') === 'Pure'
             ? { isTraceable: true }
             : {}),
         },
       };
     }
     case 'Timeout':
-      return { _tag: 'Failed', output, failure: { message: detail } };
+      return {
+        _tag: 'Failed',
+        output,
+        failure: { message: detail, ...generated },
+      };
     case 'Crash':
       return {
         _tag: 'Failed',
         output,
         failure: {
           message: `The test process crashed (${detail.trim().replace(/:$/, '')}).`,
+          ...generated,
         },
       };
     case 'Drift':
@@ -441,16 +488,22 @@ const readObservation = (
           message: `The saved input no longer fits this test, because the test has changed (${detail}).`,
         },
       };
-    default:
-      // `Gap` is a run without a verdict, and `Drift` a saved input that no
-      // longer fits the test. blood counts both as refused, not as failed.
+    default: {
+      // `Gap` is a run without a verdict. blood counts it as refused, not as
+      // failed.
+      const message = `blood reached no verdict (${stop}): ${detail || 'no details'}`;
+      const isLimit = isInVm && !detail.endsWith('were rejected');
       return {
         _tag: 'Errored',
         output,
-        failure: {
-          message: `blood reached no verdict (${stop}): ${detail || 'no details'}`,
-        },
+        failure: isLimit
+          ? {
+              message: `${message}\n\nThe virtual machine of blood has limits for time, memory and recursion. This does not mean that the test fails.`,
+              retry: 'VmLimit',
+            }
+          : { message },
       };
+    }
   }
 };
 
@@ -535,6 +588,52 @@ export const readTestReport = (
     problems,
   };
 };
+
+export type TestRetry = Omit<TestMode, 'label'> & {
+  readonly reason: RetryReason;
+};
+
+/**
+ * The runs that can say more after a run in `mode`, in the order to try them:
+ * the answer to one can be the reason for the next.
+ */
+export const retriesAfter = ({
+  args,
+  environment,
+  needs,
+}: TestMode): readonly TestRetry[] => [
+  { reason: 'Superseded', args, ...(environment ? { environment } : {}) },
+  // Without the variable blood compiles the tests, which has no such limits.
+  ...(environment ? [{ reason: 'VmLimit', args } as const] : []),
+  // blood does not combine the option with a choice of seeds or a search.
+  ...(needs
+    ? []
+    : [{ reason: 'Cut', args: [...args, '--show-output'] } as const]),
+];
+
+export const namesToRetry = (
+  { outcomes }: TestReport,
+  reason: RetryReason,
+): readonly string[] =>
+  [...outcomes].flatMap(([name, outcome]) =>
+    'failure' in outcome && outcome.failure.retry === reason ? [name] : [],
+  );
+
+/** Puts the answers of a second run in the place of the first ones. */
+export const mergeRetry = (
+  first: TestReport,
+  second: TestReport,
+  reason: RetryReason,
+): TestReport => ({
+  outcomes: new Map([
+    ...first.outcomes,
+    // A failure with short values is better than no failure.
+    ...[...second.outcomes].filter(
+      ([, { _tag }]) => reason !== 'Cut' || _tag === 'Failed',
+    ),
+  ]),
+  problems: first.problems.filter(({ retry }) => retry !== reason),
+});
 
 /** The calls of a `blood test --trace --json` run. */
 export const readTrace = (result: ProcessResult): string | undefined => {

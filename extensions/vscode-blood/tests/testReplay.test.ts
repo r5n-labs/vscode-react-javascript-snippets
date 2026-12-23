@@ -6,7 +6,9 @@ import {
   describeReplay,
   describeTrace,
   findAssertLine,
-  readTestInputs,
+  readReplay,
+  replayArgs,
+  testInputsOf,
   type TestInputs,
   type TraceEvent,
 } from '../src/testReplay';
@@ -14,7 +16,7 @@ import {
 const inputsOf = (source: string): TestInputs => {
   const [declaration] = scanDeclarations(source);
   if (!declaration) throw new Error('no test in the source');
-  return readTestInputs(source.split('\n'), declaration);
+  return testInputsOf(source)(declaration);
 };
 
 describe('the inputs of a test', () => {
@@ -38,10 +40,41 @@ describe('the inputs of a test', () => {
     });
   });
 
-  test('come with the tags above the test', () => {
-    const source = '@tag("slow", "net")\n// why\n@tag("x")\ntest "a" {}';
-    expect(inputsOf(source).tags.toSorted()).toEqual(['net', 'slow', 'x']);
-    expect(inputsOf('@tag("slow") test "a" {}').tags).toEqual(['slow']);
+  test('are found in a long list with comments', () => {
+    const { parameters } = inputsOf(
+      [
+        'test "many" (',
+        '    seed: u64, // picked (by blood)',
+        ...['a', 'b', 'c', 'd', 'e', 'f'].map((name) => `    ${name}: u8,`),
+        ') {}',
+      ].join('\n'),
+    );
+    expect(parameters.map(({ name, type }) => `${name}: ${type}`)).toEqual([
+      'seed: u64',
+      'a: u8',
+      'b: u8',
+      'c: u8',
+      'd: u8',
+      'e: u8',
+      'f: u8',
+    ]);
+  });
+
+  test.each([
+    ['@tag("slow", "net")\n// why\n@tag("x")\ntest "a" {}', 'net slow x'],
+    ['@tag("slow") test "a" {}', 'slow'],
+    ['@tag(\n    "slow",\n)\n@timeout(5)\ntest "a" {}', 'slow'],
+    [`@tag("slow")\n${'// a long comment\n'.repeat(50)}test "a" {}`, 'slow'],
+    ['// @tag("off")\ntest "a" {}', ''],
+    ['@tag("other") fn f() {}\ntest "a" {}', ''],
+  ])('come with the tags in %j', (source, tags) => {
+    const declaration = scanDeclarations(source).find(
+      ({ kind }) => kind === 'test',
+    );
+    if (!declaration) throw new Error('no test in the source');
+    expect(testInputsOf(source)(declaration).tags.toSorted().join(' ')).toBe(
+      tags,
+    );
   });
 });
 
@@ -75,6 +108,32 @@ describe('a replay token', () => {
         'Replay: blood test --replay bt1_1_a_2_206_0',
       ].join('\n'),
     );
+  });
+
+  test('can be read from a message that VS Code kept', () => {
+    const command = `blood test --replay 'bt1_7_it'\\''s ok_0_35' --engine vm`;
+    const replay = {
+      token: "bt1_7_it's ok_0_35",
+      smallest: undefined,
+      command,
+    };
+    const message = `assert failed\n\n${describeReplay(replay, [])}`;
+    expect(readReplay(message)).toEqual(replay);
+    expect(readReplay('assert failed: 1 != 2')).toBeUndefined();
+  });
+
+  test.each([
+    ['--engine native --release --asan', ['--release', '--asan']],
+    ['--engine native --guard=underflow', ['--guard=underflow']],
+    ["--engine native --tsan --timeout='a=60'", ['--tsan']],
+    ['--engine vm --trace', []],
+  ])('keeps the build of the failing run, %s', (options, kept) => {
+    const command = `blood test --replay 'bt1_8_a --asan_0' ${options}`;
+    expect(replayArgs({ token: 'x', smallest: 'y', command }, 'y')).toEqual([
+      '--replay',
+      'y',
+      ...kept,
+    ]);
   });
 
   test('shows only the draws when they are not the values', () => {
@@ -133,5 +192,9 @@ test('a trace shows the calls of the project as a tree', () => {
   );
   expect(describeTrace(history, 3000)).toStartWith(
     '(blood keeps the last 10 of 3000 steps)',
+  );
+  // The calls of a simulation with fibers are usually older than that.
+  expect(describeTrace([event('Step', 'odd:odd.my test')], 3000)).toStartWith(
+    'blood keeps only the last 1 of 3000 steps',
   );
 });

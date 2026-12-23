@@ -4,7 +4,12 @@
  */
 
 import { maskLiterals, type Declaration } from './scan';
-import { findUnits } from './statements';
+import {
+  closingBracket,
+  findUnits,
+  openingBracket,
+  splitStatements,
+} from './statements';
 
 export type TestInputs = {
   /** Whether blood runs the test with several seeds. */
@@ -63,40 +68,75 @@ export const testModes = ({
   { label: 'Run with UndefinedBehaviorSanitizer', args: ['--ubsan'] },
 ];
 
-/** Reads the parameters and tags of a test from its source. */
-export const readTestInputs = (
-  lines: readonly string[],
-  { line, endColumn }: Declaration,
-): TestInputs => {
-  const header = [
-    lines[line]?.slice(endColumn + 1) ?? '',
-    ...lines.slice(line + 1, line + 6),
-  ].join('\n');
-  const list = /^\s*\(([^()]*)\)/.exec(header)?.[1] ?? '';
-  const parameters = list.split(',').flatMap((parameter) => {
-    const match = /^\s*(?:(?:mut|move)\s+)?(\w+)\s*:\s*(\S.*?)\s*$/s.exec(
-      parameter,
-    );
-    return match ? [{ name: match[1] ?? '', type: match[2] ?? '' }] : [];
-  });
+/** Longer than any name of an attribute with the space after it. */
+const MAX_ATTRIBUTE_NAME = 500;
 
-  const attributes: string[] = [];
-  for (let above = line - 1; above >= 0; above -= 1) {
-    const text = lines[above]?.trim() ?? '';
-    if (!/^(?:@|\/\/)/.test(text)) break;
-    attributes.push(text);
-  }
-  const own = lines[line]?.slice(0, endColumn).split(/\btest\s+"/)[0] ?? '';
-  const tags = [...attributes, own].flatMap((text) =>
-    Array.from(text.matchAll(/@tag\(([^()]*)\)/g)).flatMap(([, names = '']) =>
-      Array.from(names.matchAll(/"([^"\\]+)"/g), ([, name = '']) => name),
-    ),
+const readParameters = (
+  code: string,
+  nameEnd: number,
+): TestInputs['parameters'] => {
+  const open = nameEnd + code.slice(nameEnd).search(/\S/);
+  if (code[open] !== '(') return [];
+  const end = closingBracket(code, open);
+  if (end === undefined) return [];
+  return splitStatements(code, { start: open + 1, end }, ',').flatMap(
+    (range) => {
+      const match = /^(?:(?:mut|move)\s+)?(\w+)\s*:\s*(\S.*)$/s.exec(
+        code.slice(range.start, range.end),
+      );
+      return match ? [{ name: match[1] ?? '', type: match[2] ?? '' }] : [];
+    },
   );
-  return {
-    isSeeded: parameters.length > 0,
-    hasInputs: parameters.length > 1,
-    parameters,
-    tags,
+};
+
+/** Comments are blank in `code`, so the space can be of any length. */
+const skipSpaceBefore = (code: string, offset: number): number => {
+  let end = offset;
+  while (end > 0 && /\s/.test(code[end - 1] ?? '')) end -= 1;
+  return end;
+};
+
+/** Walks up through the attributes that end at `end`, over comments too. */
+const readTags = (text: string, code: string, end: number): string[] => {
+  const tags: string[] = [];
+  let offset = skipSpaceBefore(code, end);
+  while (offset > 0) {
+    const close = offset - 1;
+    const open = code[close] === ')' ? openingBracket(code, close) : undefined;
+    const nameEnd = open ?? offset;
+    const name = /@([\w.]+)\s*$/.exec(
+      code.slice(Math.max(0, nameEnd - MAX_ATTRIBUTE_NAME), nameEnd),
+    );
+    if (!name) break;
+    if (name[1] === 'tag' && open !== undefined) {
+      for (const literal of code.slice(open, close).matchAll(/"[^"]+"/g)) {
+        const first = open + literal.index + 1;
+        tags.push(text.slice(first, first + literal[0].length - 2));
+      }
+    }
+    offset = skipSpaceBefore(code, nameEnd - name[0].length);
+  }
+  return tags;
+};
+
+/** Reads the parameters and tags of the tests of one file. */
+export const testInputsOf = (
+  text: string,
+): ((declaration: Declaration) => TestInputs) => {
+  const code = maskLiterals(text);
+  const starts = [0, ...Array.from(code.matchAll(/\n/g), (m) => m.index + 1)];
+  return ({ line, startColumn, endColumn }) => {
+    const start = starts[line] ?? 0;
+    const parameters = readParameters(code, start + endColumn + 1);
+    const keyword = /(?:\bsuspend\s+)?\b(?:test|prop)\s*$/.exec(
+      code.slice(start, start + startColumn - 1),
+    );
+    return {
+      isSeeded: parameters.length > 0,
+      hasInputs: parameters.length > 1,
+      parameters,
+      tags: readTags(text, code, start + (keyword?.index ?? 0)),
+    };
   };
 };
 
@@ -118,6 +158,39 @@ export const decodeToken = (
   if (!/^(?:_\d+)+$/.test(rest)) return undefined;
   const [seed = '', ...draws] = rest.slice(1).split('_');
   return { test: bytes.subarray(0, length).toString('utf8'), seed, draws };
+};
+
+/**
+ * The arguments that run a case again. An error that only a sanitizer or an
+ * optimised build shows needs the options of the failing run.
+ */
+export const replayArgs = (
+  { command }: Replay,
+  token: string,
+): readonly string[] => {
+  const flags =
+    /^ --engine \w+((?: --(?:release|asan|tsan|ubsan|guard(?:=\w+)?)\b)*)/.exec(
+      command.slice(Math.max(0, command.lastIndexOf(' --engine '))),
+    )?.[1];
+  return ['--replay', token, ...(flags?.split(' ').filter(Boolean) ?? [])];
+};
+
+/**
+ * Reads a case from the text of `describeReplay`. VS Code keeps messages
+ * longer than the extension runs.
+ */
+export const readReplay = (message: string): Replay | undefined => {
+  const command = Array.from(message.matchAll(/^Replay: (.+)$/gm)).at(-1)?.[1];
+  if (command === undefined) return undefined;
+  const argument = /^blood test --replay ('(?:[^']|'\\'')*'|[^\s']+)/.exec(
+    command,
+  )?.[1];
+  const token = argument
+    ?.replace(/^'([\s\S]*)'$/, '$1')
+    .replaceAll("'\\''", "'");
+  return token === undefined || !decodeToken(token)
+    ? undefined
+    : { token, smallest: undefined, command };
 };
 
 const describeInput = (
@@ -220,12 +293,16 @@ export const describeTrace = (
     if (isShown) lines.push(`${'  '.repeat(depth)}${name}`);
     open.push(isShown);
   }
-  if (lines.length === 0)
-    lines.push('These steps have no calls outside the standard library.');
-  if (eventCount > history.length) {
-    lines.unshift(
-      `(blood keeps the last ${history.length} of ${eventCount} steps)`,
-    );
+  const isCut = eventCount > history.length;
+  if (lines.length === 0) {
+    return isCut
+      ? `blood keeps only the last ${history.length} of ${eventCount} steps, and none of them calls a function of your project. A test with several fibers or a long loop usually needs more steps than that.`
+      : 'These steps have no calls outside the standard library.';
   }
-  return lines.join('\n');
+  return [
+    ...(isCut
+      ? [`(blood keeps the last ${history.length} of ${eventCount} steps)`]
+      : []),
+    ...lines,
+  ].join('\n');
 };
