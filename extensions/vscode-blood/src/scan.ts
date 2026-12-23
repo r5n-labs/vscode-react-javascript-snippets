@@ -44,7 +44,8 @@ const SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
   t: '\t',
 };
 
-const unescapeName = (raw: string): string =>
+/** The name of a test as the compiler sees it. */
+export const unescapeName = (raw: string): string =>
   raw.replaceAll(
     /\\(?:x([0-9a-fA-F]{2})|u\{\+?([0-9a-fA-F]+)\}|(.))|\$\$/g,
     (whole, byte?: string, scalar?: string, simple?: string) => {
