@@ -113,15 +113,22 @@ const blockAround = (
     : undefined;
 };
 
+type Clause = {
+  readonly clause: 'needs' | 'fails';
+  /** Full names. */
+  readonly names: readonly string[];
+  /** Whether blood said itself that the list does not have them. */
+  readonly areMissing: boolean;
+};
+
 /**
- * Adds full names to the `needs` or `fails` list for the code at an offset.
- * There is no edit when the list has them, and undefined where none can stand.
+ * Adds names to the `needs` or `fails` list for the code at an offset. There
+ * is no edit when the list has them, and undefined where none can stand.
  */
 const addToClause = (
   source: Source,
   offset: number,
-  clause: 'needs' | 'fails',
-  names: readonly string[],
+  { clause, names, areMissing }: Clause,
   namespace: string | undefined,
 ): FixEdit[] | undefined => {
   const { code } = source;
@@ -148,12 +155,20 @@ const addToClause = (
   // `fails E` hands on what the caller chooses.
   if (!list && new RegExp(`\\b${clause}\\b`).test(rest)) return undefined;
 
-  const listed = new Set(
-    (list?.[1] ?? '')
-      .split(/[,\n]/)
-      .flatMap((entry) => fullNames(entry.trim(), namespace)),
+  const declared = new Set(
+    findDeclarations(source).map(({ fullName }) => fullName),
   );
-  const missing = names.filter((name) => !listed.has(name));
+  const listed = new Set(
+    (list?.[1] ?? '').split(/[,\n]/).flatMap((entry) => {
+      const meanings = fullNames(entry.trim(), namespace);
+      // A type of this file hides one of the library with the same name.
+      const own = meanings.find((name) => declared.has(name));
+      return own === undefined ? meanings : [own];
+    }),
+  );
+  const missing = areMissing
+    ? names
+    : names.filter((name) => !listed.has(name));
   if (missing.length === 0) return [];
   // The trait or the service would have to change as well.
   if (block && !isLayer) return undefined;
@@ -180,6 +195,49 @@ const shortName = (name: string, namespace: string | undefined): string =>
   namespace !== undefined && name.startsWith(`${namespace}.`)
     ? name.slice(namespace.length + 1)
     : name;
+
+/**
+ * Whether the name at an offset certainly is a variable that the function owns.
+ * A `let` in a block that has ended does not count, and neither does one with
+ * code behind it that may bind the name again.
+ */
+const isOwnedAt = (
+  source: Source,
+  offset: number,
+  variable: string,
+): boolean => {
+  const { code } = source;
+  const unit = unitAt(source, offset);
+  if (!unit) return false;
+  const { body } = unit;
+  const name = `(?<![\\w.])${variable}(?!\\w)`;
+  const blocksAt = (place: number): number[] =>
+    openBrackets(code, unit.start, place)
+      .filter(({ bracket }) => bracket === '{')
+      .map((open) => open.offset);
+  const visible = new Set(blocksAt(offset));
+  const local = Array.from(
+    code
+      .slice(body.start, offset)
+      .matchAll(new RegExp(`\\blet\\s+${name}`, 'g')),
+    ({ 0: declaration, index }) => ({
+      start: body.start + index,
+      end: body.start + index + declaration.length,
+    }),
+  ).findLast(({ start }) => visible.has(blocksAt(start)[0] ?? -1));
+  const isOwned =
+    local !== undefined ||
+    new RegExp(`\\b(?:mut|move)\\s+${name}\\s*:`).test(
+      code.slice(unit.start, body.start),
+    );
+  const bindsAgain = new RegExp(
+    `\\b(?:is|let)\\b[^\\n=]*[^\\n=\\w]${name}|${name}[^\\n]*(?:=>|\\bin\\b)|\\|[^|\\n]*${name}[^|\\n]*\\|`,
+  );
+  // `let v = p` cannot take the value of a parameter that is only read.
+  const takesOther = /^[^=\n]*=\s*[\w.#]+\s*(?:[;}\n]|$)/;
+  const between = code.slice(local?.end ?? body.start, offset);
+  return isOwned && !takesOther.test(between) && !bindsAgain.test(between);
+};
 
 const isInTest = (source: Source, offset: number): boolean => {
   const unit = unitAt(source, offset);
@@ -317,8 +375,11 @@ export const fixesForError = (
           : addToClause(
               source,
               range.start,
-              'needs',
-              names.split(', '),
+              {
+                clause: 'needs',
+                names: names.split(', '),
+                areMissing: false,
+              },
               namespace,
             );
       return edits?.length
@@ -344,8 +405,7 @@ export const fixesForError = (
       const clause = addToClause(
         source,
         range.start,
-        'fails',
-        names,
+        { clause: 'fails', names, areMissing: raised === undefined },
         namespace,
       );
       if (!clause) return [];
@@ -401,10 +461,6 @@ export const fixesForError = (
         ) ?? [];
       if (variable === undefined) return [];
       const before = /\bmove\s+$/.exec(text.slice(0, range.start))?.[0] ?? '';
-      const unit = unitAt(source, range.start);
-      const isOwned = new RegExp(
-        `\\b(?:let|mut|move)\\s+${variable}(?!\\w)`,
-      ).test(text.slice(unit?.start ?? 0, range.start - before.length));
       return [
         {
           title: 'Pass it with `mut`',
@@ -415,7 +471,7 @@ export const fixesForError = (
               text: 'mut ',
             },
           ],
-          isPreferred: isOwned,
+          isPreferred: isOwnedAt(source, range.start, variable),
         },
       ];
     }
@@ -555,7 +611,7 @@ const withoutProvide = (
 /** `range` is all that blood marked, or the name of a whole definition. */
 export const fixesForLint = (
   source: Source,
-  { rule, definition, isFixable }: LintFinding,
+  { rule, isFixable }: LintFinding,
   range: Range,
   focused: Range,
 ): Fix[] => {
@@ -614,11 +670,19 @@ export const fixesForLint = (
     case 'unused_local':
     case 'unused_closure_param': {
       const name = code.slice(focused.start, focused.end);
-      const unit = source.units.find(({ end }) => end > focused.end);
-      const later = code.slice(focused.end, unit?.end);
+      const { start, end } = unitAt(source, focused.start) ?? {
+        start: 0,
+        end: text.length,
+      };
       // A local that is only written to is unused too, but has other places.
-      const isAlone = !new RegExp(`(?<!\\w)${name}(?!\\w)`).test(later);
-      return /^[a-z]\w*$/.test(name) && isAlone
+      const isAlone = !new RegExp(`(?<!\\w)${name}(?!\\w)`).test(
+        code.slice(focused.end, end),
+      );
+      // The new name would hide another variable, also one in a string.
+      const isFree = !new RegExp(`(?<!\\w)_${name}(?!\\w)`).test(
+        text.slice(start, end),
+      );
+      return /^[a-z]\w*$/.test(name) && isAlone && isFree
         ? [
             {
               title: `Rename to \`_${name}\``,
@@ -645,23 +709,17 @@ export const fixesForLint = (
           ]
         : [];
     }
-    case 'unused_needs':
-    case 'unused_fails': {
+    // Not for `unused_fails`: a caller in another file may use `?` or `catch`.
+    case 'unused_needs': {
       const name = code.slice(focused.start, focused.end);
       if (focused.start === range.start) return [];
-      const clause = rule === 'unused_needs' ? 'needs' : 'fails';
-      // Callers with `?` or `catch` would have to change as well.
-      const uses = code.match(
-        new RegExp(`(?<!\\w)${lastPart(definition)}(?!\\w)`, 'g'),
-      );
-      if (clause === 'fails' && uses?.length !== 1) return [];
-      const alone = new RegExp(`\\s*\\b${clause}\\s*\\{\\s*$`).exec(
+      const alone = /\s*\bneeds\s*\{\s*$/.exec(
         code.slice(0, focused.start).slice(-60),
       );
       const close = /^\s*,?\s*\}/.exec(code.slice(focused.end));
       return [
         {
-          title: `Remove \`${name}\` from \`${clause}\``,
+          title: `Remove \`${name}\` from \`needs\``,
           edits: [
             alone && close
               ? {

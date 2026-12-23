@@ -240,6 +240,20 @@ test.each([
     'fn f(m: Map<u64, u64>) -> u64 fails { NotFound } { «m.get(1)» }',
     'fn f(m: Map<u64, u64>) -> u64 fails { NotFound } { m.get(1)? }',
   ],
+  // The entry in the list is the type of this file.
+  [
+    'unhandled_failure',
+    '`std.Map.get` raises `std.NotFound`, which is not handled here',
+    'struct NotFound {}\nfn f(m: Map<u64, u64>) -> u64 fails { NotFound } { «m.get(1)» }',
+    'struct NotFound {}\nfn f(m: Map<u64, u64>) -> u64 fails { NotFound, std.NotFound } { m.get(1)? }',
+  ],
+  // Blood says that it is not listed, so `NotFound` comes from another file.
+  [
+    'unhandled_failure',
+    '`std.NotFound` is not handled here',
+    'fn f(m: Map<u64, u64>) -> u64 fails { NotFound } { «m.get(1)?» }',
+    'fn f(m: Map<u64, u64>) -> u64 fails { NotFound, std.NotFound } { m.get(1)? }',
+  ],
   [
     'unhandled_failure',
     '`p.g` raises `p.E`, `p.G`, which is not handled here',
@@ -361,6 +375,28 @@ test.each([
   expect(apply(text, fix?.edits ?? [])).toBe(`fn f() { ${expected} }`);
 });
 
+test.each([
+  ['fn f() { let v = make(); if x { g(«v») } }', true],
+  ['fn f(mut v: V) { g(«v») }', true],
+  ['fn f(v: V) { if x { let v = make(); v.len() }; g(«v») }', false],
+  ['fn f(vs: W) { let v = make(); for v in vs { g(«v») } }', false],
+  ['fn f(o: O) { let v = make(); match o { .Some(v) => g(«v») } }', false],
+  ['fn f(p: V) { let v = p; g(«v») }', false],
+])(
+  '`mut` is preferred only for a variable of its own: %s',
+  (code, expected) => {
+    const { text, range } = marked(code);
+    const [fix] = fixesForError(readSource(text), {
+      code: 'convention_mismatch',
+      message: 'the callee writes it: write `mut` at the call',
+      range,
+      namespace: undefined,
+      related: [],
+    });
+    expect(fix?.isPreferred).toBe(expected);
+  },
+);
+
 const fixed = (
   rule: string,
   message: string,
@@ -470,6 +506,22 @@ describe('a lint finding', () => {
       'local binding `a` is never read',
       'fn f() {\n    «let a = 0\n    a = 5\n»}',
     ],
+    // The new name would hide what `_n` means here.
+    [
+      'unused_local',
+      'local binding `n` is never read',
+      'fn f(_n: u64) -> u64 { «let n = 7; _n» }',
+    ],
+    [
+      'unused_local',
+      'local binding `n` is never read',
+      'fn f(_n: u64) -> str { «let n = 7; "$_n"» }',
+    ],
+    [
+      'unused_closure_param',
+      'closure parameter `k` is never read',
+      'fn f(v: V, _k: u64) { v.map(«{ k => _k }») }',
+    ],
     // The callee would write into `n` itself.
     ['needless_clone', '', 'fn f(mut n: V) { bump(mut «n.clone()») }'],
     // The other service can still be of use.
@@ -483,15 +535,10 @@ describe('a lint finding', () => {
     expect(fixed(rule, message, source)).toBeUndefined();
   });
 
-  test('leaves a failure in the header that a caller handles', () => {
-    const message = '`fails { E }` is never used';
+  test('leaves a failure in the header that another file may handle', () => {
+    const message = '`fails { p.E }` is never raised';
     const source = 'fn «f»() -> u64 fails { E } { 1 }';
-    expect(fixed('unused_fails', message, source, true)).toBe(
-      'fn f() -> u64 { 1 }',
-    );
-    expect(
-      fixed('unused_fails', message, `${source}\nfn g() { f()? }`, true),
-    ).toBeUndefined();
+    expect(fixed('unused_fails', message, source, true)).toBeUndefined();
   });
 
   test('can be turned off in the settings', () => {
