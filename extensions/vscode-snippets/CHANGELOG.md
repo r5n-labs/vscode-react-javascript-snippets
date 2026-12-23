@@ -2,6 +2,37 @@
 
 All notable changes to the **ES7+ React/Redux/React-Native snippets** extension are documented here. This project adheres to [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/) conventions.
 
+## [5.1.0] - 2026-12-24
+
+React Router snippets now import from `react-router`, which React Router v7 and v8 need. If you use v6, set `reactSnippets.settings.reactRouterPackage` to `react-router-dom`.
+
+### Added
+
+- `semicolons` and `quotes` settings for the style of all snippets.
+- `libraries` setting that adds snippets for Next.js, TanStack Query, Vitest, Zod and Zustand.
+- `legacySnippets` setting that can hide the snippets for class components, PropTypes and Redux `connect`.
+- `reactRouterPackage` setting for React Router v6.
+- React: `useEffectEventSnippet`, `useSyncExternalStoreSnippet`, `rroot` and `imrdc` (`createRoot`), `rlazy`, `ract` (`Activity`), `rvt` (`ViewTransition`) and `rafref` (`ref` as a prop).
+- TypeScript: `tsus`, `tsuref`, `tsured`, `tsctx`, `tsrafref`, `tsrxslice`, `tsrxthunk` and `tsrxhooks`.
+- Snippets that make a whole file are offered by **Snippets: Fill File with Snippet**.
+- Every snippet has a description, so the search finds more of them.
+
+### Changed
+
+- React Router snippets import from `react-router`, and `RouterProvider` from `react-router/dom`. React Router v8 has no `react-router-dom` package.
+- `stest`, `srtest`, `sntest` and `snrtest` use Testing Library, because `react-test-renderer` is deprecated.
+- Test snippets are offered only in test files, such as `*.test.*`, `*.spec.*` or anything in `__tests__`, `tests` or `e2e`.
+- `rnxf` takes `SafeAreaView` from `react-native-safe-area-context`, because the one in React Native is deprecated.
+- VS Code asks for a reload only when the window still has the old snippets. Users with their own settings no longer see the question after every update.
+
+### Fixed
+
+- `stest`, `srtest`, `sntest` and `snrtest` in `user-card.test.tsx` test `UserCard` from `./user-card`. Before, they imported the invalid name `user-card.test`.
+- `directoryForIndex` works on Windows; it inserted the whole path before.
+- `rxslice` puts the name of the slice in quotes, and `rxselect` uses the `createSelector` that it imports.
+- After a change of settings, every open window asks for a reload, not only the first one.
+- `rxslice` and `useLayoutEffectSnippet` no longer have single stray semicolons.
+
 ## [5.0.5] - 2026-12-23
 
 ### Changed
