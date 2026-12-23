@@ -112,6 +112,23 @@ priv impl<T: std.Eq, F: (T) -> bool> demo.shapes.Area
 
 // impl Area for Nothing {}
 impl other.Area for Square { fn area(x: Square) -> u64 { 1 } }
+
+const LAST: Option<Square> = .None
+
+pub enum Kind { Flat, Solid { depth: u64, spot: Item } }
+
+fn arms(kind: Kind, spot: Square) -> u64 {
+    match kind {
+        .Flat => spot.side,
+        .Solid { depth, spot: found } => found.id + depth,
+    }
+}
+`;
+
+const ONE_LINE = `namespace demo.short
+
+impl demo.shapes.Area for Dot { fn area(x: Dot) -> u64 { 1 } fn label(x: Dot) -> str { "dot" } }
+layer Short: demo.store.Store { fn load(key: u64) -> demo.shapes.Square { make(key) } fn size() -> u64 { 0 } }
 `;
 
 const STORE = `namespace demo.store
@@ -128,14 +145,16 @@ pub layer Store.Sized(
     size: u64,
 ): Control, Store needs { std.sys.Clock } fails { Missing } {
     let limit: u64 = size
+    let origin = demo.shapes.Square { side: size }
     fn load(key: u64) -> demo.shapes.Square { demo.shapes.Square { side: key } }
-    fn reset() {}
+    fn reset() { let _ = origin.side }
 }
 pub layer Store.Wrap: Store needs { Store } {
     fn size() -> u64 { 1 }
     ..
 }
 layer Cached: Control needs { Store } { fn reset() {} }
+fn size() -> u64 { 1 }
 layer All = { Store.Sized, Cached }
 
 fn use(first: u64) -> u64 needs { Store } fails { Missing } {
@@ -154,6 +173,8 @@ const LIBRARY = `namespace std
 pub trait Eq { fn eq(a: Self, b: Self) -> bool }
 
 pub struct Vec<T> { items: buf<T> }
+
+pub enum Option<T> { None, Some(T) }
 
 namespace r#bind
 
@@ -210,7 +231,7 @@ describe('implementations', () => {
   test('of a service are its layers, not those that only need it', () => {
     expect(implementing(STORE, 'demo.store.Store')).toEqual([
       '11 Store.Sized',
-      '18 Store.Wrap',
+      '19 Store.Wrap',
     ]);
   });
 
@@ -226,11 +247,22 @@ describe('implementations', () => {
       '23 label',
     ]);
     const load = { name: 'load', hasDefault: false };
-    expect(implementing(STORE, 'demo.store.Store', load)).toEqual(['15 load']);
+    expect(implementing(STORE, 'demo.store.Store', load)).toEqual(['16 load']);
+  });
+
+  test('of an operation are found when functions share a line', () => {
+    const label = { name: 'label', hasDefault: true };
+    expect(implementing(ONE_LINE, 'demo.shapes.Area', label)).toEqual([
+      '3 label',
+    ]);
+    const size = { name: 'size', hasDefault: true };
+    expect(implementing(ONE_LINE, 'demo.store.Store', size)).toEqual([
+      '4 size',
+    ]);
   });
 
   test('in the library appear once for a derived trait', () => {
-    expect(implementing(LIBRARY, 'std.Eq')).toEqual(['12 r#Alone', '17 Fault']);
+    expect(implementing(LIBRARY, 'std.Eq')).toEqual(['14 r#Alone', '19 Fault']);
   });
 });
 
@@ -257,6 +289,8 @@ const libraryOf = (version: string): Promise<StandardLibrary> =>
 const ANSWERS: Readonly<Record<string, string>> = {
   side: 'demo.shapes.Item',
   item: 'demo.shapes.Item',
+  spot: 'demo.shapes.Square',
+  origin: 'demo.shapes.Square',
   page: 'demo.shapes.Page<demo.shapes.Square>',
   'Store.load(first)?': 'demo.shapes.Square',
 };
@@ -273,19 +307,16 @@ const probe = {
       )?.[1],
     ),
 } as unknown as TypeProbe;
-registerImplementations(
-  createNameLookup(session, libraryOf, probe),
-  libraryOf,
-  probe,
-  () => false,
-);
+const lookup = createNameLookup(session, libraryOf, probe);
+registerImplementations(lookup, libraryOf, probe, () => false);
 
-/** Asks at the `|` in a piece of a file. */
-const ask = async (
-  kind: keyof typeof providers,
+const token = { isCancellationRequested: false } as CancellationToken;
+
+/** The document and the offset of the `|` in a piece of it. */
+const placeOf = (
   file: 'shapes.blood' | 'store.blood',
   marked: string,
-): Promise<string[] | undefined> => {
+): { readonly document: TextDocument; readonly offset: number } => {
   const text = file === 'shapes.blood' ? SHAPES : STORE;
   const at = text.indexOf(marked.replace('|', ''));
   expect(at).toBeGreaterThan(-1);
@@ -295,12 +326,17 @@ const ask = async (
     offsetAt: ({ offset }: { offset: number }) => offset,
     positionAt: (offset: number) => ({ offset }),
   } as unknown as TextDocument;
-  const position = { offset: at + marked.indexOf('|') };
-  const found = await providers[kind]?.(
-    document,
-    position as unknown as Position,
-    { isCancellationRequested: false } as CancellationToken,
-  );
+  return { document, offset: at + marked.indexOf('|') };
+};
+
+const ask = async (
+  kind: keyof typeof providers,
+  file: 'shapes.blood' | 'store.blood',
+  marked: string,
+): Promise<string[] | undefined> => {
+  const { document, offset } = placeOf(file, marked);
+  const position = { offset } as unknown as Position;
+  const found = await providers[kind]?.(document, position, token);
   return found?.map(
     ({ uri, range }) => `${uri.path.split('/').at(-1)}:${range.start.line + 1}`,
   );
@@ -310,7 +346,7 @@ describe('in the editor', () => {
   test('implementations come from the project and the library', async () => {
     expect(
       await ask('implementation', 'shapes.blood', '@derive(E|q, Area)'),
-    ).toEqual(['shapes.blood:9', 'bind.blood:12', 'bind.blood:17']);
+    ).toEqual(['shapes.blood:9', 'bind.blood:14', 'bind.blood:19']);
     expect(
       await ask('implementation', 'shapes.blood', 'fn la|bel(x: Self)'),
     ).toEqual(['shapes.blood:23']);
@@ -347,5 +383,35 @@ describe('in the editor', () => {
     expect(
       await ask('typeDefinition', 'shapes.blood', 'x: Pa|ge<T>) -> u64'),
     ).toEqual(['shapes.blood:11']);
+  });
+
+  test('a constant leads to every type that it declares', async () => {
+    expect(
+      await ask('typeDefinition', 'shapes.blood', 'const LA|ST: Option'),
+    ).toEqual(['bind.blood:8', 'shapes.blood:9']);
+  });
+
+  test('a label in a pattern is not the variable of the same name', async () => {
+    expect(
+      await ask('typeDefinition', 'shapes.blood', 'depth, sp|ot: found'),
+    ).toEqual([]);
+    expect(
+      await ask('typeDefinition', 'shapes.blood', 'Flat => sp|ot.side'),
+    ).toEqual(['shapes.blood:9']);
+  });
+
+  test('the parameter of a layer is not the function of the same name', async () => {
+    const { document, offset } = placeOf('store.blood', 'limit: u64 = si|ze');
+    const context = await lookup.contextOf(document);
+    expect(context?.table.get('demo.store.size')?.kind).toBe('fn');
+    expect(context && (await lookup.find(context, offset, token))).toBe(
+      undefined,
+    );
+  });
+
+  test('functions of a layer know its state', async () => {
+    expect(
+      await ask('typeDefinition', 'store.blood', '= ori|gin.side'),
+    ).toEqual(['shapes.blood:9']);
   });
 });
