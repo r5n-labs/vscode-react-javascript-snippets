@@ -78,7 +78,7 @@ const isAfterDot = (code: string, from: number): boolean =>
   code[from - 1] === '.' && code[from - 2] !== '.';
 
 /** Whether a word names a field, as in `Line { count: 1 }` or in short. */
-const isLabel = (
+export const isLabel = (
   source: Source,
   start: number,
   table: SymbolTable,

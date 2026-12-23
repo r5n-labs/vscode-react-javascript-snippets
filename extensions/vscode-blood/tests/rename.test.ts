@@ -12,13 +12,16 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { scanSymbols } from '../src/projectSymbols';
-import type {
-  Checked,
-  Definition,
-  Meaning,
-  RenameResult,
-  RenameTarget,
-} from '../src/rename';
+import type { RenameTarget } from '../src/rename';
+import { parseCheck, parseDefinitions } from '../src/renameAnswers';
+import {
+  applyEdits,
+  originalOffset,
+  type Checked,
+  type Definition,
+  type Meaning,
+  type RenameResult,
+} from '../src/renameParts';
 import {
   createSymbolTable,
   findDeclaration,
@@ -73,17 +76,8 @@ void mock.module('vscode', () => ({
     }
   },
 }));
-const {
-  applyEdits,
-  offsetIn,
-  originalOffset,
-  parseCheck,
-  parseDefinitions,
-  patternsFor,
-  positionIn,
-  registerRename,
-  renameSymbol,
-} = await import('../src/rename');
+const { offsetIn, patternsFor, positionIn, registerRename, renameSymbol } =
+  await import('../src/rename');
 
 type Project = Readonly<Record<string, string>>;
 
@@ -724,6 +718,22 @@ test('puts the edits at the right place when line breaks are mixed', async () =>
   expect(edit?.replacements).toEqual([
     { start: [2, 7], end: [2, 12], text: 'cost' },
     { start: [4, 24], end: [4, 29], text: 'cost' },
+  ]);
+  await project.dispose();
+});
+
+test('takes a word for the variable with its name before anything else', async () => {
+  const text = `namespace shop
+
+pub fn price(count: u64) -> u64 { count }
+
+pub fn count() -> u64 { price(1) }
+`;
+  const project = await registerIn(text, text);
+  const edit = await project.rename('count', 'amount');
+  expect(edit?.replacements).toEqual([
+    { start: [2, 13], end: [2, 18], text: 'amount' },
+    { start: [2, 34], end: [2, 39], text: 'amount' },
   ]);
   await project.dispose();
 });

@@ -19,8 +19,30 @@ import {
 } from 'vscode';
 
 import { createMirror, type Mirror } from './mirror';
-import type { Found, NameLookup } from './nameLookup';
+import type { Found, NameContext, NameLookup } from './nameLookup';
+import {
+  findVariable,
+  isShortField,
+  type LocalVariable,
+} from './localVariables';
 import { nameStart } from './nameText';
+import { parseCheck, parseDefinitions, parseUsers } from './renameAnswers';
+import {
+  applyEdits,
+  changedDefinitions,
+  freshName,
+  offsetAt,
+  originalOffset,
+  textsWith,
+  type Definition,
+  type Meaning,
+  type Place,
+  type RenameResult,
+  type Sources,
+  type Stopped,
+  type TextEdit,
+} from './renameParts';
+import { renameVariable, type VariableCompiler } from './renameVariable';
 import { databaseFolder } from './serverMessages';
 import type { BloodSession } from './session';
 import {
@@ -45,9 +67,6 @@ const TIMEOUT_MS = 120_000;
 /** Each check reports one forgotten place per definition. */
 const MAX_CHECKS = 40;
 
-/** A word in a file, as an offset in its text. */
-export type Place = { readonly file: string; readonly start: number };
-
 export type RenameTarget = {
   /** The declaration, or the one that lists the member. */
   readonly symbol: Pick<BloodSymbol, 'name' | 'kind'>;
@@ -55,76 +74,13 @@ export type RenameTarget = {
   readonly declared: Place;
 };
 
-/** The sources of a project, by their path from its root. */
-export type Sources = ReadonlyMap<string, Source>;
-
-export type CompileError = {
-  readonly code: string;
-  readonly message: string;
-  readonly file: string;
-  /** Zero-based; the column counts Unicode scalars. */
-  readonly line: number;
-  readonly column: number;
-};
-
-/** A definition as `blood show --json` lists it. */
-export type Definition = {
-  readonly name: string;
-  readonly file: string;
-  /**
-   * The compiler's hash of what the definition does. Names of other
-   * definitions and of local variables are not part of it, names of members
-   * are.
-   */
-  readonly hash: string;
-};
-
-export type Meaning = {
-  readonly definitions: readonly Definition[];
-  /** Where the definitions start that use the symbol, as `file:line`. */
-  readonly users: readonly string[];
-};
-
-type Stopped =
-  | { readonly _tag: 'Cancelled' }
-  | { readonly _tag: 'Failed'; readonly message: string };
-
-export type Checked =
-  | { readonly _tag: 'Passed' }
-  | {
-      readonly _tag: 'Refused';
-      readonly message: string;
-      readonly errors: readonly CompileError[];
-    }
-  | Stopped;
-
 /** Questions about a private copy of the project. */
-export type RenameCompiler = {
-  /** Checks the project with these texts in place of its files. */
-  readonly check: (texts: ReadonlyMap<string, string>) => Promise<Checked>;
+export type RenameCompiler = Pick<VariableCompiler, 'check'> & {
   /** What the last checked copy means, and who uses the symbol there. */
   readonly meaning: (
     symbol: string,
   ) => Promise<({ readonly _tag: 'Known' } & Meaning) | Stopped>;
 };
-
-export type TextEdit = {
-  readonly start: number;
-  readonly end: number;
-  readonly text: string;
-};
-
-export type RenameResult =
-  | {
-      readonly _tag: 'Renamed';
-      readonly edits: ReadonlyMap<string, readonly TextEdit[]>;
-      /** Derived traits whose output can contain the name. */
-      readonly changedOutput: readonly string[];
-      /** Files with the old name that Blood does not load. */
-      readonly notLoaded: readonly string[];
-    }
-  | { readonly _tag: 'Refused'; readonly reason: string }
-  | { readonly _tag: 'Cancelled' };
 
 const lineAt = (text: string, offset: number): number =>
   text.slice(0, offset).split('\n').length;
@@ -362,18 +318,6 @@ export const whyNotName = (
   return isMethod ? `${taken} by another function.` : undefined;
 };
 
-/** A name that nothing in the project can have a meaning for. */
-const freshName = (name: string, sources: Sources): string => {
-  const start = /^[A-Z]/.test(name) ? 'Zq' : 'zq';
-  for (let count = 1; ; count += 1) {
-    const fresh = `${start}${count}renamed`;
-    const isUsed = [...sources.values()].some(({ text }) =>
-      text.includes(fresh),
-    );
-    if (!isUsed) return fresh;
-  }
-};
-
 const editAt = (
   { code, text }: Source,
   start: number,
@@ -413,42 +357,6 @@ const editsFor = (
       return [[file, edits] as const];
     }),
   );
-
-export const applyEdits = (
-  text: string,
-  edits: readonly TextEdit[],
-): string => {
-  let offset = 0;
-  const parts = edits.map(({ start, end, text: added }) => {
-    const part = text.slice(offset, start) + added;
-    offset = end;
-    return part;
-  });
-  return parts.join('') + text.slice(offset);
-};
-
-/** Where an offset in the changed text was before the edits. */
-export const originalOffset = (
-  offset: number,
-  edits: readonly TextEdit[],
-): number => {
-  let shift = 0;
-  for (const { start, end, text } of edits) {
-    if (offset < start + shift) break;
-    if (offset < start + shift + text.length) return start;
-    shift += text.length - (end - start);
-  }
-  return offset - shift;
-};
-
-const offsetAt = (
-  text: string,
-  { line, column }: Pick<CompileError, 'line' | 'column'>,
-): number => {
-  const lines = text.split('\n');
-  const before = lines.slice(0, line).join('\n').length + (line > 0 ? 1 : 0);
-  return before + [...(lines[line] ?? '')].slice(0, column).join('').length;
-};
 
 /** The names that an error is about, without the ones it only suggests. */
 const isAbout = (message: string, name: string): boolean => {
@@ -606,22 +514,11 @@ const findPlaces = async (
   };
 };
 
-const textsWith = (
-  sources: Sources,
-  edits: ReadonlyMap<string, readonly TextEdit[]>,
-): Map<string, string> =>
-  new Map(
-    [...sources].map(([file, { text }]) => [
-      file,
-      applyEdits(text, edits.get(file) ?? []),
-    ]),
-  );
-
 /**
  * Derived traits that can print or read the name, such as `cli.Command`, which
  * makes a command of it. The hashes are silent about derived code.
  */
-const outputWith = ({ declared }: RenameTarget, sources: Sources): string[] => {
+const outputWith = (declared: Place, sources: Sources): string[] => {
   const source = sources.get(declared.file);
   const declaration = source && declarationAt(source, declared.start);
   if (!declaration) return [];
@@ -649,25 +546,6 @@ const notLoadedWith = (
         findWords(code, name).length > 0,
     )
     .map(([file]) => file);
-};
-
-/** Definitions whose hash the file no longer has. */
-export const changedDefinitions = (
-  before: readonly Definition[],
-  after: readonly Definition[],
-): Definition[] => {
-  const left = new Map<string, number>();
-  const keyOf = ({ file, hash }: Definition): string => `${file} ${hash}`;
-  for (const definition of after) {
-    const key = keyOf(definition);
-    left.set(key, (left.get(key) ?? 0) + 1);
-  }
-  return before.filter((definition) => {
-    const key = keyOf(definition);
-    const count = left.get(key) ?? 0;
-    left.set(key, count - 1);
-    return count <= 0;
-  });
 };
 
 /**
@@ -787,93 +665,9 @@ export const renameSymbol = async (
   return {
     _tag: 'Renamed',
     edits,
-    changedOutput: outputWith(target, sources),
+    changedOutput: outputWith(target.declared, sources),
     notLoaded: notLoadedWith(targetName(target), sources, before.definitions),
   };
-};
-
-/** Reads one entry of `diagnostics` in the answer of `blood check --json`. */
-export const parseCompileError = (
-  diagnostic: string,
-): CompileError | undefined => {
-  const [headline = ''] = diagnostic.split('\n', 1);
-  const match =
-    /^(?:\[\w+\] )?((?:rejected|unsupported) (\w+).*) \([^()]*\) at (.+\.blood):(\d+):(\d+)/.exec(
-      headline,
-    );
-  if (!match) return undefined;
-  const [, message = '', code = '', file = '', line, column] = match;
-  return {
-    code,
-    message,
-    file,
-    line: Number(line) - 1,
-    column: Number(column) - 1,
-  };
-};
-
-const jsonOf = (text: string): Readonly<Record<string, unknown>> => {
-  try {
-    const value: unknown = JSON.parse(text);
-    return typeof value === 'object' && value !== null
-      ? (value as Readonly<Record<string, unknown>>)
-      : {};
-  } catch {
-    return {};
-  }
-};
-
-const firstLine = (text: string): string => text.trim().split('\n')[0] ?? '';
-
-/** Reads the answer of `blood check --json`. */
-export const parseCheck = (stdout: string, stderr: string): Checked => {
-  const { ok, diagnostics } = jsonOf(stdout);
-  if (ok === true) return { _tag: 'Passed' };
-  const texts = Array.isArray(diagnostics)
-    ? diagnostics.filter((item) => typeof item === 'string')
-    : [];
-  const [first] = texts;
-  if (first === undefined) {
-    return {
-      _tag: 'Failed',
-      message: firstLine(stderr) || 'Blood did not check the project.',
-    };
-  }
-  return {
-    _tag: 'Refused',
-    message: firstLine(first)
-      .replace(/^(?:\[\w+\] )?(?:(?:rejected|unsupported) )?/, '')
-      .replace(/ \([^()]*\) at (.+?)(?: \(expr \d+\))?$/, ' at $1'),
-    errors: texts.flatMap((text) => parseCompileError(text) ?? []),
-  };
-};
-
-const isDefinition = (value: unknown): value is Definition => {
-  if (typeof value !== 'object' || value === null) return false;
-  const { name, file, hash } = value as Partial<Definition>;
-  return [name, file, hash].every((part) => typeof part === 'string');
-};
-
-/** Reads `blood show --json`; undefined unless every hash is known. */
-export const parseDefinitions = (stdout: string): Definition[] | undefined => {
-  const { ok, items, count, missing } = jsonOf(stdout);
-  // A namespace that only files outside the build have is `missing`.
-  const isComplete = ok === true || Array.isArray(missing);
-  if (!isComplete || !Array.isArray(items)) return undefined;
-  const definitions = items.filter(isDefinition);
-  return definitions.length === count ? definitions : undefined;
-};
-
-/** Reads `blood show --callers --json` for one symbol. */
-export const parseUsers = (stdout: string): string[] | undefined => {
-  const { callers, count } = jsonOf(stdout);
-  if (!Array.isArray(callers) || callers.length !== count) return undefined;
-  return callers
-    .map(({ file, line }: { file?: unknown; line?: unknown }) =>
-      // Edits never move a line, so this names the same definition later.
-      [file, line].join(':'),
-    )
-    .toSorted();
 };
 
 /** Selects everything that the project declares, and its impls and tests. */
@@ -899,7 +693,7 @@ const createCompiler = (
   database: string,
   sources: Sources,
   signal: AbortSignal,
-): RenameCompiler => {
+): RenameCompiler & VariableCompiler => {
   const run = async (
     args: readonly string[],
   ): Promise<
@@ -921,7 +715,20 @@ const createCompiler = (
         return { _tag: 'Failed', message: result.message };
     }
   };
+  const definitions: VariableCompiler['definitions'] = async () => {
+    const shown = await run(['show', ...patternsFor(sources)]);
+    if (shown._tag !== 'Exited') return shown;
+    const found = parseDefinitions(shown.stdout);
+    return found
+      ? { _tag: 'Known', definitions: found }
+      : {
+          _tag: 'Failed',
+          message:
+            'Blood did not say what the project means, so the new name cannot be compared.',
+        };
+  };
   return {
+    definitions,
     check: async (texts) => {
       if (signal.aborted) return { _tag: 'Cancelled' };
       const files = await mirror.update(texts);
@@ -934,11 +741,10 @@ const createCompiler = (
         : result;
     },
     meaning: async (symbol) => {
-      const shown = await run(['show', ...patternsFor(sources)]);
-      if (shown._tag !== 'Exited') return shown;
+      const shown = await definitions();
+      if (shown._tag === 'Cancelled') return shown;
       const used = await run(['show', '--callers', '--kind', 'all', symbol]);
       if (used._tag !== 'Exited') return used;
-      const definitions = parseDefinitions(shown.stdout);
       const users = parseUsers(used.stdout);
       if (!users) {
         return {
@@ -946,13 +752,7 @@ const createCompiler = (
           message: `Blood does not know \`${symbol}\`. Files that \`package.blood\` lists in \`unloaded\` cannot be checked.`,
         };
       }
-      return definitions
-        ? { _tag: 'Known', definitions, users }
-        : {
-            _tag: 'Failed',
-            message:
-              'Blood did not say what the project means, so the new name cannot be compared.',
-          };
+      return shown._tag === 'Known' ? { ...shown, users } : shown;
     },
   };
 };
@@ -967,8 +767,24 @@ export type RenameParts = {
   readonly isOffered: (document: TextDocument) => boolean;
 };
 
+type Asked = {
+  readonly root: string;
+  readonly table: SymbolTable;
+  readonly sources: Sources;
+  /** The word that the user wants to rename. */
+  readonly selected: Place;
+} & (
+  | { readonly _tag: 'Variable'; readonly variable: LocalVariable }
+  | {
+      readonly _tag: 'Declaration';
+      readonly context: NameContext;
+      readonly found: Found;
+      readonly target: RenameTarget;
+    }
+);
+
 const UNKNOWN =
-  'Only functions, types, fields, variants and other declarations of the project can be renamed, and it must be clear which one this is.';
+  'Only functions, types, fields, variables and other names of the project can be renamed, and it must be clear which one this is.';
 
 const WORD = /[A-Za-z_]\w*/;
 
@@ -1018,26 +834,85 @@ export const registerRename = ({
     );
   };
 
-  const targetAt = async (
+  const askedAt = async (
     document: TextDocument,
     position: Position,
     token: CancellationToken,
-  ) => {
+  ): Promise<Asked | undefined> => {
     const context = await lookup.contextOf(document);
-    const found =
-      context?.root === undefined
-        ? undefined
-        : await lookup.find(context, document.offsetAt(position), token);
-    if (!found || context?.root === undefined) return undefined;
+    if (context?.root === undefined) return undefined;
     const { root, table } = context;
     const sources = await readSources(root);
     const word = document.getWordRangeAtPosition(position, WORD);
-    if (!sources || !word) return undefined;
+    if (!sources || !word || token.isCancellationRequested) return undefined;
     const file = relative(root, document.uri.fsPath);
-    const text = sources.get(file)?.text ?? '';
-    const selected = { file, start: offsetIn(text, word.start) };
-    const target = asTarget(found, root);
-    return { context, found, root, table, sources, selected, target };
+    const source = sources.get(file);
+    const start = offsetIn(source?.text ?? '', word.start);
+    const project = { root, table, sources, selected: { file, start } };
+
+    // A variable hides everything else with its name.
+    const name = /^\w+/.exec(source?.code.slice(start) ?? '')?.[0];
+    const variable = source && name && findVariable(source, start, name);
+    if (variable && !isShortField(source, start, table)) {
+      return { _tag: 'Variable', ...project, variable };
+    }
+    const found = await lookup.find(
+      context,
+      document.offsetAt(position),
+      token,
+    );
+    if (found) {
+      const target = asTarget(found, root);
+      return { _tag: 'Declaration', ...project, context, found, target };
+    }
+    return variable ? { _tag: 'Variable', ...project, variable } : undefined;
+  };
+
+  const renameAsked = (
+    asked: Asked,
+    newName: string,
+    token: CancellationToken,
+    signal: AbortSignal,
+  ): Promise<RenameResult> => {
+    const { root, table, sources, selected } = asked;
+    const compiler = createCompiler(
+      session,
+      mirrorOf(root),
+      join(folderOf(root), 'store'),
+      sources,
+      signal,
+    );
+    if (asked._tag === 'Variable') {
+      const { variable } = asked;
+      return renameVariable(variable, newName, {
+        file: selected.file,
+        selected: selected.start,
+        sources,
+        table,
+        compiler,
+        // `@derive(cli.Command) fn resize(width: u64)` makes an option of it.
+        changedOutput: variable.isParameter
+          ? outputWith(selected, sources)
+          : [],
+      });
+    }
+    const { context, found, target } = asked;
+    return renameSymbol(target, newName, {
+      selected,
+      findUses: async () => {
+        const uses = await findUses(context, found, token);
+        // A search that was stopped leaves its places open.
+        if (signal.aborted) return undefined;
+        return {
+          used: [...(uses?.used ?? [])],
+          open: [...(uses?.open ?? [])],
+          isFinished: uses?.isFinished ?? false,
+        };
+      },
+      sources,
+      table,
+      compiler,
+    });
   };
 
   const provider = languages.registerRenameProvider(
@@ -1046,50 +921,30 @@ export const registerRename = ({
       prepareRename: async (document, position, token) => {
         if (isOffered(document)) return undefined;
         const range = document.getWordRangeAtPosition(position, WORD);
-        const asked = range && (await targetAt(document, position, token));
+        const asked = range && (await askedAt(document, position, token));
         if (token.isCancellationRequested) return undefined;
         if (!asked) throw new Error(UNKNOWN);
-        const reason = whyFixed(asked.target, asked.selected, asked.sources);
+        const reason =
+          asked._tag === 'Variable'
+            ? undefined
+            : whyFixed(asked.target, asked.selected, asked.sources);
         if (reason !== undefined) throw new Error(reason);
         return range;
       },
       provideRenameEdits: async (document, position, newName, token) => {
         if (isOffered(document)) return undefined;
-        const asked = await targetAt(document, position, token);
+        const asked = await askedAt(document, position, token);
         if (token.isCancellationRequested) return undefined;
         if (!asked) throw new Error(UNKNOWN);
-        const { context, found, root, table, sources, selected, target } =
-          asked;
+        const { root, sources } = asked;
         const controller = new AbortController();
         const listener = token.onCancellationRequested(() =>
           controller.abort(),
         );
         const signal = AbortSignal.any([controller.signal, lifetime.signal]);
         try {
-          const compiler = createCompiler(
-            session,
-            mirrorOf(root),
-            join(folderOf(root), 'store'),
-            sources,
-            signal,
-          );
           const result = await inTurn(root, () =>
-            renameSymbol(target, newName, {
-              selected,
-              findUses: async () => {
-                const uses = await findUses(context, found, token);
-                // A search that was stopped leaves its places open.
-                if (signal.aborted) return undefined;
-                return {
-                  used: [...(uses?.used ?? [])],
-                  open: [...(uses?.open ?? [])],
-                  isFinished: uses?.isFinished ?? false,
-                };
-              },
-              sources,
-              table,
-              compiler,
-            }),
+            renameAsked(asked, newName, token, signal),
           );
           if (result._tag === 'Cancelled' || signal.aborted) return undefined;
           if (result._tag === 'Refused') throw new Error(result.reason);
@@ -1106,7 +961,7 @@ export const registerRename = ({
           if (!edit) {
             throw new Error('The project changed meanwhile. Rename it again.');
           }
-          reportUnproven(target, result);
+          reportUnproven(asked, result);
           return edit;
         } finally {
           listener.dispose();
@@ -1169,7 +1024,7 @@ const workspaceEdit = async (
 
 /** What the check cannot see. The checked code itself means the same. */
 const reportUnproven = (
-  target: RenameTarget,
+  asked: Asked,
   {
     changedOutput,
     notLoaded,
@@ -1179,13 +1034,19 @@ const reportUnproven = (
   },
 ): void => {
   if (changedOutput.length > 0) {
+    const { selected, sources } = asked;
+    const source = sources.get(selected.file);
+    const owner =
+      asked._tag === 'Declaration'
+        ? asked.target.symbol.name
+        : source && declarationAt(source, selected.start)?.fullName;
     void window.showInformationMessage(
-      `The derived ${changedOutput.join(' and ')} of ${lastPart(target.symbol.name)} can contain the new name, so what it writes or reads may change.`,
+      `The derived ${changedOutput.join(' and ')} of ${lastPart(owner ?? '')} can contain the new name, so what it writes or reads may change.`,
     );
   }
-  if (notLoaded.length > 0) {
+  if (notLoaded.length > 0 && asked._tag === 'Declaration') {
     void window.showInformationMessage(
-      `Blood does not load ${notLoaded.join(' and ')}, so \`${targetName(target)}\` keeps its old name there.`,
+      `Blood does not load ${notLoaded.join(' and ')}, so \`${targetName(asked.target)}\` keeps its old name there.`,
     );
   }
 };

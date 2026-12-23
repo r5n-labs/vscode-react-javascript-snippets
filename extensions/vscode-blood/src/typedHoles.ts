@@ -137,7 +137,11 @@ const holeBefore = (
 };
 
 /** The first `=` that assigns, outside all brackets. */
-const assignmentIn = (code: string, start: number, end: number): number => {
+export const assignmentIn = (
+  code: string,
+  start: number,
+  end: number,
+): number => {
   let depth = 0;
   for (let offset = start; offset < end; offset += 1) {
     const character = code[offset] ?? '';
