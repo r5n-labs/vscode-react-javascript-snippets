@@ -10,6 +10,7 @@ import {
 import {
   explain,
   focusLint,
+  lockCommand,
   narrow,
   parseCheckErrors,
   parseManifestError,
@@ -70,6 +71,22 @@ describe('the text of an error', () => {
         "rejected literal_out_of_range\nhint: the literal is outside its type's range",
       ).message,
     ).toBe("the literal is outside its type's range");
+    expect(
+      explain(
+        'service_wiring',
+        'rejected service_wiring: a\nhint: add `needs { std.sys.Clock }`',
+      ).message,
+    ).toBe(
+      '`a` uses a service that it does not hold.\nhint: add `needs { std.sys.Clock }`',
+    );
+    expect(
+      explain('invalid_operator', 'rejected invalid_operator: found `s.P`')
+        .message,
+    ).toContain('`@derive(Ord)`');
+    expect(
+      explain('invalid_operator', 'rejected invalid_operator: found `str`')
+        .message,
+    ).not.toContain('@derive');
   });
 
   test('gives its notes as places', () => {
@@ -511,7 +528,9 @@ test('errors of closed files come from the answer that refused a lint', () => {
     parseCheckErrors([
       '[load] rejected syntax_error: expected `)` (a.blood) at a.blood:1:1\n --> a.blood:1:1',
       '[check] rejected type_mismatch: expected `str`, found `u64` (m1.c2) at lib/c.blood:4:22 (expr 0)\n --> lib/c.blood:4:22',
-      '[contract] rejected invalid_copy: field `x` holds text (P) (in c.blood:16:1)',
+      '[contract] rejected invalid_copy: field `x` holds text (P) (in at/two (p) at/c.blood:16:1)',
+      "[check] rejected literal_out_of_range (b.f) at v(1)/b.blood:3:20 (expr 0)\n --> v(1)/b.blood:3:20\n  |\n3 | pub fn f() -> u8 { 300 }\n  hint: the literal is outside its type's range",
+      '[check] unsupported closure: a closure is second-class (such as `{ x => my_fn(x) }`) (r.g) at r.blood:4:45 (expr 1)\n --> r.blood:4:45',
     ]),
   ).toEqual([
     {
@@ -524,9 +543,23 @@ test('errors of closed files come from the answer that refused a lint', () => {
     {
       code: 'invalid_copy',
       message: 'field `x` holds text',
-      file: 'c.blood',
+      file: 'at/two (p) at/c.blood',
       line: 15,
       column: 0,
+    },
+    {
+      code: 'literal_out_of_range',
+      message: "the literal is outside its type's range",
+      file: 'v(1)/b.blood',
+      line: 2,
+      column: 19,
+    },
+    {
+      code: 'unsupported:closure',
+      message: 'a closure is second-class (such as `{ x => my_fn(x) }`)',
+      file: 'r.blood',
+      line: 3,
+      column: 44,
     },
   ]);
 });
@@ -542,4 +575,42 @@ test('errors in a manifest and in the lint settings get a place', () => {
     ),
   ).toMatchObject({ file: '/w/blood-lint.json', line: 1, column: 17 });
   expect(parseManifestError('manifest missing', () => '')).toBeUndefined();
+});
+
+const MANIFEST =
+  '// greet\nPackage {\n    name: "app"\n    deps: [\n        Dep { name: "greet" }\n    ]\n}\n';
+
+test.each<[string, object, 'lock' | 'fetch' | undefined]>([
+  [
+    'package.lock: external dependency needs blood pkg lock',
+    { file: 'package.blood', line: 3, column: 4 },
+    'lock',
+  ],
+  [
+    'package.lock: `greet` exceeds its package.blood edge: the ref pin',
+    { file: 'package.blood', line: 4, column: 20 },
+    'lock',
+  ],
+  [
+    'package.lock: greet (blake3:5b54): missing package provenance; run blood pkg fetch',
+    { file: 'package.blood', line: 4, column: 20 },
+    'fetch',
+  ],
+  // `blood pkg lock` cannot read such a file either.
+  [
+    'package.lock: 1:1: expected a constructor',
+    { file: 'package.lock', line: 0, column: 0 },
+    undefined,
+  ],
+  [
+    "package.blood: dependency 'greet' is not a workspace member; add it to workspace.blood",
+    { file: 'package.blood', line: 4, column: 20 },
+    undefined,
+  ],
+])('%s has a place and names its command', (message, place, command) => {
+  const error = parseManifestError(message, (file) =>
+    file === 'package.blood' ? MANIFEST : undefined,
+  );
+  expect(error).toMatchObject(place);
+  expect(lockCommand(error?.message ?? '')).toBe(command);
 });
