@@ -206,6 +206,48 @@ impl lib.Make<Map<str, u64>, Own> for Own {}
     // Nothing can stand after the `..`.
     expect(await fix(layerWith(`${written}    ..\n`))).toEqual([]);
   });
+
+  test('leave out `from`, which only the declaration can have', async () => {
+    const trait = `namespace lib
+trait Make {
+    fn empty() -> Self from {};
+    fn pick(s: str, from: |str| -> str from { s }) -> str
+        from { s }
+        fails { Gone }
+}
+`;
+    const text =
+      'namespace app\nstruct Own { id: u64 }\nimpl lib.Make for Own {}\n';
+    expect(
+      await fixedText({
+        text,
+        code: 'type_mismatch',
+        message:
+          'impl is missing required methods `empty`, `pick` of trait `lib.Make`',
+        marked: 'impl lib.Make for Own',
+        others: [trait],
+      }),
+    ).toBe(
+      text.replace(
+        '{}\n',
+        `{
+    fn empty() -> Self { $todo1 }
+    fn pick(s: str, from: |str| -> str from { s }) -> str fails { Gone } { $todo2 }
+}
+`,
+      ),
+    );
+    const service = {
+      ...layerWith(''),
+      text: `namespace app
+service Repo { fn save(s: str) -> str from { s } }
+layer Repo.Memory: Repo {}
+`,
+    };
+    expect(await fixedText(service)).toContain(
+      'Repo {\n    fn save(s: str) -> str { $todo1 }\n}',
+    );
+  });
 });
 
 const literalWithout = (value: string, name: string): Problem => ({
@@ -298,6 +340,20 @@ describe('numbers without a type', () => {
     const clear = explainNumber(source, { ...error, range });
     expect(clear === undefined).toBe(expected.length === 0);
     expect(await read(clear ?? message)).toEqual(expected);
+  });
+
+  // The extension asks for the text of every error, also while typing.
+  test.each([
+    ['syntax_error', '0b12'],
+    ['syntax_error', '5'],
+    ['untyped_literal', '0b'],
+    ['untyped_literal', '0b12'],
+    ['untyped_literal', '0o9'],
+    ['untyped_literal', '0x_'],
+  ])('%s at `%s` has no other text', (code, marked) => {
+    const text = `namespace app\nfn f() { let n = ${marked} }\n`;
+    const { source, error } = locate({ text, code, message: OPEN, marked });
+    expect(explainNumber(source, error)).toBeUndefined();
   });
 });
 

@@ -324,6 +324,23 @@ const withoutDefaults = (signature: string): string =>
       : result;
   }, signature);
 
+/** Blood refuses the `from { .. }` of a declaration in what implements it. */
+const withoutFrom = (signature: string): string => {
+  for (let offset = 0; offset < signature.length; offset += 1) {
+    // The closure type of a parameter keeps its own `from`.
+    if ('(['.includes(signature[offset] ?? '')) {
+      offset = closingBracket(signature, offset) ?? signature.length;
+      continue;
+    }
+    const clause = /^\sfrom\s*(?=\{)/.exec(signature.slice(offset));
+    if (!clause) continue;
+    const close = closingBracket(signature, offset + clause[0].length);
+    if (close === undefined) return signature;
+    return signature.slice(0, offset) + signature.slice(close + 1);
+  }
+  return signature;
+};
+
 /** The parts of a list such as `<T, Map<K, V>>`. */
 const typeArguments = (
   code: string,
@@ -426,7 +443,7 @@ const missingOperations = async (
   const from = namespaceAt(declared.source.code, declared.declaration.start);
   const hole = createHoles(source);
   const entries = missing.map(({ signature }) => {
-    const own = withoutDefaults(signature);
+    const own = withoutFrom(withoutDefaults(signature));
     return `${translate(own, parameters, from, namespace, table)} { ${hole()} }`;
   });
   return [
@@ -504,7 +521,7 @@ const missingFields = async (
 };
 
 const NUMBER =
-  /^\(*(-?(?:0[xob][\da-f_]+|\d[\d_]*(\.\d[\d_]*)?(e[+-]?\d+)?))\)*$/i;
+  /^\(*(-?(?:0x_*[\da-f][\da-f_]*|0o_*[0-7][0-7_]*|0b_*[01][01_]*|\d[\d_]*(\.\d[\d_]*)?(e[+-]?\d+)?))\)*$/i;
 const MAX_I64 = 2n ** 63n - 1n;
 
 /** The types that a number can have, without the rarely used ones. */
@@ -530,6 +547,9 @@ const openNumber = (
     range,
   }: Pick<ErrorContext, 'code' | 'message' | 'range'>,
 ): { readonly at: Range; readonly types: readonly string[] } | undefined => {
+  if (error !== 'untyped_literal' && error !== 'type_mismatch') {
+    return undefined;
+  }
   const marked = code.slice(range.start, range.end);
   const number = NUMBER.exec(marked)?.[1];
   if (number === undefined) return undefined;
@@ -551,9 +571,7 @@ const openNumber = (
       types: isSigned ? types.filter((type) => type !== 'u64') : types,
     };
   }
-  if (error !== 'type_mismatch' || !message.includes('type is still open')) {
-    return undefined;
-  }
+  if (!message.includes('type is still open')) return undefined;
   // The first number of a list gives all of them their type.
   const open = code.slice(0, range.start).trimEnd().length - 1;
   const close = code[open] === '[' ? closingBracket(code, open) : undefined;
