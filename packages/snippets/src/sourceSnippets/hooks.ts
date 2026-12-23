@@ -7,6 +7,7 @@ type HookMappings = {
   useContext: 'useContextSnippet';
   useDeferredValue: 'useDeferredValueSnippet';
   useEffect: 'useEffectSnippet';
+  useEffectEvent: 'useEffectEventSnippet';
   useFormStatus: 'useFormStatusSnippet';
   useId: 'useIdSnippet';
   useImperativeHandle: 'useImperativeHandleSnippet';
@@ -16,6 +17,7 @@ type HookMappings = {
   useReducer: 'useReducerSnippet';
   useRef: 'useRefSnippet';
   useState: 'useStateSnippet';
+  useSyncExternalStore: 'useSyncExternalStoreSnippet';
   useTransition: 'useTransitionSnippet';
 };
 
@@ -30,34 +32,38 @@ const useEffect: HooksSnippet = {
     '',
     '  return () => {',
     `    ${Placeholders.SecondTab}`,
-    '  }',
-    `}, [${Placeholders.ThirdTab}])`,
+    '  };',
+    `}, [${Placeholders.ThirdTab}]);`,
     '',
   ],
+  description: 'useEffect with a cleanup function and a dependency array',
 };
 
 const useContext: HooksSnippet = {
   key: 'useContext',
   prefix: 'useContextSnippet',
   body: [
-    `const ${Placeholders.FirstTab} = useContext(${Placeholders.SecondTab})`,
+    `const ${Placeholders.FirstTab} = useContext(${Placeholders.SecondTab});`,
   ],
+  description: 'Reads a context with useContext',
 };
 
 const useState: HooksSnippet = {
   key: 'useState',
   prefix: 'useStateSnippet',
   body: [
-    `const [${Placeholders.FirstTab}, set${Placeholders.Capitalize}] = useState(${Placeholders.SecondTab})`,
+    `const [${Placeholders.FirstTab}, set${Placeholders.Capitalize}] = useState(${Placeholders.SecondTab});`,
   ],
+  description: 'useState with a value and its setter',
 };
 
 const useReducer: HooksSnippet = {
   key: 'useReducer',
   prefix: 'useReducerSnippet',
   body: [
-    `const [state, dispatch] = useReducer(${Placeholders.FirstTab}, ${Placeholders.SecondTab}, ${Placeholders.ThirdTab})`,
+    `const [state, dispatch] = useReducer(${Placeholders.FirstTab}, ${Placeholders.SecondTab}, ${Placeholders.ThirdTab});`,
   ],
+  description: 'useReducer with a reducer, an initial value and an initialiser',
 };
 
 const useCallback: HooksSnippet = {
@@ -72,6 +78,7 @@ const useCallback: HooksSnippet = {
     ')',
     '',
   ],
+  description: 'useCallback with a dependency array',
 };
 
 const useMemo: HooksSnippet = {
@@ -80,12 +87,14 @@ const useMemo: HooksSnippet = {
   body: [
     `useMemo(() => ${Placeholders.FirstTab}, [${Placeholders.SecondTab}])`,
   ],
+  description: 'useMemo with a dependency array',
 };
 
 const useRef: HooksSnippet = {
   key: 'useRef',
   prefix: 'useRefSnippet',
-  body: [`const ${Placeholders.FirstTab} = useRef(${Placeholders.SecondTab})`],
+  body: [`const ${Placeholders.FirstTab} = useRef(${Placeholders.SecondTab});`],
+  description: 'useRef with an initial value',
 };
 
 const useImperativeHandle: HooksSnippet = {
@@ -100,6 +109,7 @@ const useImperativeHandle: HooksSnippet = {
     `  [${Placeholders.ThirdTab}],`,
     ')',
   ],
+  description: 'useImperativeHandle with a ref and a dependency array',
 };
 
 const useLayoutEffect: HooksSnippet = {
@@ -112,21 +122,22 @@ const useLayoutEffect: HooksSnippet = {
     '  return () => {',
     `    ${Placeholders.SecondTab}`,
     '  };',
-    `}, [${Placeholders.ThirdTab}])`,
+    `}, [${Placeholders.ThirdTab}]);`,
   ],
+  description: 'useLayoutEffect with a cleanup function and a dependency array',
 };
 
 const useId: HooksSnippet = {
   key: 'useId',
   prefix: 'useIdSnippet',
-  body: [`const ${Placeholders.FirstTab} = useId()`],
+  body: [`const ${Placeholders.FirstTab} = useId();`],
   description: 'useId (React 18+)',
 };
 
 const useTransition: HooksSnippet = {
   key: 'useTransition',
   prefix: 'useTransitionSnippet',
-  body: ['const [isPending, startTransition] = useTransition()'],
+  body: ['const [isPending, startTransition] = useTransition();'],
   description: 'useTransition (React 18+)',
 };
 
@@ -134,7 +145,7 @@ const useDeferredValue: HooksSnippet = {
   key: 'useDeferredValue',
   prefix: 'useDeferredValueSnippet',
   body: [
-    `const ${Placeholders.FirstTab} = useDeferredValue(${Placeholders.SecondTab})`,
+    `const ${Placeholders.FirstTab} = useDeferredValue(${Placeholders.SecondTab});`,
   ],
   description: 'useDeferredValue (React 18+)',
 };
@@ -148,7 +159,7 @@ const useActionState: HooksSnippet = {
     `    ${Placeholders.FirstTab}`,
     '  },',
     `  ${Placeholders.SecondTab},`,
-    ')',
+    ');',
   ],
   description: 'useActionState (React 19+)',
 };
@@ -156,7 +167,7 @@ const useActionState: HooksSnippet = {
 const useFormStatus: HooksSnippet = {
   key: 'useFormStatus',
   prefix: 'useFormStatusSnippet',
-  body: ['const { pending, data, method, action } = useFormStatus()'],
+  body: ['const { pending, data, method, action } = useFormStatus();'],
   description: 'useFormStatus (React 19+, import from react-dom)',
 };
 
@@ -167,15 +178,35 @@ const useOptimistic: HooksSnippet = {
     `const [optimistic${Placeholders.Capitalize}, addOptimistic] = useOptimistic(`,
     `  ${Placeholders.FirstTab},`,
     `  (state, newValue) => [...state, newValue],`,
-    ')',
+    ');',
   ],
   description: 'useOptimistic (React 19+)',
+};
+
+const useEffectEvent: HooksSnippet = {
+  key: 'useEffectEvent',
+  prefix: 'useEffectEventSnippet',
+  body: [
+    `const ${Placeholders.FirstTab} = useEffectEvent((${Placeholders.SecondTab}) => {`,
+    `  ${Placeholders.ThirdTab}`,
+    '});',
+  ],
+  description: 'Reads the latest props and state from an effect (React 19.2+)',
+};
+
+const useSyncExternalStore: HooksSnippet = {
+  key: 'useSyncExternalStore',
+  prefix: 'useSyncExternalStoreSnippet',
+  body: [
+    `const ${Placeholders.FirstTab} = useSyncExternalStore(${Placeholders.SecondTab}, ${Placeholders.ThirdTab});`,
+  ],
+  description: 'Subscribes to an external store (React 18+)',
 };
 
 const useHook: HooksSnippet = {
   key: 'use',
   prefix: 'useSnippet',
-  body: [`const ${Placeholders.FirstTab} = use(${Placeholders.SecondTab})`],
+  body: [`const ${Placeholders.FirstTab} = use(${Placeholders.SecondTab});`],
   description: 'Read a Promise or Context in render (React 19+)',
 };
 
@@ -186,6 +217,7 @@ export default [
   useContext,
   useDeferredValue,
   useEffect,
+  useEffectEvent,
   useFormStatus,
   useId,
   useImperativeHandle,
@@ -195,5 +227,6 @@ export default [
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   useTransition,
 ];

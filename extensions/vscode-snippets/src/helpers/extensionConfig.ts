@@ -5,6 +5,8 @@ import {
   ComponentWrapper,
   DEFAULT_GENERATION_SETTINGS,
   GenerationSettings,
+  QuoteStyle,
+  ReactRouterPackage,
   TypescriptPropsNaming,
 } from '@r5n/snippets/types';
 
@@ -41,6 +43,26 @@ const extensionConfig = (): ExtensionSettings => {
     componentWrapper: config.get<ComponentWrapper>(
       'componentWrapper',
       DEFAULT_GENERATION_SETTINGS.componentWrapper,
+    ),
+    semicolons: config.get<boolean>(
+      'semicolons',
+      DEFAULT_GENERATION_SETTINGS.semicolons,
+    ),
+    quotes: config.get<QuoteStyle>(
+      'quotes',
+      DEFAULT_GENERATION_SETTINGS.quotes,
+    ),
+    reactRouterPackage: config.get<ReactRouterPackage>(
+      'reactRouterPackage',
+      DEFAULT_GENERATION_SETTINGS.reactRouterPackage,
+    ),
+    legacySnippets: config.get<boolean>(
+      'legacySnippets',
+      DEFAULT_GENERATION_SETTINGS.legacySnippets,
+    ),
+    libraries: config.get<readonly string[]>(
+      'libraries',
+      DEFAULT_GENERATION_SETTINGS.libraries,
     ),
   };
 };

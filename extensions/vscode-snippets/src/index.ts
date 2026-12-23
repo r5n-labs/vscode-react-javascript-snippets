@@ -1,12 +1,9 @@
 import { join } from 'node:path';
 
 import { commands, window, workspace } from 'vscode';
-import type {
-  ConfigurationChangeEvent,
-  Disposable,
-  ExtensionContext,
-} from 'vscode';
+import type { Disposable, ExtensionContext } from 'vscode';
 
+import { editorHasSnippets } from './helpers/editorHasSnippets';
 import generateSnippets from './helpers/generateSnippets';
 import { safeGenerationFailure } from './helpers/safeGenerationFailure';
 import snippetSearch from './helpers/snippetSearch';
@@ -48,20 +45,42 @@ const offerReload = (): void => {
     });
 };
 
-const handleConfigurationChange = async (
-  { affectsConfiguration }: ConfigurationChangeEvent,
+type Refresh = (operation: string) => Promise<void>;
+
+/** Regenerates the snippets, one run at a time, and compares with this window. */
+const createRefresh = (
   generatedSnippetsPath: string,
-): Promise<void> => {
-  if (!affectsConfiguration('reactSnippets')) return;
+  extensionName: string,
+): Refresh => {
+  // The file that this window has read, or will read at its first completion.
+  let windowContent: string | undefined;
+  let queue: Promise<void> = Promise.resolve();
 
-  try {
-    const changed = await generateSnippets(generatedSnippetsPath);
-    if (!changed) return;
+  const refresh: Refresh = async (operation) => {
+    try {
+      const generation = await generateSnippets(generatedSnippetsPath);
+      // Another window may have written the file already, so the file alone does
+      // not tell what this window has read.
+      windowContent ??= generation.previousContent;
 
-    offerReload();
-  } catch (error) {
-    showGenerationError('Regeneration after the configuration change', error);
-  }
+      const isCurrent = await editorHasSnippets(
+        { content: generation.content, previousContent: windowContent },
+        extensionName,
+      );
+      if (!isCurrent) {
+        offerReload();
+        return;
+      }
+      windowContent = generation.content;
+    } catch (error) {
+      showGenerationError(operation, error);
+    }
+  };
+
+  return (operation) => {
+    queue = queue.then(() => refresh(operation));
+    return queue;
+  };
 };
 
 const isDuplicateCommandError = (error: unknown): boolean =>
@@ -91,20 +110,21 @@ export async function activate(context: ExtensionContext): Promise<void> {
   // Bundling replaces __dirname with a path from the build machine, so the
   // artifact is located through the installed extension instead.
   const generatedSnippetsPath = context.asAbsolutePath(GENERATED_SNIPPETS_PATH);
-  const configurationListener = workspace.onDidChangeConfiguration((event) =>
-    handleConfigurationChange(event, generatedSnippetsPath),
+  const refresh = createRefresh(
+    generatedSnippetsPath,
+    context.extension.packageJSON.displayName,
   );
-  context.subscriptions.push(configurationListener);
+  context.subscriptions.push(
+    workspace.onDidChangeConfiguration(({ affectsConfiguration }) => {
+      if (!affectsConfiguration('reactSnippets')) return;
+      void refresh('Regeneration after the configuration change');
+    }),
+  );
 
   const snippetSearchCommand = registerSnippetSearch(generatedSnippetsPath);
   if (snippetSearchCommand) context.subscriptions.push(snippetSearchCommand);
 
-  try {
-    const changed = await generateSnippets(generatedSnippetsPath);
-    if (changed) offerReload();
-  } catch (error) {
-    showGenerationError('Generation during activation', error);
-  }
+  await refresh('Generation during activation');
 }
 
 export function deactivate(): void {}

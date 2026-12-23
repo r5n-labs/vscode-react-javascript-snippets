@@ -2,6 +2,14 @@ import componentsSnippets from '../sourceSnippets/components';
 import consoleSnippets from '../sourceSnippets/console';
 import hooksSnippets from '../sourceSnippets/hooks';
 import importsSnippets from '../sourceSnippets/imports';
+import { LEGACY_SNIPPETS } from '../sourceSnippets/legacySnippets';
+import nextjsSnippets from '../sourceSnippets/libraries/nextjs';
+import tanstackQuerySnippets from '../sourceSnippets/libraries/tanstackQuery';
+import vitestSnippets from '../sourceSnippets/libraries/vitest';
+import zodSnippets from '../sourceSnippets/libraries/zod';
+import zustandSnippets from '../sourceSnippets/libraries/zustand';
+import modernReactSnippets from '../sourceSnippets/modernReact';
+import modernTypescriptSnippets from '../sourceSnippets/modernTypescript';
 import othersSnippets from '../sourceSnippets/others';
 import propTypesSnippets from '../sourceSnippets/propTypes';
 import reactNativeSnippets from '../sourceSnippets/reactNative';
@@ -17,11 +25,17 @@ import {
 import {
   GenerationSettings,
   LanguageScope,
+  SNIPPET_LIBRARIES,
+  SnippetLibrary,
   VALID_LANGUAGE_SCOPES,
 } from '../types';
 
+import { applyCodeStyle } from './codeStyle';
 import { parseSnippetToBody } from './parseSnippetToBody';
-import { replaceSnippetPlaceholders } from './snippetPlaceholders';
+import {
+  replaceSnippetPlaceholders,
+  usesFileName,
+} from './snippetPlaceholders';
 
 export type BuildWarningCallback = (message: string) => void;
 
@@ -122,11 +136,66 @@ const sharedSnippets: readonly Snippet[] = [
   ...reactNativeSnippets,
   ...reduxSnippets,
   ...testsSnippets,
+  ...modernReactSnippets,
   ...othersSnippets,
 ];
 
-const getSourceSnippets = (typescript: boolean): readonly Snippet[] =>
-  typescript ? [...typescriptSnippets, ...sharedSnippets] : sharedSnippets;
+type LibrarySnippets = {
+  readonly shared: readonly Snippet[];
+  readonly typescript: readonly Snippet[];
+};
+
+const librarySnippets: Readonly<Record<SnippetLibrary, LibrarySnippets>> = {
+  nextjs: nextjsSnippets,
+  'tanstack-query': tanstackQuerySnippets,
+  vitest: vitestSnippets,
+  zod: zodSnippets,
+  zustand: zustandSnippets,
+};
+
+const isSnippetLibrary = (library: string): library is SnippetLibrary =>
+  Object.hasOwn(librarySnippets, library);
+
+const resolveLibraries = (
+  libraries: readonly string[],
+  onWarning?: BuildWarningCallback,
+): SnippetLibrary[] => {
+  const unknownLibraries = libraries.filter(
+    (library) => !isSnippetLibrary(library),
+  );
+  if (unknownLibraries.length > 0) {
+    onWarning?.(
+      `React Snippets: Unknown libraries ignored: ${unknownLibraries.join(', ')}. Valid values: ${SNIPPET_LIBRARIES.join(', ')}`,
+    );
+  }
+
+  return [...new Set(libraries.filter(isSnippetLibrary))].toSorted();
+};
+
+const getSourceSnippets = (
+  {
+    legacySnippets,
+    libraries,
+    typescript,
+  }: Pick<GenerationSettings, 'legacySnippets' | 'libraries' | 'typescript'>,
+  onWarning?: BuildWarningCallback,
+): readonly Snippet[] => {
+  const selectedLibraries = resolveLibraries(libraries, onWarning).map(
+    (library) => librarySnippets[library],
+  );
+  const snippets = [
+    ...(typescript ? [...typescriptSnippets, ...modernTypescriptSnippets] : []),
+    ...sharedSnippets,
+    ...selectedLibraries.flatMap((library) => [
+      ...library.shared,
+      ...(typescript ? library.typescript : []),
+    ]),
+  ];
+
+  return legacySnippets
+    ? snippets
+    : snippets.filter(({ key }) => !LEGACY_SNIPPETS.has(key));
+};
 
 type SeenPrefix = {
   readonly key: SnippetKeys;
@@ -166,13 +235,18 @@ const compileSnippet = (
   settings: GenerationSettings,
 ): GeneratedSnippet => ({
   prefix: snippet.prefix,
-  body: parseSnippetToBody(snippet, settings.importReactOnTop).map((line) =>
-    replaceSnippetPlaceholders(line, settings),
+  body: applyCodeStyle(
+    parseSnippetToBody(snippet, settings.importReactOnTop).map((line) =>
+      replaceSnippetPlaceholders(line, settings),
+    ),
+    settings,
   ),
-  ...(snippet.description === undefined
-    ? {}
-    : { description: snippet.description }),
+  description: snippet.description,
   scope: scopes.join(','),
+  ...(snippet.include === undefined ? {} : { include: [...snippet.include] }),
+  ...(snippet.isFileTemplate || usesFileName(snippet.body)
+    ? { isFileTemplate: true }
+    : {}),
 });
 
 export const buildSnippets = (
@@ -186,7 +260,7 @@ export const buildSnippets = (
   const generatedSnippets: GeneratedSnippets = {};
   const seenPrefixes = new Map<string, SeenPrefix[]>();
 
-  for (const snippet of getSourceSnippets(settings.typescript)) {
+  for (const snippet of getSourceSnippets(settings, onWarning)) {
     const scopes = resolveSnippetScopes(configuredScopes, snippet, onWarning);
     if (scopes.length === 0) continue;
 

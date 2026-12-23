@@ -2,6 +2,13 @@ import { ComponentsSnippet } from './sourceSnippets/components';
 import { ConsoleSnippet } from './sourceSnippets/console';
 import { HooksSnippet } from './sourceSnippets/hooks';
 import { ImportsSnippet } from './sourceSnippets/imports';
+import { ModernReactSnippet } from './sourceSnippets/modernReact';
+import { ModernTypescriptSnippet } from './sourceSnippets/modernTypescript';
+import { NextjsSnippet } from './sourceSnippets/libraries/nextjs';
+import { TanstackQuerySnippet } from './sourceSnippets/libraries/tanstackQuery';
+import { VitestSnippet } from './sourceSnippets/libraries/vitest';
+import { ZodSnippet } from './sourceSnippets/libraries/zod';
+import { ZustandSnippet } from './sourceSnippets/libraries/zustand';
 import { OthersSnippet } from './sourceSnippets/others';
 import { PropTypesSnippet } from './sourceSnippets/propTypes';
 import { ReactNativeSnippet } from './sourceSnippets/reactNative';
@@ -19,7 +26,14 @@ export type SnippetKeys =
   | ComponentsSnippet['key']
   | ConsoleSnippet['key']
   | PropTypesSnippet['key']
-  | TestsSnippet['key'];
+  | TestsSnippet['key']
+  | ModernReactSnippet['key']
+  | ModernTypescriptSnippet['key']
+  | NextjsSnippet['key']
+  | TanstackQuerySnippet['key']
+  | VitestSnippet['key']
+  | ZodSnippet['key']
+  | ZustandSnippet['key'];
 
 export type Snippet =
   | OthersSnippet
@@ -31,13 +45,22 @@ export type Snippet =
   | ComponentsSnippet
   | ConsoleSnippet
   | PropTypesSnippet
-  | TestsSnippet;
+  | TestsSnippet
+  | ModernReactSnippet
+  | ModernTypescriptSnippet
+  | NextjsSnippet
+  | TanstackQuerySnippet
+  | VitestSnippet
+  | ZodSnippet
+  | ZustandSnippet;
 
 export type GeneratedSnippet = {
   prefix: string;
   body: string[];
   description?: string;
   scope: string;
+  include?: string[];
+  isFileTemplate?: boolean;
 };
 
 export type GeneratedSnippets = Partial<Record<SnippetKeys, GeneratedSnippet>>;
@@ -62,7 +85,12 @@ const GENERATED_SNIPPET_FIELDS = new Set([
   'body',
   'description',
   'scope',
+  'include',
+  'isFileTemplate',
 ]);
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
 
 export const parseGeneratedSnippetCatalog = (
   input: unknown,
@@ -76,12 +104,13 @@ export const parseGeneratedSnippetCatalog = (
       throw new GeneratedSnippetCatalogError(name);
     }
 
-    const { prefix, body, description, scope } = value;
+    const { prefix, body, description, scope, include, isFileTemplate } = value;
     if (
       typeof prefix !== 'string' ||
-      !Array.isArray(body) ||
-      !body.every((line) => typeof line === 'string') ||
+      !isStringArray(body) ||
       typeof scope !== 'string' ||
+      (include !== undefined && !isStringArray(include)) ||
+      (isFileTemplate !== undefined && typeof isFileTemplate !== 'boolean') ||
       (description !== undefined && typeof description !== 'string')
     ) {
       throw new GeneratedSnippetCatalogError(name);
@@ -92,6 +121,8 @@ export const parseGeneratedSnippetCatalog = (
       body,
       ...(description === undefined ? {} : { description }),
       scope,
+      ...(include === undefined ? {} : { include }),
+      ...(isFileTemplate === undefined ? {} : { isFileTemplate }),
     };
   }
 

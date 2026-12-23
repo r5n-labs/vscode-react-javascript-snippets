@@ -2,7 +2,7 @@
   "name": "es-js-snippets",
   "displayName": "ES JS Snippets",
   "version": "5.0.5",
-  "description": "Customizable code snippets for React 17–19, React Native, Redux Toolkit, React Router v6, and modern JavaScript/TypeScript. Components, hooks, imports, prop-types, tests — searchable via Cmd+Shift+R.",
+  "description": "Customizable code snippets for React 17–19, React Native, Redux Toolkit, React Router v6–v8, and modern JavaScript/TypeScript. Components, hooks, imports, tests, plus Next.js, TanStack Query, Zod, Zustand and Vitest on demand.",
   "categories": [
     "Snippets"
   ],
@@ -15,8 +15,10 @@
     "javascript",
     "javascript snippets",
     "jsx",
+    "nextjs",
     "productivity",
     "react",
+    "react 19",
     "react native snippets",
     "react snippets",
     "react-hooks",
@@ -27,9 +29,13 @@
     "redux-toolkit",
     "rtk-query",
     "snippets",
+    "tanstack query",
     "tsx",
     "typescript",
-    "typescript snippets"
+    "typescript snippets",
+    "vitest",
+    "zod",
+    "zustand"
   ],
   "homepage": "https://github.com/r5n-labs/vscode-snippets/tree/develop/extensions/vscode-snippets#readme",
   "bugs": {
@@ -130,6 +136,66 @@
             "fragment",
             "div"
           ],
+          "scope": "application"
+        },
+        "reactSnippets.settings.semicolons": {
+          "type": "boolean",
+          "markdownDescription": "Controls whether snippets end their statements with semicolons.",
+          "default": false,
+          "scope": "application"
+        },
+        "reactSnippets.settings.quotes": {
+          "type": "string",
+          "markdownDescription": "Controls whether snippets use single or double quotes in JavaScript and TypeScript code.",
+          "default": "single",
+          "enum": [
+            "single",
+            "double"
+          ],
+          "scope": "application"
+        },
+        "reactSnippets.settings.reactRouterPackage": {
+          "type": "string",
+          "markdownDescription": "Controls which package the React Router snippets import from. Select `react-router-dom` for React Router v6.",
+          "default": "react-router",
+          "enum": [
+            "react-router",
+            "react-router-dom"
+          ],
+          "enumDescriptions": [
+            "React Router v7 and newer",
+            "React Router v6"
+          ],
+          "scope": "application"
+        },
+        "reactSnippets.settings.legacySnippets": {
+          "type": "boolean",
+          "markdownDescription": "Controls whether snippets for class components, PropTypes and Redux `connect` are included.",
+          "default": true,
+          "scope": "application"
+        },
+        "reactSnippets.settings.libraries": {
+          "type": "array",
+          "markdownDescription": "Adds snippets for these libraries.",
+          "default": [],
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "nextjs",
+              "tanstack-query",
+              "vitest",
+              "zod",
+              "zustand"
+            ],
+            "enumDescriptions": [
+              "Next.js (App Router)",
+              "TanStack Query",
+              "Vitest",
+              "Zod",
+              "Zustand"
+            ]
+          },
           "scope": "application"
         }
       }
