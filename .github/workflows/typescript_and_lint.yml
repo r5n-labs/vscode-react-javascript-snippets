@@ -62,7 +62,7 @@ jobs:
           - extension: vscode-blood
             vscode: stable
     env:
-      BLOOD_VERSION: 0.0.19
+      BLOOD_VERSION: 0.0.20
     steps:
       - uses: actions/checkout@v7
 
