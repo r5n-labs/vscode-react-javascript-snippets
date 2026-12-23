@@ -1,5 +1,5 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 
 import { isReadByBlood, listBloodFiles } from './sources';
 import {
@@ -11,9 +11,10 @@ import {
   type SymbolTable,
 } from './symbols';
 import { readSource, type Source } from './typedHoles';
+import { namespaceAt } from './typeText';
 
 /** Reading more takes too long to be of use while somebody types. */
-const MAX_FILES = 3000;
+export const MAX_FILES = 3000;
 
 type ScannedFile = {
   readonly state: string;
@@ -22,14 +23,17 @@ type ScannedFile = {
 };
 
 export type ProjectSymbols = {
-  readonly table: SymbolTable;
+  /**
+   * The names as a file sees them. Packages of a workspace can each have a
+   * private `tools.helper`, and Blood then takes the one of the same package.
+   */
+  readonly tableFor: (file: string) => SymbolTable;
   /** Paths from the project root. */
   readonly files: readonly string[];
   readonly sourceOf: (file: string) => Source | undefined;
 };
 
 const IMPL = /^impl\b[^{\n]*\sfor\s[^{\n]*/gm;
-const NAMESPACE = /^[ \t]*namespace[ \t]+([\w.]+)/gm;
 
 export const scanSymbols = (source: Source, file: string): BloodSymbol[] => {
   const { text, code } = source;
@@ -43,9 +47,11 @@ export const scanSymbols = (source: Source, file: string): BloodSymbol[] => {
     doc: docAbove(text, declaration.start).split('\n')[0] ?? '',
   }));
   const impls = Array.from(code.matchAll(IMPL), (match) => {
-    const before = [...code.slice(0, match.index).matchAll(NAMESPACE)];
+    const namespace = namespaceAt(code, match.index);
+    // Like the names of `blood map`: the namespace, and then one word.
+    const name = `impl_${match.index}`;
     return {
-      name: `${before.at(-1)?.[1] ?? ''}.${file}:${match.index}`,
+      name: namespace === undefined ? name : `${namespace}.${name}`,
       kind: 'impl',
       file,
       signature: match[0].trim(),
@@ -53,6 +59,46 @@ export const scanSymbols = (source: Source, file: string): BloodSymbol[] => {
     };
   });
   return [...declared, ...impls];
+};
+
+const createTables = (
+  symbols: readonly BloodSymbol[],
+  files: readonly string[],
+): ProjectSymbols['tableFor'] => {
+  const packages = files
+    .filter((file) => basename(file) === 'package.blood')
+    .map(dirname)
+    .toSorted((a, b) => b.length - a.length);
+  const packageOf = (file: string): string =>
+    packages.find((folder) => file.startsWith(`${folder}${sep}`)) ?? '.';
+
+  const owners = new Map<string, Set<string>>();
+  const byName = new Map<string, BloodSymbol>();
+  for (const symbol of symbols) {
+    const { name, file, kind } = symbol;
+    if (kind === 'impl') continue;
+    const first = byName.get(name);
+    if (!first) byName.set(name, symbol);
+    if (!first || first.file === file) continue;
+    const known = owners.get(name) ?? new Set([packageOf(first.file)]);
+    owners.set(name, known.add(packageOf(file)));
+  }
+
+  const shared = createSymbolTable(symbols);
+  const tables = new Map<string, SymbolTable>();
+  return (file) => {
+    const own = packageOf(file);
+    const known = tables.get(own);
+    if (known) return known;
+    const isHidden = (symbol: BloodSymbol): boolean =>
+      owners.get(symbol.name)?.has(own) === true &&
+      packageOf(symbol.file) !== own;
+    const table = symbols.some(isHidden)
+      ? createSymbolTable(symbols.filter((symbol) => !isHidden(symbol)))
+      : shared;
+    tables.set(own, table);
+    return table;
+  };
 };
 
 /** Packages that blood has fetched for the project. */
@@ -106,11 +152,11 @@ export const createProjectReader = (
       if (file) current.set(relative(root, path), file);
     }
     scanned = current;
+    const files = [...current.keys()];
+    const symbols = [...current.values()].flatMap((file) => file.symbols);
     return {
-      table: createSymbolTable(
-        [...current.values()].flatMap(({ symbols }) => symbols),
-      ),
-      files: [...current.keys()],
+      tableFor: createTables(symbols, files),
+      files,
       sourceOf: (file) => current.get(file)?.source,
     };
   };

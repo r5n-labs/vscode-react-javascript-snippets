@@ -1,8 +1,9 @@
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 import {
   Disposable,
   Location,
+  Position,
   Range,
   Uri,
   workspace,
@@ -10,7 +11,21 @@ import {
   type TextDocument,
 } from 'vscode';
 
-import { createProjectReader, type ProjectSymbols } from './projectSymbols';
+import {
+  canBeLocal,
+  isBoundInLine,
+  labelPlace,
+  matchedValue,
+  nameStart,
+  pathStart,
+  variantEnd,
+  wordAt,
+} from './nameText';
+import {
+  createProjectReader,
+  MAX_FILES,
+  type ProjectSymbols,
+} from './projectSymbols';
 import { readToolchainPin } from './roots';
 import { hoverSubject } from './serverMessages';
 import type { BloodSession } from './session';
@@ -20,7 +35,7 @@ import {
   standardUri,
 } from './standardFiles';
 import type { StandardLibrary } from './standardLibrary';
-import { expressionStart, openBrackets } from './statements';
+import { expressionStart } from './statements';
 import {
   docAbove,
   findDeclaration,
@@ -30,11 +45,14 @@ import {
   fullNames,
   joinTables,
   lastPart,
+  memberAt,
   ownersOf,
   parametersOf,
+  parentOf,
   readImpl,
   resolvePath,
   signatureText,
+  variantSymbol,
   type BloodSymbol,
   type DeclarationSite,
   type Member,
@@ -44,6 +62,8 @@ import {
 import { readSource, type Source } from './typedHoles';
 import type { TypeProbe } from './typeProbe';
 import { namespaceAt } from './typeText';
+
+export { canBeLocal, pathStart } from './nameText';
 
 /** What is known about the names that a document can use. */
 export type NameContext = {
@@ -66,6 +86,11 @@ export type Found = {
 export type NameLookup = {
   readonly contextOf: (
     document: TextDocument,
+  ) => Promise<NameContext | undefined>;
+  /** The same for another file of the project, which need not be open. */
+  readonly contextIn: (
+    context: NameContext,
+    file: string,
   ) => Promise<NameContext | undefined>;
   /** What the word at an offset means; undefined unless that is certain. */
   readonly find: (
@@ -92,7 +117,10 @@ export type NameLookup = {
     end: number,
     token: CancellationToken,
   ) => Promise<string | undefined>;
-  /** The type whose fields can be named at an offset, as in `Line { | }`. */
+  /**
+   * The type or variant whose fields can be named at an offset, as in
+   * `Line { | }` and `.Paid { | }`.
+   */
   readonly labelOwner: (
     context: NameContext,
     offset: number,
@@ -112,87 +140,67 @@ export type NameLookup = {
   readonly dispose: () => void;
 };
 
-const WORD = /[A-Za-z_]\w*/;
-
-export const wordAt = (
-  code: string,
-  offset: number,
-): { readonly start: number; readonly end: number } | undefined => {
-  const before = /[A-Za-z_]?\w*$/.exec(code.slice(0, offset).slice(-200));
-  const start = offset - (before?.[0].length ?? 0);
-  const word = WORD.exec(code.slice(start, start + 200));
-  if (word?.index !== 0) return undefined;
-  return { start, end: start + word[0].length };
+const positionIn = (text: string, offset: number): Position => {
+  const before = text.slice(0, offset);
+  return new Position(
+    before.split('\n').length - 1,
+    offset - (before.lastIndexOf('\n') + 1),
+  );
 };
 
-/** The names and dots that end with the word at `start`. */
-export const pathStart = (code: string, start: number): number => {
-  const path = /(?:[A-Za-z_]\w*\.)*$/.exec(code.slice(0, start).slice(-300));
-  return start - (path?.[0].length ?? 0);
-};
-
-/** Whether a unit seems to have a variable with this name. */
-export const canBeLocal = (
-  { code, units }: Source,
-  offset: number,
-  name: string,
-): boolean => {
-  const unit = units.find(({ start, end }) => start <= offset && offset < end);
-  if (!unit) return true;
-  const text = code.slice(unit.start, unit.end);
-  return new RegExp(
-    `(?<![\\w.])(?:(?:let|for|mut|move)\\s+${name}\\b|${name}\\s*(?::|=>|,|\\)|\\}| in\\b))`,
-  ).test(text);
-};
-
-/**
- * Where the value ends that a pattern with a leading dot is compared with, or
- * the type itself where the code already tells it.
- */
-export const matchedValue = (
-  { code, units }: Source,
-  dot: number,
-): { readonly end: number } | { readonly type: string } | undefined => {
-  const before = code.slice(0, dot).trimEnd();
-  const asked = /\s+is(?:\s+\.[^&{};]*\|)?$/.exec(before.slice(-300));
-  if (asked) return { end: before.length - asked[0].length };
-
-  if (/\blet$/.test(before)) {
-    const [, value = ''] =
-      /^\.[^=]*=\s*([\s\S]*?)\s*\belse\s*\{/.exec(
-        code.slice(dot, dot + 2000),
-      ) ?? [];
-    if (/^try\b/.test(value)) return { type: 'std.Result' };
-    const start = value === '' ? -1 : code.indexOf(value, dot);
-    return start < 0 ? undefined : { end: start + value.length };
-  }
-
-  const unit = units.find(({ start, end }) => start <= dot && dot < end);
-  const [inner] = unit ? openBrackets(code, unit.start, dot) : [];
-  if (inner?.bracket !== '{' || !/[{},|]$/.test(before)) return undefined;
-  const head = code.slice(0, inner.offset).trimEnd();
-  const value = /\bmatch\s+([^{};\n]*)$/.exec(head)?.[1];
-  if (value === undefined) return undefined;
-  return /^try\b/.test(value) ? { type: 'std.Result' } : { end: head.length };
-};
+/** A place in a file that need not be open. */
+export const locationIn = (
+  uri: Uri,
+  { text }: Source,
+  { start, end }: { readonly start: number; readonly end: number },
+): Location =>
+  new Location(uri, new Range(positionIn(text, start), positionIn(text, end)));
 
 export const locationOf = ({
   uri,
   source,
   declaration,
   member,
-}: Found): Location => {
-  const { start, end } = member?.at ?? declaration.name;
-  const before = source.text.slice(0, start);
-  const line = before.split('\n').length - 1;
-  const column = start - (before.lastIndexOf('\n') + 1);
-  return new Location(uri, new Range(line, column, line, column + end - start));
+}: Found): Location => locationIn(uri, source, member?.at ?? declaration.name);
+
+/**
+ * A file as the type probe asks about it. A real document would go to the
+ * language server, which then checks the whole project again.
+ */
+const closedDocument = (uri: Uri, { text }: Source): TextDocument => {
+  const document: Partial<TextDocument> = {
+    uri,
+    languageId: 'blood',
+    version: 0,
+    isDirty: false,
+    getText: () => text,
+    positionAt: (offset) => positionIn(text, offset),
+    offsetAt: ({ line, character }) =>
+      text
+        .split('\n')
+        .slice(0, line)
+        .reduce((offset, { length }) => offset + length + 1, character),
+  };
+  return document as TextDocument;
 };
 
 const unsavedText = (path: string): string | undefined =>
   workspace.textDocuments
     .find(({ isDirty, uri }) => isDirty && uri.fsPath === path)
     ?.getText();
+
+/** The type that a path means, or a variant with fields. */
+const ownerNamed = (
+  path: string,
+  namespace: string | undefined,
+  table: SymbolTable,
+): BloodSymbol | undefined => {
+  const target = resolvePath(path, namespace, table);
+  if (target?._tag !== 'Member') return target?.symbol;
+  return target.owner.kind === 'enum'
+    ? variantSymbol(target.owner, target.member)
+    : undefined;
+};
 
 export const createNameLookup = (
   session: BloodSession,
@@ -202,16 +210,28 @@ export const createNameLookup = (
   const readers = new Map<string, () => Promise<ProjectSymbols | undefined>>();
   const projects = new Map<string, Promise<ProjectSymbols | undefined>>();
   const standardSources = new Map<string, Source>();
+  const tooBig = new Set<string>();
 
   const projectOf = (root: string): Promise<ProjectSymbols | undefined> => {
     const known = projects.get(root);
     if (known) return known;
     const read = readers.get(root) ?? createProjectReader(root, unsavedText);
     readers.set(root, read);
-    const symbols = read().catch((error: unknown) => {
-      session.output.warn(`Cannot read the names in ${root}: ${String(error)}`);
-      return undefined;
-    });
+    const symbols = read()
+      .then((project) => {
+        if (project || tooBig.has(root)) return project;
+        tooBig.add(root);
+        session.output.warn(
+          `${root} has more than ${MAX_FILES} Blood files. Completion, signature help and references do not know the names in it.`,
+        );
+        return undefined;
+      })
+      .catch((error: unknown) => {
+        session.output.warn(
+          `Cannot read the names in ${root}: ${String(error)}`,
+        );
+        return undefined;
+      });
     projects.set(root, symbols);
     return symbols;
   };
@@ -249,10 +269,34 @@ export const createNameLookup = (
       root === undefined ? undefined : projectOf(root),
     ]);
     if (!library) return undefined;
-    const table = project
-      ? joinTables(project.table, library.symbols)
-      : library.symbols;
+    const table =
+      project && root !== undefined
+        ? joinTables(
+            project.tableFor(relative(root, document.uri.fsPath)),
+            library.symbols,
+          )
+        : library.symbols;
     return { document, source: sourceOf(document), table, root, version };
+  };
+
+  const contextIn: NameLookup['contextIn'] = async (
+    { root, version },
+    file,
+  ) => {
+    if (root === undefined) return undefined;
+    const [library, project] = await Promise.all([
+      libraryOf(version),
+      projectOf(root),
+    ]);
+    const source = project?.sourceOf(file);
+    if (!library || !project || !source) return undefined;
+    return {
+      document: closedDocument(Uri.file(join(root, file)), source),
+      source,
+      table: joinTables(project.tableFor(file), library.symbols),
+      root,
+      version,
+    };
   };
 
   const sourceFor = async (
@@ -314,13 +358,10 @@ export const createNameLookup = (
         addTrait(path, namespace);
       }
     }
-    for (const { signature, file } of table.ofKind('impl')) {
+    for (const { name, signature } of table.ofKind('impl')) {
       const impl = readImpl(signature);
       if (!impl || lastPart(impl.type) !== lastPart(owner)) continue;
-      const source = await sourceFor(context, { file } as BloodSymbol);
-      const at = source?.source.code.indexOf(signature) ?? -1;
-      const namespace =
-        source && namespaceAt(source.source.code, Math.max(at, 0) + 1);
+      const namespace = parentOf(name) || undefined;
       const isSame = fullNames(impl.type, namespace).includes(owner);
       if (isSame) addTrait(impl.trait, namespace);
     }
@@ -362,10 +403,11 @@ export const createNameLookup = (
     token,
   ) => {
     const matched = matchedValue(source, dot);
+    const place = { start: dot, end: variantEnd(source.code, dot, end) };
     if (matched && 'type' in matched) return matched.type;
     return matched
       ? probe?.expressionType(document, document.positionAt(matched.end), token)
-      : probe?.expectedType(document, { start: dot, end }, token);
+      : probe?.expectedType(document, place, token);
   };
 
   const labelOwner = async (
@@ -373,20 +415,25 @@ export const createNameLookup = (
     start: number,
     token: CancellationToken,
   ): Promise<BloodSymbol | undefined> => {
-    const { code, units } = context.source;
-    const unit = units.find((item) => item.start <= start && start < item.end);
-    const [inner] = unit ? openBrackets(code, unit.start, start) : [];
-    if (!inner) return undefined;
-    const head = code.slice(0, inner.offset).trimEnd();
-    const namespace = namespaceAt(code, start);
-    if (inner.bracket === '{') {
-      const path = /[A-Za-z_][\w.]*$/.exec(head.replace(/<[^<>]*>$/, ''))?.[0];
-      const target = path && resolvePath(path, namespace, context.table);
-      return target && target._tag === 'Symbol' ? target.symbol : undefined;
+    const { source, table } = context;
+    const { code } = source;
+    const place = labelPlace(source, start);
+    if (!place) return undefined;
+    if (place._tag === 'Type') {
+      return ownerNamed(place.path, namespaceAt(code, start), table);
     }
-    if (inner.bracket !== '(') return undefined;
+    if (place._tag === 'Variant') {
+      const { dot, end } = place;
+      const type = await typeBeforeDot(context, dot, end, token);
+      const [owner] = type === undefined ? [] : ownersOf(type);
+      const variant = code.slice(dot + 1, end);
+      const path = variant === '' ? owner : `${owner}.${variant}`;
+      return path === undefined
+        ? undefined
+        : ownerNamed(path, undefined, table);
+    }
     // Named arguments are the fields of the last parameter.
-    const called = await callee(context, inner.offset, token);
+    const called = await callee(context, place.bracket, token);
     const parameter =
       called && parametersOf(called.found.symbol.signature).at(-1);
     const type = parameter?.split(':').at(-1)?.trim();
@@ -395,8 +442,24 @@ export const createNameLookup = (
       called.found.source.code,
       called.found.declaration.start,
     );
-    const target = resolvePath(type, own, context.table);
-    return target?._tag === 'Symbol' ? target.symbol : undefined;
+    return ownerNamed(type, own, table);
+  };
+
+  /** Whether a path starts with a variable, or with a doubt about that. */
+  const isLocal = async (
+    { document, source }: NameContext,
+    start: number,
+    head: string,
+    token: CancellationToken,
+  ): Promise<boolean> => {
+    if (!/^[a-z_]/.test(head) || !canBeLocal(source, start, head)) return false;
+    if (isBoundInLine(source.code, start, head)) return true;
+    const locals = await probe?.localsAt(
+      document,
+      document.positionAt(start),
+      token,
+    );
+    return !locals || locals.some(({ name }) => name === head);
   };
 
   const find: NameLookup['find'] = async (context, offset, token) => {
@@ -416,12 +479,16 @@ export const createNameLookup = (
     if (declaring && declared.name.end === word.end) {
       return open(context, { _tag: 'Symbol', symbol: declaring });
     }
-    const isMember =
-      declared &&
-      declared.kind !== 'fn' &&
-      findMembers(source, declared).some(({ at }) => at.start === word.start);
-    if (declaring && isMember) {
-      return open(context, { _tag: 'Member', owner: declaring, member: name });
+    const inside =
+      declared && declared.kind !== 'fn'
+        ? memberAt(source, declared, word.start)
+        : undefined;
+    if (declaring && inside) {
+      const owner =
+        inside.owner === declared
+          ? declaring
+          : variantSymbol(declaring, lastPart(inside.owner.fullName));
+      return open(context, { _tag: 'Member', owner, member: name });
     }
 
     const namespace = namespaceAt(code, word.start);
@@ -429,27 +496,42 @@ export const createNameLookup = (
       code.slice(word.end, word.end + 200),
     );
 
-    const own = context.table.get(`${namespace}.${name}`);
-    if (/^\s*:(?!:)/.test(code.slice(word.end, word.end + 20)) && !own) {
+    const own = table.get(
+      namespace === undefined ? name : `${namespace}.${name}`,
+    );
+    // A label or a variable can have the name of a function.
+    const isBeforeColon = /^\s*:(?!:)/.test(
+      code.slice(word.end, word.end + 20),
+    );
+    if (isBeforeColon && (!own || /^[a-z_]/.test(name))) {
       const owner = await labelOwner(context, word.start, token);
       return owner && open(context, { _tag: 'Member', owner, member: name });
     }
 
     const start = pathStart(code, word.start);
-    const path = code.slice(start, word.end);
+    const path = code.slice(start, word.end).replaceAll('r#', '');
     const isAfterDot = code[start - 1] === '.' && code[start - 2] !== '.';
     if (!isAfterDot) {
       const [head = ''] = path.split('.');
       const target = resolvePath(path, namespace, table);
-      const isLocal =
-        /^[a-z_]/.test(head) && canBeLocal(source, word.start, head);
-      if (target && !isLocal) return open(context, target);
-      if (path === name) return undefined;
+      if (target && !(await isLocal(context, start, head, token))) {
+        return open(context, target);
+      }
     }
 
-    const dot = word.start - 1;
-    if (isAfterDot && expressionStart(code, dot) === undefined) {
-      const type = await typeBeforeDot(context, dot, word.end, token);
+    const dot = nameStart(code, word.start) - 1;
+    // `Paid(at) =>` is the same pattern as `.Paid(at) =>`.
+    const isVariant = isAfterDot
+      ? expressionStart(code, dot) === undefined
+      : path === name && /^[A-Z]/.test(name) && !!matchedValue(source, start);
+    if (!isAfterDot && path === name && !isVariant) return undefined;
+    if (isVariant) {
+      const type = await typeBeforeDot(
+        context,
+        isAfterDot ? dot : start,
+        word.end,
+        token,
+      );
       const [owner] = type === undefined ? [] : ownersOf(type);
       const symbol = owner === undefined ? undefined : table.get(owner);
       return (
@@ -480,7 +562,7 @@ export const createNameLookup = (
     }
     const start = pathStart(code, word.start);
     const target = resolvePath(
-      code.slice(start, word.end),
+      code.slice(start, word.end).replaceAll('r#', ''),
       namespaceAt(code, word.start),
       context.table,
     );
@@ -493,6 +575,7 @@ export const createNameLookup = (
 
   return {
     contextOf,
+    contextIn,
     find,
     open,
     callee,

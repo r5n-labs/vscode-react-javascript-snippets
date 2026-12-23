@@ -1,7 +1,10 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 import { joinSources } from '../src/standardLibrary';
-import { scanSymbols } from '../src/projectSymbols';
+import { createProjectReader, scanSymbols } from '../src/projectSymbols';
 import {
   createSymbolTable,
   derivedTraits,
@@ -13,7 +16,9 @@ import {
   joinTables,
   ownersOf,
   parametersOf,
+  parentOf,
   parseSymbols,
+  readImpl,
   resolvePath,
   type BloodSymbol,
 } from '../src/symbols';
@@ -96,10 +101,38 @@ describe('declarations in the text of a file', () => {
       'variant Paid',
       'variant Sent',
     ]);
+    expect(membersOf('shop.model.State.Paid')).toEqual(['field at']);
     expect(membersOf('shop.model.Priced')).toEqual([
       'operation price',
       'operation label',
     ]);
+  });
+
+  // What blood 0.0.20 calls them in `blood map`.
+  test.each([
+    [
+      'after a `type` or a function without a body',
+      'namespace shop\n\npub type Id = u64\n\npub struct Line { n: u64 }\n\npub fn swap(mut a: u64, mut b: u64) = @intrinsic("swap")\n\nfn half(n: u64) -> u64 { n / 2 }\n',
+      ['shop.Id', 'shop.Line', 'shop.swap', 'shop.half'],
+    ],
+    [
+      'with the full name of a type from another namespace',
+      'namespace zoo.age\n\npub fn zoo.core.Cat.years(c: zoo.core.Cat) -> u64 { c.age }\npub fn Cat.days(c: zoo.core.Cat) -> u64 { c.age }\n',
+      ['zoo.core.Cat.years', 'zoo.age.Cat.days'],
+    ],
+    [
+      'of a type with a lower-case name',
+      'namespace shop\n\nstruct small { n: u64 }\nfn small.get(s: small) -> u64 { s.n }\n',
+      ['shop.small', 'shop.small.get'],
+    ],
+    [
+      'without a namespace',
+      'struct Cart { n: u64 }\nfn Cart.twice(c: Cart) -> u64 { c.n * 2 }\n',
+      ['Cart', 'Cart.twice'],
+    ],
+  ])('are found %s', (_, text, names) => {
+    const found = findDeclarations(readSource(text));
+    expect(found.map(({ fullName }) => fullName)).toEqual(names);
   });
 
   test('know the comment and the derived traits above them', () => {
@@ -155,7 +188,8 @@ test('methods of a type are the functions that take it first', () => {
   expect(ownersOf('view str')).toEqual(['std.text']);
   expect(ownersOf('[u8]')).toEqual(['std.bytes', 'std.slice']);
   expect(ownersOf('shop.model.Pair<u64, str>')).toEqual(['shop.model.Pair']);
-  expect(ownersOf('T')).toEqual([]);
+  // Without a namespace a type has no dot either.
+  expect(ownersOf('Cart')).toEqual(['Cart']);
   expect(ownersOf('std.Vec<u8> -> bool')).toEqual([]);
 });
 
@@ -168,6 +202,63 @@ test('parameters can have commas and brackets inside', () => {
   expect(parametersOf('fn main() -> u8')).toEqual([]);
 });
 
+test('the name of an impl tells the namespace of its short names', () => {
+  // The second row is from `blood map --json` of 0.0.20.
+  const [own] = scanSymbols(
+    readSource('namespace shop.model\n\nimpl Priced for Line {\n}\n'),
+    'model.blood',
+  );
+  const [listed] =
+    parseSymbols(
+      '[{"name":"std.crypto.Wipe_for_Blake2b","kind":"impl","file":"std/crypto/blake2b.blood","sig":"impl Wipe for std.crypto.Blake2b"}]',
+    ) ?? [];
+  expect(own && [parentOf(own.name), readImpl(own.signature)]).toEqual([
+    'shop.model',
+    { trait: 'Priced', type: 'Line' },
+  ]);
+  expect(listed && [parentOf(listed.name), readImpl(listed.signature)]).toEqual(
+    ['std.crypto', { trait: 'Wipe', type: 'std.crypto.Blake2b' }],
+  );
+});
+
+describe('the packages of a workspace', () => {
+  let root = '';
+
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), 'blood-packages-'));
+    const files = {
+      'workspace.blood': 'Workspace { members: ["one", "two"] }\n',
+      'one/package.blood': 'Package { name: "one" }\n',
+      'one/tools.blood':
+        'namespace tools\n\npriv fn aid(n: u64) -> u64 { n }\n',
+      'two/package.blood': 'Package { name: "two" }\n',
+      'two/tools.blood':
+        'namespace tools\n\npriv fn aid(s: str) -> str { s }\npub fn open() -> u64 { 1 }\n',
+    };
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(dirname(join(root, file)), { recursive: true });
+      await writeFile(join(root, file), text);
+    }
+  });
+  afterAll(() => rm(root, { recursive: true, force: true }));
+
+  test('each see their own private name', async () => {
+    const found = await createProjectReader(root, () => undefined)();
+    const seenIn = (file: string): (string | undefined)[] =>
+      ['tools.aid', 'tools.open'].map(
+        (name) => found?.tableFor(file).get(name)?.file,
+      );
+    expect(seenIn(join('one', 'tools.blood'))).toEqual([
+      join('one', 'tools.blood'),
+      join('two', 'tools.blood'),
+    ]);
+    expect(seenIn(join('two', 'tools.blood'))).toEqual([
+      join('two', 'tools.blood'),
+      join('two', 'tools.blood'),
+    ]);
+  });
+});
+
 const item = (name: string, text: string): object => ({
   name,
   hash: '0a',
@@ -175,7 +266,7 @@ const item = (name: string, text: string): object => ({
   text,
 });
 
-// Rows and items of blood 0.0.19, shortened.
+// Rows and items of blood 0.0.20, shortened.
 test('the library is read from the lists of the compiler', () => {
   expect(
     parseSymbols(
@@ -207,7 +298,7 @@ test('the library is read from the lists of the compiler', () => {
         ),
       ],
     }),
-    '0.0.19',
+    '0.0.20',
   );
   const vec = readSource(files?.get('std/vec.blood') ?? '');
   expect(vec.text.match(/^namespace std$/gm)).toHaveLength(1);
