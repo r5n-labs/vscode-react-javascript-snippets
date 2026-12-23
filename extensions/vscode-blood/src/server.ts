@@ -873,8 +873,10 @@ export const registerServers = (
       disposed = true;
       clearTimeout(diskTimer);
       clearTimeout(unusedTimer);
-      subscriptions.dispose();
+      // It clears the problems of a root, and VS Code throws on a disposed
+      // collection, so the subscriptions go last.
       for (const [root, server] of servers) retire(root, server);
+      subscriptions.dispose();
       await Promise.all(stops);
     },
   };
