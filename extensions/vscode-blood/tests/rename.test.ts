@@ -1,4 +1,8 @@
 import { expect, mock, test } from 'bun:test';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { scanSymbols } from '../src/projectSymbols';
 import type {
@@ -16,13 +20,61 @@ import {
 } from '../src/symbols';
 import { readSource } from '../src/typedHoles';
 
-// Only the registration uses values of VS Code.
-void mock.module('vscode', () => ({}));
+type Replacement = {
+  readonly start: readonly [number, number];
+  readonly end: readonly [number, number];
+  readonly text: string;
+};
+
+/** Line and character of the start and the end. */
+class FakeRange {
+  readonly start: { readonly line: number; readonly character: number };
+  readonly end: { readonly line: number; readonly character: number };
+  constructor(line: number, character: number, endLine: number, end: number) {
+    this.start = { line, character };
+    this.end = { line: endLine, character: end };
+  }
+}
+
+/** What the provider gets from VS Code. */
+const editor = {
+  provider: undefined as unknown,
+  texts: new Map<string, string>(),
+};
+void mock.module('vscode', () => ({
+  languages: {
+    registerRenameProvider: (_: unknown, provider: unknown) => {
+      editor.provider = provider;
+      return { dispose: () => undefined };
+    },
+  },
+  Range: FakeRange,
+  Uri: { file: (fsPath: string) => ({ fsPath, scheme: 'file' }) },
+  window: { showInformationMessage: () => undefined },
+  workspace: {
+    openTextDocument: ({ fsPath }: { fsPath: string }) =>
+      Promise.resolve({ getText: () => editor.texts.get(fsPath) ?? '' }),
+  },
+  WorkspaceEdit: class {
+    readonly replacements: Replacement[] = [];
+    replace(_: unknown, { start, end }: FakeRange, text: string): void {
+      this.replacements.push({
+        start: [start.line, start.character],
+        end: [end.line, end.character],
+        text,
+      });
+    }
+  },
+}));
 const {
   applyEdits,
+  offsetIn,
   originalOffset,
   parseCheck,
   parseDefinitions,
+  patternsFor,
+  positionIn,
+  registerRename,
   renameSymbol,
 } = await import('../src/rename');
 
@@ -60,7 +112,10 @@ const targetIn = (project: Project, path: string): RenameTarget => {
 };
 
 const passed: Checked = { _tag: 'Passed' };
-const same: Meaning = { definitions: [], users: [] };
+const same: Meaning = {
+  definitions: [{ name: 'shop.other', file: 'main.blood', hash: 'o' }],
+  users: [],
+};
 
 /** The compiler's own words for each check, then what the copies mean. */
 const rename = async (
@@ -71,7 +126,9 @@ const rename = async (
     checks = [passed, passed, passed],
     meanings = [same, same],
     uses = [],
+    selected,
   }: {
+    selected?: { file: string; start: number };
     checks?: readonly (Checked | readonly string[])[];
     meanings?: readonly Meaning[];
     uses?: readonly { file: string; start: number }[];
@@ -79,8 +136,10 @@ const rename = async (
 ): Promise<{ result: RenameResult; texts: Project; checked: Project[] }> => {
   const checked: Project[] = [];
   const answers = [...meanings];
-  const result = await renameSymbol(targetIn(project, path), newName, {
+  const target = targetIn(project, path);
+  const result = await renameSymbol(target, newName, {
     ...readProject(project),
+    selected: selected ?? target.declared,
     uses,
     compiler: {
       check: (texts) => {
@@ -144,6 +203,7 @@ test('follows the errors to every use of a field and to nothing else', async () 
     _tag: 'Renamed',
     edits: expect.any(Map),
     changedOutput: [],
+    notLoaded: [],
   });
   expect(texts['main.blood']).toBe(`namespace shop
 
@@ -277,15 +337,126 @@ test('lets a hash change only where the name of a field is part of it', async ()
   });
 });
 
-test('tells which derived traits write the name of a field', async () => {
+test.each([
+  ['shop.Line#count', ['Json']],
+  ['shop.Line', ['Json']],
+  // Users type this name in a shell.
+  ['shop.Serve', ['Command']],
+  ['shop.resize', ['Command']],
+])('tells which derived traits show the name of %s', async (path, traits) => {
   const project = {
-    'main.blood':
-      'namespace shop\n\n@derive(std.Eq, std.Json)\nstruct Line { count: u64 }\n',
+    'main.blood': `namespace shop
+
+@derive(std.Eq, std.Json)
+struct Line { count: u64 }
+
+@derive(cli.Command)
+struct Serve { port: u64 }
+
+@derive(cli.Command)
+fn resize(width: u64) -> u8 { 0 }
+`,
   };
-  const field = await rename(project, 'shop.Line#count', 'amount');
-  expect(field.result).toMatchObject({ changedOutput: ['Json'] });
-  const type = await rename(project, 'shop.Line', 'Row');
-  expect(type.result).toMatchObject({ changedOutput: [] });
+  const { result } = await rename(project, path, 'other');
+  expect(result).toMatchObject({ changedOutput: traits });
+});
+
+test('names the files that Blood does not load', async () => {
+  const project = {
+    'main.blood': 'namespace shop\n\npub fn limit() -> u64 { 3 }\n',
+    'old.blood': 'namespace shop\n\npub fn older() -> u64 { limit() }\n',
+    'plain.blood': 'namespace shop\n\n// limit\npub fn plain() {}\n',
+  };
+  const known = { definitions: [definition('shop.limit', 'a')], users: [] };
+  const { result } = await rename(project, 'shop.limit', 'bound', {
+    meanings: [known, known],
+  });
+  expect(result).toMatchObject({ _tag: 'Renamed', notLoaded: ['old.blood'] });
+});
+
+const OPERATION = {
+  'main.blood': `namespace shop
+
+pub trait Area { fn area(x: Self) -> u64 }
+
+impl Area for Line {
+  fn area(x: Line) -> u64 { x.area() }
+}
+
+pub fn area() -> u64 { 40 }
+
+pub layer Fixed: Clock { fn now() -> u64 { 3 } }
+`,
+};
+
+test.each([
+  // The lookup takes both words for the function `shop.area`.
+  ['fn area(x: Line)', 'shop.area', 'where its trait', 0],
+  ['.area()', 'shop.area', 'The selected word is not `shop.area`', 2],
+  ['fn now()', 'shop.Fixed#now', 'where its trait', 0],
+])(
+  'refuses when `%s` is not what gets the new name',
+  async (use, path, reason, count) => {
+    const at = OPERATION['main.blood'].indexOf(use);
+    const start = at + (/\w+(?=\()/.exec(use)?.index ?? 0);
+    const { result, checked } = await rename(OPERATION, path, 'surface', {
+      selected: { file: 'main.blood', start },
+    });
+    expect(result).toMatchObject({ reason: expect.stringContaining(reason) });
+    expect(checked).toHaveLength(count);
+  },
+);
+
+test.each([
+  ['shop.start', 'shop.start'],
+  ['shop.Line', 'shop.Line.open'],
+  ['shop.Line.open', 'shop.Line.open'],
+  ['shop.start', 'shop.Command_for_start'],
+])('keeps %s when the program starts at %s', async (path, entry) => {
+  const project = {
+    'main.blood': `namespace shop
+
+pub struct Line { count: u64 }
+
+pub fn Line.open() -> u8 { 0 }
+
+pub fn start() -> u8 { 0 }
+`,
+    'package.blood': `Package {
+  name: "shop"
+  // entry: "shop.other"
+  entry: "${entry}"
+}
+`,
+  };
+  const { result, checked } = await rename(project, path, 'begin');
+  expect(result).toMatchObject({
+    reason: expect.stringContaining(`\`${entry}\``),
+  });
+  expect(checked).toHaveLength(0);
+});
+
+test('does not mistake a longer name for the entry', async () => {
+  const project = {
+    'main.blood': 'namespace shop\n\npub fn start() -> u8 { 0 }\n',
+    'package.blood': 'Package { name: "shop", entry: "shop.start_all" }\n',
+  };
+  const { result } = await rename(project, 'shop.start', 'begin');
+  expect(result._tag).toBe('Renamed');
+});
+
+test.each([
+  [['namespace shop', 'namespace shop.model'], ['shop.*']],
+  [['namespace shop', ''], ['*']],
+  [['namespace cli.app'], ['*']],
+])('asks for all definitions of %j', (namespaces, patterns) => {
+  const project = Object.fromEntries(
+    namespaces.map((line, index) => [
+      `${index}.blood`,
+      `${line}\n\npub fn run${index}() {}\n`,
+    ]),
+  );
+  expect(patternsFor(readProject(project).sources)).toEqual(patterns);
 });
 
 const NAMES = {
@@ -362,9 +533,12 @@ test('does not compare a project of which it knows only a part', () => {
   const row = { name: 'a.b', hash: 'h', file: 'a.blood' };
   const answer = { ok: true, count: 2, items: [row, { name: 'a.c' }] };
   expect(parseDefinitions(JSON.stringify(answer))).toBeUndefined();
-  expect(parseDefinitions('{"ok":true,"name":"a.b","hash":"h"}')).toEqual([
-    { ok: true, name: 'a.b', hash: 'h', file: '' } as Definition,
-  ]);
+  expect(
+    parseDefinitions('{"ok":false,"error":"workspace_refused"}'),
+  ).toBeUndefined();
+  // Only files that are not loaded have the namespace `old`.
+  const partly = { ok: false, count: 1, items: [row], missing: ['old.*'] };
+  expect(parseDefinitions(JSON.stringify(partly))).toEqual([row]);
 });
 
 test('says why blood could not check at all', () => {
@@ -372,4 +546,160 @@ test('says why blood could not check at all', () => {
     _tag: 'Failed',
     message: 'error: no such toolchain',
   });
+});
+
+test('finds the same character whatever the line breaks are', () => {
+  const file = 'a\r\nbc\nd\re';
+  const document = file.replaceAll(/\r\n?/g, '\n');
+  for (const character of 'abcde') {
+    const position = positionIn(file, file.indexOf(character));
+    expect(position).toEqual(positionIn(document, document.indexOf(character)));
+    expect(offsetIn(file, position)).toBe(file.indexOf(character));
+  }
+});
+
+type Provider = {
+  readonly provideRenameEdits: (
+    document: unknown,
+    position: unknown,
+    newName: string,
+    token: unknown,
+  ) => Promise<{ readonly replacements: readonly Replacement[] } | undefined>;
+};
+
+/** The provider in a project of one file, with a compiler that accepts it. */
+const registerIn = async (text: string, document: string) => {
+  const root = await mkdtemp(join(tmpdir(), 'blood-rename-'));
+  await writeFile(join(root, 'main.blood'), text);
+  const { sources, table } = readProject({ 'main.blood': text });
+  editor.texts.set(join(root, 'main.blood'), document);
+  const uri = { fsPath: join(root, 'main.blood'), scheme: 'file' };
+  /** The text of the copy at the start and at the end of each check. */
+  const checked: (readonly [string, string])[] = [];
+  const usesOf = (name: string) =>
+    Array.from(
+      document.matchAll(new RegExp(`\\b${name}\\b`, 'g')),
+      (match) => ({
+        uri,
+        range: { start: positionIn(document, match.index) },
+      }),
+    );
+  const parts = {
+    storage: { fsPath: join(root, 'storage') },
+    isOffered: () => false,
+    session: {
+      run: async (
+        folder: string,
+        [command, ...rest]: readonly string[],
+        { signal }: { signal: AbortSignal },
+      ) => {
+        if (signal.aborted) return { _tag: 'Cancelled' };
+        if (command === 'check') {
+          const read = () => readFile(join(folder, 'main.blood'), 'utf8');
+          const before = await read();
+          await sleep(5);
+          checked.push([before, await read()]);
+          return { _tag: 'Exited', stdout: '{"ok":true}', stderr: '' };
+        }
+        const answer = rest.includes('--callers')
+          ? { callers: [], count: 0 }
+          : { ok: true, items: [definition('shop.a', 'a')], count: 1 };
+        return { _tag: 'Exited', stdout: JSON.stringify(answer), stderr: '' };
+      },
+    },
+    findUses: (_: unknown, { name }: { name: string }) =>
+      Promise.resolve(usesOf(name)),
+    lookup: {
+      contextOf: () => Promise.resolve({ root, table }),
+      projectOf: () =>
+        Promise.resolve({
+          table,
+          files: [...sources.keys()],
+          sourceOf: (file: string) => sources.get(file),
+        }),
+      find: (_: unknown, name: string) => {
+        const source = sources.get('main.blood');
+        const declaration = source && findDeclaration(source, `shop.${name}`);
+        const symbol = table.get(`shop.${name}`);
+        return Promise.resolve({ symbol, source, declaration, uri });
+      },
+    },
+  };
+  registerRename(parts as unknown as Parameters<typeof registerRename>[0]);
+  const provider = editor.provider as Provider;
+  return {
+    checked,
+    rename: (name: string, newName: string, isCancelled = false) =>
+      provider.provideRenameEdits(
+        {
+          uri,
+          offsetAt: () => name,
+          getWordRangeAtPosition: () => usesOf(name)[0]?.range,
+        },
+        { name },
+        newName,
+        {
+          isCancellationRequested: false,
+          onCancellationRequested: (stop: () => void) => {
+            if (isCancelled) stop();
+            return { dispose: () => undefined };
+          },
+        },
+      ),
+    dispose: () => rm(root, { recursive: true, force: true }),
+  };
+};
+
+const TWO = `namespace shop
+
+pub fn price() -> u64 { 3 }
+
+pub fn count() -> u64 { price() }
+`;
+
+test('puts the edits at the right place when line breaks are mixed', async () => {
+  // VS Code shows such a file with one kind of line break.
+  const project = await registerIn(TWO.replaceAll('\n\n', '\r\n\r\n'), TWO);
+  const edit = await project.rename('price', 'cost');
+  expect(edit?.replacements).toEqual([
+    { start: [2, 7], end: [2, 12], text: 'cost' },
+    { start: [4, 24], end: [4, 29], text: 'cost' },
+  ]);
+  await project.dispose();
+});
+
+test('refuses when a document is not what Blood has checked', async () => {
+  const project = await registerIn(TWO, TWO.replace('{ 3 }', '{ 4 }'));
+  const edit = project.rename('price', 'cost');
+  await expect(edit).rejects.toThrow('changed meanwhile');
+  await project.dispose();
+});
+
+test('checks one rename after another in a project', async () => {
+  const project = await registerIn(TWO, TWO);
+  const edits = await Promise.all([
+    project.rename('price', 'cost'),
+    project.rename('price', 'loop', true),
+    project.rename('count', 'amount'),
+  ]);
+  expect(edits.map((edit) => edit?.replacements.length)).toEqual([
+    2,
+    undefined,
+    1,
+  ]);
+  // Three checks for each of the two that nobody cancelled, never mixed.
+  expect(project.checked.map(([, after]) => after)).toEqual(
+    project.checked.map(([before]) => before),
+  );
+  expect(
+    project.checked.map(([before]) => /fn (?:price|count)\(/.exec(before)?.[0]),
+  ).toEqual([
+    'fn price(',
+    'fn count(',
+    'fn count(',
+    'fn price(',
+    'fn price(',
+    'fn price(',
+  ]);
+  await project.dispose();
 });
