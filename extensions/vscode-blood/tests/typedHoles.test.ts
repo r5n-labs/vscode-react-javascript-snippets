@@ -157,6 +157,16 @@ describe('a question about a name', () => {
     const [question] = nameQuestions(`fn f() {\n${body}\n}`, 'v');
     expect(flat(question)).toBe(`fn f() { ${expected} }`);
   });
+
+  test('goes into a closure that writes the type of its value', () => {
+    const text =
+      'fn f() {\ng(1, |y: A| -> Map<[u8; 4], B> {\nlet v = y\nv\n})\n}';
+    const source = readSource(text);
+    const [question] = askAboutName(source, text.indexOf('v ='), 'v');
+    expect(flat(question)).toBe(
+      'fn f() { g(1, |y: A| -> Map<[u8; 4], B> { let v = y $hole; v }) }',
+    );
+  });
 });
 
 test.each([
@@ -180,12 +190,13 @@ test('a test with providers has its own body', () => {
 });
 
 test('a type at the end of a line ends a field, and its comma does not', () => {
-  const code = 'lines: Vec<Line>\nnote: str\nseen: Map<str, u64>, count: u64';
+  const code =
+    'lines: Vec<Line>\nnote: str\nseen: Map<[u8; 4], u64>, count: u64';
   const fields = splitStatements(code, { start: 0, end: code.length }, ',;');
   expect(fields.map(({ start, end }) => code.slice(start, end))).toEqual([
     'lines: Vec<Line>',
     'note: str',
-    'seen: Map<str, u64>',
+    'seen: Map<[u8; 4], u64>',
     'count: u64',
   ]);
 });
@@ -200,6 +211,7 @@ describe('the value before a dot', () => {
       'let a = "x" + "${b + "y"} ${c("p", "q")}"|.',
       '"${b + "y"} ${c("p", "q")}"',
     ],
+    ['let a = Map.new<[u8; 4], u64>()|.', 'Map.new<[u8; 4], u64>()'],
     ['let a = xs\n    |.', 'xs'],
     ['let a = xs\n    .map { x => x }\n    |.le', 'xs\n    .map { x => x }'],
     ['let a = xs // why\n    |.', 'xs'],
@@ -247,22 +259,42 @@ describe('a question about unfinished code', () => {
     [
       'a match without all of its cases',
       'match o {\n.Some(v) => v|.\n}',
-      'match o { .Some(v) => { let value = v; $hole } _ => $rest } $rest',
+      'match o { .Some(v) if true => { let value = v; $hole } other => $rest } $rest',
     ],
     [
-      'arms above that leave nothing for `_`',
+      'arms above that leave nothing for another',
       'match o {\n.None => 0,\n.Some(v) => v|.\n}',
-      'match o { .Some(v) => { let value = v; $hole } _ => $rest } $rest',
+      'match o { .Some(v) if true => { let value = v; $hole } other => $rest } $rest',
     ],
     [
-      'a last arm for everything',
-      'match o {\nv => v|.\n}',
-      'match o { v => { let value = v; $hole } } $rest',
+      'an arm that covers everything',
+      'match o {\n(v, w) => {\nv|.\n}\n}',
+      'match o { (v, w) if true => { let value = v; $hole $rest } other => $rest } $rest',
+    ],
+    [
+      'an arm for one of two literals',
+      'match o {\ntrue => v|.\n}',
+      'match o { true if true => { let value = v; $hole } other => $rest } $rest',
+    ],
+    [
+      'an arm with a condition',
+      'match o {\n.Some(v) if v > 1 => v|.\n}',
+      'match o { .Some(v) if v > 1 => { let value = v; $hole } other => $rest } $rest',
     ],
     [
       'a try before the call that fails',
       'let a = try {\nxs|.\n} catch { NotFound {} => 0 }',
       'let a = { let value = xs; $hole $rest } $rest',
+    ],
+    [
+      'a try after one that catches its own failure',
+      'let a = try {\nlet b = try { g()? } catch { NotFound {} => 0 }\nxs|.\n} catch { NotFound {} => 0 }',
+      'let a = { let b = try { g()? } catch { NotFound {} => 0 } let value = xs; $hole $rest } $rest',
+    ],
+    [
+      'a try after one that passes its failure on',
+      'let a = try {\nlet b = try { g()? } catch { _ => ? }\nxs|.\n} catch { NotFound {} => 0 }',
+      'let a = try { let b = try { g()? } catch { _ => ? } let value = xs; $hole () } $rest',
     ],
     [
       'a try after the call that fails',

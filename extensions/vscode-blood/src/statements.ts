@@ -182,7 +182,7 @@ export const isFinished = (code: string, { start, end }: Range): boolean => {
 export const startsStatement = (code: string, offset: number): boolean =>
   !expectsMore(code, codeBefore(code, offset));
 
-const TYPE_LIST = /[\w\s.,<>()[\]?:&-]/;
+const TYPE_LIST = /[\w\s.,;<>()[\]?:&-]/;
 
 /**
  * The other end of the types in `Map<str, u64>`, from one of the two angles.
@@ -306,6 +306,9 @@ const headingOf = (code: string, open: number): Heading | undefined => {
 const STARTS_VALUE =
   /(?:^|[^\w\s.>"[]|=>|\s>{1,2}|\b(?:scope|fork|defer|errdefer|return|break))$/;
 
+/** `|item: u64| -> u64`, a closure that writes the type of its value. */
+const TYPED_CLOSURE = /\|\s*->\s*[\w\s.,;<>()[\]?&]+$/;
+
 type BlockKind = {
   readonly kind: 'statements' | 'closure' | 'arms' | 'other';
   readonly heading?: Heading;
@@ -323,9 +326,11 @@ const blockKind = (code: string, open: number, close: number): BlockKind => {
     return { kind: 'closure' };
   }
   const last = codeBefore(code, open);
+  const line = lineBefore(code, last);
   const isOwnLine = code.slice(last, open).includes('\n');
   const isBlock =
     STARTS_VALUE.test(code.slice(Math.max(0, last - 12), last)) ||
+    (TYPED_CLOSURE.test(line) && !CLAUSE.test(line)) ||
     (isOwnLine && !expectsMore(code, last));
   return { kind: isBlock ? 'statements' : 'other' };
 };
@@ -498,9 +503,9 @@ const valueStart = (code: string, end: number): number | undefined => {
       if (character === '}') return undefined;
       offset = open;
     } else if (character === '>') {
-      const types = /<[\w\s.,<>()[\]]*>$/.exec(lineBefore(code, offset))?.[0];
-      if (types === undefined) return undefined;
-      offset -= types.length;
+      const angle = otherAngle(code, offset - 1);
+      if (angle === undefined) return undefined;
+      offset = angle;
       continue;
     } else {
       const word = /[A-Za-z0-9_#]+$/.exec(lineBefore(code, offset))?.[0];

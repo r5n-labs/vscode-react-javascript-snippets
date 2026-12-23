@@ -59,6 +59,7 @@ const PREFIX = 'blood_tools';
 const HOLE = `${PREFIX}_hole`;
 const VALUE = `${PREFIX}_value`;
 const OPEN = `${PREFIX}_open`;
+const OTHER = `${PREFIX}_other`;
 /** Stands for the names of types until they are known. */
 const TYPES_MARK = '\u0000';
 
@@ -268,9 +269,27 @@ export const askAboutName = (
   return [ask(holeBefore(block, index, HOLE))];
 };
 
-/** `blood` refuses a `try` whose block has nothing that can fail. */
-const canFail = (code: string, { offset }: OpenBracket, end: number): boolean =>
-  /(?<!\?)\?(?!\?)|\bfail\b/.test(code.slice(offset, end));
+const CAN_FAIL = /(?<!\?)\?(?!\?)|\bfail\b|\btry\s*\{/g;
+
+/**
+ * `blood` refuses a `try` whose block has nothing that can fail. What fails in
+ * a `try` inside it stays there, unless the `catch` of that one passes it on.
+ */
+const canFail = (
+  code: string,
+  { offset }: OpenBracket,
+  end: number,
+): boolean => {
+  let from = offset;
+  while (from < end) {
+    CAN_FAIL.lastIndex = from;
+    const found = CAN_FAIL.exec(code);
+    if (!found || found.index >= end) return false;
+    if (!found[0].endsWith('{')) return true;
+    from = closingBracket(code, CAN_FAIL.lastIndex - 1) ?? end;
+  }
+  return false;
+};
 
 /** The value of a block whose code was taken out. */
 const valueOf = (
@@ -303,7 +322,7 @@ const cutUnit = (
   const body = brackets.findLast(({ isBlock }) => isBlock);
   const hasOpenLiteral =
     body !== undefined && !(isValue && body === brackets[0]);
-  const armsAbove: Edit[] = [];
+  const armEdits: Edit[] = [];
   const closers = brackets.map((open, index) => {
     const { bracket, isBlock, heading } = open;
     if (bracket !== '{') return bracket === '(' ? ')' : ']';
@@ -313,10 +332,17 @@ const cutUnit = (
       const arms = splitStatements(code, { start: open.start, end }, ',');
       const arm = arms.at(-1)?.start ?? end;
       // The arms above only add errors: a literal without a type, or cases that
-      // leave nothing for the `_` below. A value takes its type from them.
-      if (!isValue) armsAbove.push({ start: open.start, end: arm, text: ' ' });
-      const isDefault = /^(?:_|[a-z]\w*)\s*=>/.test(code.slice(arm, end));
-      return isDefault ? '\n}' : `\n_ => ${rest}\n}`;
+      // leave nothing for the arm below. A value takes its type from them.
+      if (!isValue) armEdits.push({ start: open.start, end: arm, text: ' ' });
+      // The arm below is refused if this one covers everything, as `(a, b) =>`
+      // does. An arm with a condition never does.
+      const arrow = code.slice(arm, end).indexOf('=>');
+      if (arrow >= 0 && !/\bif\b/.test(code.slice(arm, arm + arrow))) {
+        const at = arm + arrow;
+        armEdits.push({ start: at, end: at, text: 'if true ' });
+      }
+      // A name takes over a `linear` value, which `_` must not drop.
+      return `\n${OTHER} => ${rest}\n}`;
     }
     if (!isBlock || (isValue && index === 0)) return ' }';
     const value = valueOf(code, open, statementStart, rest);
@@ -331,7 +357,7 @@ const cutUnit = (
   const isArm =
     brackets[0]?.hasArms && /=>\s*$/.test(code.slice(0, statementStart));
   const before = applyEdits(text.slice(0, statementStart), [
-    ...armsAbove,
+    ...armEdits,
     ...brackets.flatMap((open) => {
       if (open.heading?.word !== 'try') return [];
       if (canFail(code, open, statementStart)) return [];
