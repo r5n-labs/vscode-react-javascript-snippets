@@ -28,10 +28,12 @@ import {
 } from 'vscode';
 import {
   CloseAction,
+  DidChangeTextDocumentNotification,
   DidCloseTextDocumentNotification,
   DidOpenTextDocumentNotification,
   DidSaveTextDocumentNotification,
   ErrorAction,
+  FoldingRangeRequest,
   HoverRequest,
   LanguageClient,
   RevealOutputChannelOn,
@@ -41,7 +43,9 @@ import {
   type Middleware,
 } from 'vscode-languageclient/node';
 
+import { createChangeQueue, type ChangeQueue } from './changeQueue';
 import { CONFIGURATION_SECTION } from './config';
+import { hasEditor } from './editors';
 import { bloodEnvironment } from './process';
 import { readToolchainPin } from './roots';
 import type {
@@ -79,6 +83,8 @@ const STDERR_LINES_KEPT = 20;
 const SHUTDOWN_TIMEOUT_MS = 1500;
 const EXIT_GRACE_MS = 1000;
 const DISK_CHANGE_DELAY_MS = 300;
+/** The pause in typing after which the server checks the text. */
+const TYPING_PAUSE_MS = 250;
 // One server takes hundreds of megabytes, so it does not outlive its documents
 // for long.
 const UNUSED_SERVER_DELAY_MS = 60_000;
@@ -128,7 +134,7 @@ type ProjectServer = {
   readonly open: (document: TextDocument) => Promise<void>;
   readonly close: (document: TextDocument) => Promise<void>;
   /** Makes the server read the project from disk again. */
-  readonly refresh: () => Promise<void>;
+  readonly refresh: () => void;
   /** Whether the project now asks for another compiler version. */
   readonly isOutdated: () => Promise<boolean>;
   readonly stop: () => Promise<void>;
@@ -215,6 +221,10 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
   const mayRestart = createRestartBudget(RESTART_LIMIT, RESTART_WINDOW_MS);
   /** Documents the running process knows about. */
   const opened = new Map<string, TextDocument>();
+  /** When the server got a text that has not been saved since. */
+  const sentAt = new Map<string, number>();
+  /** A question that is no work for the server: a folder has no text. */
+  const askIfReady = { textDocument: { uri: Uri.file(root).toString() } };
   let state: ServerState = { _tag: 'Starting' };
   let running: ServerProcess | undefined;
   /** blood reads the pinned version only when it starts. */
@@ -236,6 +246,60 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
     output.error(`[${label}] ${describeFailure(failure)}`);
     setState({ _tag: 'Failed', failure });
     host.onFailure(failure);
+  };
+
+  const send = async (documents: readonly TextDocument[]): Promise<void> => {
+    const [anyDocument] = opened.values();
+    if (documents.length === 0 && anyDocument) {
+      // blood ignores watched files but reads the whole project after a save.
+      await client.sendNotification(
+        DidSaveTextDocumentNotification.type,
+        client.code2ProtocolConverter.asSaveTextDocumentParams(anyDocument),
+      );
+    }
+    for (const document of documents) {
+      const uri = document.uri.toString();
+      if (!opened.has(uri)) continue;
+      sentAt.set(uri, Date.now());
+      await client.sendNotification(
+        DidChangeTextDocumentNotification.type,
+        client.code2ProtocolConverter.asChangeTextDocumentParams(document),
+      );
+    }
+  };
+  const createChanges = (): ChangeQueue<TextDocument> =>
+    createChangeQueue({
+      delayMs: TYPING_PAUSE_MS,
+      send,
+      // blood answers questions in order, so only after its check.
+      caughtUp: () => client.sendRequest(FoldingRangeRequest.type, askIfReady),
+    });
+  let changes = createChanges();
+
+  /** Forgets what belongs to a server process that has ended. */
+  const forgetProcess = (): void => {
+    opened.clear();
+    sentAt.clear();
+    changes.dispose();
+    changes = createChanges();
+  };
+
+  /**
+   * Whether the server has checked a saved text already. It needs a save only
+   * for what it reads from the disk: the manifests, and which files exist.
+   */
+  const isChecked = async (document: TextDocument): Promise<boolean> => {
+    const uri = document.uri.toString();
+    const sent = sentAt.get(uri);
+    sentAt.delete(uri);
+    const hasWarning = state._tag === 'Running' && state.warning !== undefined;
+    if (sent === undefined || changes.has(uri)) return false;
+    if (hasWarning || isManifest(document.fileName)) return false;
+    const file = await stat(document.uri.fsPath).catch(() => undefined);
+    // Some file systems do not know when a file was made and say 0.
+    return (
+      file !== undefined && file.birthtimeMs > 0 && file.birthtimeMs < sent
+    );
   };
 
   const spawnServer = async (): Promise<ChildProcessWithoutNullStreams> => {
@@ -289,7 +353,7 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
     },
     closed: async () => {
       const doNotRestart = { action: CloseAction.DoNotRestart, handled: true };
-      opened.clear();
+      forgetProcess();
       if (stopping || running === undefined) return doNotRestart;
       const failure = explainExit(await endProcess(running), wasReady);
       // A server that never became ready would only fail in the same way again.
@@ -319,21 +383,27 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       setWarning(undefined);
       await next(document);
     },
-    didChange: async (event, next) => {
-      if (!opened.has(event.document.uri.toString())) return;
-      setWarning(undefined);
-      await next(event);
-    },
     willSave: async (event, next) => {
       if (opened.has(event.document.uri.toString())) await next(event);
     },
-    didSave: async (document, next) => {
-      if (!opened.has(document.uri.toString())) return;
+    // The queue sends the text itself, so the next two never call `next`.
+    didChange: async ({ document }) => {
+      const uri = document.uri.toString();
+      if (!opened.has(uri)) return;
       setWarning(undefined);
-      await next(document);
+      changes.add(uri, document);
+    },
+    didSave: async (document) => {
+      if (!opened.has(document.uri.toString())) return;
+      const isDone = await isChecked(document);
+      setWarning(undefined);
+      if (!isDone) changes.refresh();
     },
     didClose: async (document, next) => {
-      if (opened.delete(document.uri.toString())) await next(document);
+      const uri = document.uri.toString();
+      changes.drop(uri);
+      sentAt.delete(uri);
+      if (opened.delete(uri)) await next(document);
     },
     sendRequest: async <P, R>(
       type: string | MessageSignature,
@@ -345,11 +415,16 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
         token?: CancellationToken,
       ) => Promise<R>,
     ): Promise<R> => {
+      if (params === askIfReady) return next(type, params, token);
       const uri = messageDocument(params);
-      if (uri === undefined) return next(type, params, token);
-      await host.placed(uri);
-      // Every document request of the protocol may be answered with null.
-      return opened.has(uri) ? next(type, params, token) : (null as R);
+      if (uri !== undefined) await host.placed(uri);
+      const isOpen = (): boolean => uri === undefined || opened.has(uri);
+      // The question is about the text on the screen, so that goes first.
+      if (isOpen()) await changes.sent();
+      return isOpen() && !token?.isCancellationRequested
+        ? next(type, params, token)
+        : // Every request of the protocol that gets here may have no answer.
+          (null as R);
     },
     provideHover: async (document, position, token, next) => {
       const answer = (await next(document, position, token)) ?? undefined;
@@ -434,6 +509,7 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
   return {
     state: () => state,
     has: (capability) =>
+      state._tag === 'Running' &&
       Boolean(client.initializeResult?.capabilities[capability]),
     // Before the server is ready there is no provider. The client then opens
     // the documents of this root itself, through the same gate.
@@ -449,18 +525,11 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       if (provider) await provider.send(document);
       opened.delete(document.uri.toString());
     },
-    refresh: async () => {
-      // blood ignores watched files but reads the whole project after a save.
-      const [document] = opened.values();
-      if (document === undefined) return;
-      await client
-        .getFeature(DidSaveTextDocumentNotification.method)
-        .getProvider(document)
-        ?.send(document);
-    },
+    refresh: () => changes.refresh(),
     isOutdated: async () => (await readToolchainPin(root)) !== pin,
     stop: async () => {
       stopping = true;
+      changes.dispose();
       try {
         if (client.isRunning()) await client.dispose(SHUTDOWN_TIMEOUT_MS);
       } catch (error) {
@@ -626,8 +695,23 @@ export const registerServers = (
     return placed;
   };
 
+  /**
+   * Each document costs the server a check of the whole project, once when it
+   * opens and once when it closes, so it only gets those with an editor.
+   */
   const placeAll = async (): Promise<void> => {
-    await Promise.all(workspace.textDocuments.filter(isBlood).map(place));
+    await Promise.all(
+      workspace.textDocuments
+        .filter((document) => isBlood(document) && hasEditor(document))
+        .map(place),
+    );
+  };
+  const placeNew = (): void => {
+    for (const document of workspace.textDocuments) {
+      const uri = document.uri.toString();
+      if (!isBlood(document) || routes.has(uri) || placing.has(uri)) continue;
+      if (hasEditor(document)) void place(document);
+    }
   };
 
   const forget = async (document: TextDocument): Promise<void> => {
@@ -656,25 +740,20 @@ export const registerServers = (
     // A manifest can move documents to another root and can change the pin.
     if (uris.some((uri) => isManifest(uri.fsPath))) await replaceStale();
 
-    const open = new Set(
-      workspace.textDocuments.map((document) => document.uri.toString()),
-    );
-    // The editor reports changes of open documents itself. A checkout can
-    // change thousands of files, so each folder is looked up once.
-    const folders = new Map(
+    // The servers get changes of their documents from the editor. A checkout
+    // can change thousands of files, so each folder is looked up once.
+    const parents = new Map(
       uris
-        .filter((uri) => !open.has(uri.toString()))
+        .filter((uri) => !routes.has(uri.toString()))
         .map((uri) => [dirname(uri.fsPath), uri]),
     );
     const roots = await Promise.all(
-      Array.from(folders.values(), (uri) => session.rootFor(uri)),
+      Array.from(parents.values(), (uri) => session.rootFor(uri)),
     );
     if (disposed) return;
-    await Promise.all(
-      Array.from(new Set(roots), (root) =>
-        root === undefined ? undefined : servers.get(root)?.refresh(),
-      ),
-    );
+    for (const root of new Set(roots)) {
+      if (root !== undefined) servers.get(root)?.refresh();
+    }
   };
   const onDiskChange = (uri: Uri): void => {
     if (disposed || !isProjectSource(uri.fsPath)) return;
@@ -721,9 +800,10 @@ export const registerServers = (
     folderWatcher.onDidCreate((uri) => void onFolderCreated(uri)),
     folderWatcher.onDidDelete(onFolderDeleted),
     window.onDidChangeActiveTextEditor(updateStatus),
-    workspace.onDidOpenTextDocument((document) => {
-      if (isBlood(document)) void place(document);
-    }),
+    // A document opens before its editor and tab do.
+    workspace.onDidOpenTextDocument(placeNew),
+    window.onDidChangeVisibleTextEditors(placeNew),
+    window.tabGroups.onDidChangeTabs(placeNew),
     workspace.onDidCloseTextDocument((document) => {
       forget(document).catch((error: unknown) =>
         output.error(`Cannot close ${document.uri}: ${messageOf(error)}`),
