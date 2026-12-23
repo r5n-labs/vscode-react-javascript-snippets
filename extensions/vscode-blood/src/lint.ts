@@ -595,6 +595,8 @@ export const registerLint = (
   /** The errors of closed files are of interest from the first open one. */
   const startProject = async (document: TextDocument): Promise<void> => {
     if (!isBloodFile(document)) return;
+    // Go to definition opens files of packages that blood has fetched.
+    if (!isProjectSource(document.uri.fsPath)) return;
     const root = await session.rootFor(document.uri);
     if (root !== undefined && !planned.has(root)) {
       schedule(root, DISK_DEBOUNCE_MS);
