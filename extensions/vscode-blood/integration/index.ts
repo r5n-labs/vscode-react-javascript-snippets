@@ -6,7 +6,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import {
   commands,
@@ -16,11 +16,13 @@ import {
   Position,
   Range,
   Selection,
+  TabInputWebview,
   tasks,
   Uri,
   window,
   workspace,
   type CodeAction,
+  type CodeLens,
   type CompletionList,
   type Diagnostic,
   type Hover,
@@ -30,6 +32,7 @@ import {
   type SignatureHelp,
   type Task,
   type TextDocument,
+  type WorkspaceEdit,
 } from 'vscode';
 
 import {
@@ -45,6 +48,12 @@ const workspaceRoot = (): string => {
   if (!folder) throw new Error('The integration workspace is not open');
   return folder.uri.fsPath;
 };
+
+/** The code of an error that has an explanation is a link. */
+const codeOf = (diagnostic?: Diagnostic): string | number | undefined =>
+  typeof diagnostic?.code === 'object'
+    ? diagnostic.code.value
+    : diagnostic?.code;
 
 const file = (path: string): Uri => Uri.file(join(workspaceRoot(), path));
 
@@ -77,6 +86,21 @@ const hoverText = (hovers: readonly Hover[]): string =>
     .flatMap(({ contents }) => contents)
     .map((content) => (typeof content === 'string' ? content : content.value))
     .join('\n');
+
+/** The first line of each place, by the name of its file. */
+const linesOf = (
+  places: readonly (Location | LocationLink)[],
+): (readonly [string, number])[] =>
+  places
+    .map((place) =>
+      'range' in place
+        ? ([basename(place.uri.path), place.range.start.line] as const)
+        : ([
+            basename(place.targetUri.path),
+            place.targetRange.start.line,
+          ] as const),
+    )
+    .toSorted(([a, line], [b, other]) => a.localeCompare(b) || line - other);
 
 /** The position after a text. */
 const positionAfter = (document: TextDocument, text: string): Position =>
@@ -347,6 +371,237 @@ export const run = (): Promise<void> =>
       },
     },
     {
+      name: 'registers its commands',
+      run: async () => {
+        const known = new Set(await commands.getCommands(true));
+        assertEqual(
+          [
+            'bloodTools.explainError',
+            'bloodTools.newProject',
+            'bloodTools.openGuide',
+            'bloodTools.passOn',
+            'bloodTools.restart',
+            'bloodTools.run',
+            'bloodTools.showOutput',
+            'bloodTools.test.runReaching',
+          ].filter((name) => !known.has(name)),
+          [],
+        );
+      },
+    },
+    {
+      name: 'finds implementations and the type of a variable',
+      run: async () => {
+        const shapes = await open('shop/shapes.blood');
+        const implementations = await eventually('implementations', async () =>
+          nonEmpty(
+            await commands.executeCommand<(Location | LocationLink)[]>(
+              'vscode.executeImplementationProvider',
+              shapes.uri,
+              positionAfter(shapes, 'pub trait '),
+            ),
+          ),
+        );
+        assertEqual(linesOf(implementations), [['shapes.blood', 6]]);
+
+        const stock = await open('shop/stock.blood');
+        const types = await eventually('the type of `square`', async () =>
+          nonEmpty(
+            await commands.executeCommand<(Location | LocationLink)[]>(
+              'vscode.executeTypeDefinitionProvider',
+              stock.uri,
+              positionOf(stock, 'square.side'),
+            ),
+          ),
+        );
+        assertEqual(linesOf(types), [['shapes.blood', 4]]);
+      },
+    },
+    {
+      name: 'renames a field in every file',
+      run: async () => {
+        const shapes = await open('shop/shapes.blood');
+        const edit = await commands.executeCommand<WorkspaceEdit>(
+          'vscode.executeDocumentRenameProvider',
+          shapes.uri,
+          positionOf(shapes, 'side: u64 }'),
+          'width',
+        );
+        // The declaration, two uses in a line, a short label and another file.
+        assertEqual(
+          edit
+            .entries()
+            .map(([uri, edits]) => [
+              basename(uri.path),
+              edits
+                .map(({ newText, range }) => [range.start.line, newText])
+                .toSorted(([a], [b]) => Number(a) - Number(b)),
+            ])
+            .toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+          [
+            [
+              'shapes.blood',
+              [
+                [4, 'width'],
+                [6, 'width'],
+                [6, 'width'],
+                [8, 'width: side'],
+              ],
+            ],
+            ['stock.blood', [[4, 'width']]],
+          ],
+        );
+      },
+    },
+    {
+      name: 'refuses a rename to a name that is taken',
+      run: async () => {
+        const shapes = await open('shop/shapes.blood');
+        const refusal = await Promise.resolve(
+          commands.executeCommand(
+            'vscode.executeDocumentRenameProvider',
+            shapes.uri,
+            positionAfter(shapes, 'pub fn '),
+            'Square',
+          ),
+        ).then(
+          () => '',
+          (error: unknown) => String(error),
+        );
+        assertEqual(/already taken/.test(refusal), true);
+      },
+    },
+    {
+      name: 'completes and explains a manifest',
+      run: async () => {
+        const manifest = await open('shop/package.blood');
+        const fields = await eventually('the fields of `Package`', async () => {
+          const { items } = await commands.executeCommand<CompletionList>(
+            'vscode.executeCompletionItemProvider',
+            manifest.uri,
+            positionOf(manifest, 'version'),
+          );
+          const labels = items.map(({ label }) =>
+            typeof label === 'string' ? label : label.label,
+          );
+          return labels.includes('deps') ? labels : undefined;
+        });
+        assertEqual(fields.includes('entry'), true);
+        // A name of ordinary code has no place in a manifest.
+        assertEqual(fields.includes('Vec'), false);
+        assertEqual((await hoversAt(manifest, 'version')).length, 1);
+      },
+    },
+    {
+      name: 'offers to lock the packages of a project',
+      run: async () => {
+        const folder = file('locked').fsPath;
+        await mkdir(folder);
+        await writeFile(
+          join(folder, 'package.blood'),
+          'Package {\n    name: "locked"\n    version: "0.1.0"\n    deps: [\n        Dep { name: "csv", source: .Blood }\n    ]\n}\n',
+        );
+        const { uri } = await open('locked/package.blood');
+        const [error] = await eventually('the missing lock', () =>
+          nonEmpty(diagnosticsFrom(uri, 'blood')),
+        );
+        if (!error) return;
+        assertEqual(error.range.start.line, 4);
+        // The command can download, so nothing runs before a click.
+        assertEqual(
+          (await quickFixesFor(uri, error))
+            .map(({ title }) => title)
+            .filter((title) => title.includes('blood pkg')),
+          ['Run `blood pkg lock`'],
+        );
+        await rm(folder, { recursive: true });
+      },
+    },
+    {
+      name: 'offers to run a program and runs it',
+      run: async () => {
+        const { uri } = await open('demo/main.blood');
+        const [lens] = await eventually('the button above `main`', async () =>
+          nonEmpty(
+            (
+              await commands.executeCommand<CodeLens[]>(
+                'vscode.executeCodeLensProvider',
+                uri,
+                10,
+              )
+            ).filter(({ command }) => command?.command === 'bloodTools.run'),
+          ),
+        );
+        assertEqual(lens?.range.start.line, 6);
+
+        const finished = new Promise<number | undefined>((resolve) => {
+          const subscription = tasks.onDidEndTaskProcess(
+            ({ execution, exitCode }) => {
+              if (execution.task.definition['command'] !== 'run') return;
+              subscription.dispose();
+              resolve(exitCode);
+            },
+          );
+        });
+        await commands.executeCommand(
+          'bloodTools.run',
+          ...(lens?.command?.arguments ?? []),
+        );
+        assertEqual(await finished, 0);
+      },
+    },
+    {
+      name: 'writes the missing arm of a match',
+      run: async () => {
+        const uri = file('second/arms.blood');
+        await writeFile(
+          uri.fsPath,
+          'namespace second.arms\n\npub enum Side { Left, Right }\n\npub fn flip(side: Side) -> u64 {\n    match side {\n        .Left => 1,\n    }\n}\n',
+        );
+        const document = await open('second/arms.blood');
+        const [error] = await eventually('the missing arm', () =>
+          nonEmpty(diagnosticsFrom(uri, 'blood')),
+        );
+        if (!error) return;
+        const fix = (await quickFixesFor(uri, error)).find(({ edit }) =>
+          edit
+            ?.get(uri)
+            .some(({ newText }) => /\.Right => \$todo/.test(newText)),
+        );
+        assertEqual(fix !== undefined, true);
+        if (fix?.edit) await workspace.applyEdit(fix.edit);
+        assertEqual(
+          /\.Left => 1,\s+\.Right => \$todo/.test(document.getText()),
+          true,
+        );
+        await document.save();
+        await rm(uri.fsPath);
+      },
+    },
+    {
+      name: 'explains an error code',
+      run: async () => {
+        await commands.executeCommand(
+          'bloodTools.explainError',
+          'type_mismatch',
+        );
+        await eventually('the explanation', () =>
+          workspace.textDocuments.find(
+            ({ uri, getText }) =>
+              uri.scheme !== 'file' && getText().startsWith('# type_mismatch'),
+          ),
+        );
+        const previews = await eventually('the preview', () =>
+          nonEmpty(
+            window.tabGroups.all
+              .flatMap(({ tabs }) => tabs)
+              .filter(({ input }) => input instanceof TabInputWebview),
+          ),
+        );
+        await window.tabGroups.close(previews);
+      },
+    },
+    {
       name: 'fixes a compiler error',
       run: async () => {
         const uri = file('second/fixable.blood');
@@ -358,14 +613,20 @@ export const run = (): Promise<void> =>
         const [error] = await eventually('the unhandled failure', () =>
           nonEmpty(
             diagnosticsFrom(uri, 'blood').filter(
-              ({ code }) => code === 'unhandled_failure',
+              (diagnostic) => codeOf(diagnostic) === 'unhandled_failure',
             ),
           ),
         );
         if (!error) return;
         assertEqual(error.message.startsWith('rejected'), false);
-        const [fix] = await quickFixesFor(uri, error);
-        assertEqual(fix?.isPreferred, true);
+        const fixes = await quickFixesFor(uri, error);
+        assertEqual(
+          fixes.filter(({ title }) => title.endsWith(' on to all callers'))
+            .length,
+          1,
+        );
+        const fix = fixes.find(({ isPreferred }) => isPreferred);
+        assertEqual(fix !== undefined, true);
         if (fix?.edit) await workspace.applyEdit(fix.edit);
         assertEqual(
           document.lineAt(6).text,
@@ -434,7 +695,14 @@ export const run = (): Promise<void> =>
         const [diagnostic] = await eventually('a diagnostic', () =>
           nonEmpty(diagnosticsFrom(file('second/broken.blood'), 'blood')),
         );
-        assertEqual(diagnostic?.code, 'type_mismatch');
+        assertEqual(codeOf(diagnostic), 'type_mismatch');
+        const target =
+          typeof diagnostic?.code === 'object' && diagnostic.code.target;
+        // A link to the compiler's own explanation of the code.
+        assertEqual(target && [target.scheme, target.path], [
+          'command',
+          'bloodTools.explainError',
+        ]);
         assertEqual(diagnostic?.severity, DiagnosticSeverity.Error);
         assertEqual(diagnostic?.range.start.line, 2);
       },

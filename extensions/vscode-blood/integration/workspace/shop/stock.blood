@@ -1,0 +1,6 @@
+namespace shop.stock
+
+pub fn total() -> u64 {
+    let square = shop.make(2)
+    square.side + square.area()
+}

@@ -1,0 +1,9 @@
+namespace shop
+
+pub trait Area { fn area(x: Self) -> u64 }
+
+pub struct Square { side: u64 }
+
+impl Area for Square { fn area(x: Square) -> u64 { x.side * x.side } }
+
+pub fn make(side: u64) -> Square { Square { side } }
