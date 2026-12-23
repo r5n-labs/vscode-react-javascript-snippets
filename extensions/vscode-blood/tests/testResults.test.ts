@@ -3,18 +3,23 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { ProcessResult } from '../src/process';
+import { testModes } from '../src/testReplay';
 import {
   isProjectSource,
   locateTests,
+  mergeRetry,
+  namesToRetry,
   planTestCommands,
   readTestListing,
   readTestReport,
+  retriesAfter,
   testSignature,
   toUtf16Column,
+  type RetryReason,
   type TestOutcome,
 } from '../src/testResults';
 
-/** The fixtures are real output of blood 0.0.19; only the layout differs. */
+/** The fixtures are real output of blood; only the layout differs. */
 const exited = (fixture: string, code: number): ProcessResult => ({
   _tag: 'Exited',
   code,
@@ -172,6 +177,30 @@ describe('readTestReport', () => {
     });
   });
 
+  test.each([
+    [
+      'stuck on big',
+      'case timed out after 2000 ms',
+      "blood test --replay 'bt1_18_vst.m.stuck on big_0_175' --engine native --timeout='vst.m.stuck on big=4'",
+    ],
+    [
+      'overflows the stack',
+      'signal 11',
+      "blood test --replay 'bt1_25_vst.m.overflows the stack_0_175' --engine native",
+    ],
+  ])(
+    'tells how to replay the case for which a test %s',
+    (title, text, command) => {
+      expect(outcomeOf('stopped.json', `vst.m.${title}`)).toMatchObject({
+        _tag: 'Failed',
+        failure: {
+          message: expect.stringContaining(text),
+          replay: { command },
+        },
+      });
+    },
+  );
+
   test('reads passed, cached and skipped tests', () => {
     expect(outcomeOf('generated.json', 'edge.GET /')._tag).toBe('Passed');
     expect(outcomeOf('unknown-name.json', 'edge.starts')._tag).toBe('Passed');
@@ -236,6 +265,96 @@ describe('readTestReport', () => {
   });
 });
 
+const answer = (receipt: object): ProcessResult => ({
+  _tag: 'Exited',
+  code: 1,
+  stdout: JSON.stringify(receipt),
+  stderr: '',
+});
+
+const gap = (engine: string, detail: string): ProcessResult =>
+  answer({
+    choices: [{ name: 'a', observation: { stop: 'Gap', engine, detail } }],
+  });
+
+const refused = (why: string): ProcessResult =>
+  answer({
+    choices: [{ name: 'a', observation: null }],
+    refusals: [
+      { name: 'selection', why },
+      { name: 'a', why },
+    ],
+  });
+
+describe('another run', () => {
+  test.each<[string, ProcessResult, RetryReason | undefined]>([
+    [
+      'the virtual machine ran out of memory',
+      gap('vm', 'VM byte cap spent (67108864)'),
+      'VmLimit',
+    ],
+    [
+      'the test rejected all inputs',
+      gap('vm', 'all 4 case(s) were rejected'),
+      undefined,
+    ],
+    [
+      'another command stopped the run',
+      refused('superseded before execution'),
+      'Superseded',
+    ],
+    [
+      'another command stopped the selection',
+      refused('superseded K2 test selection'),
+      'Superseded',
+    ],
+    ['the code is wrong', refused('[check] rejected x'), undefined],
+  ])('is wanted or not when %s', (_, result, reason) => {
+    const outcome = readTestReport(result, ['a']).outcomes.get('a');
+
+    expect(outcome?._tag).toBe('Errored');
+    expect(outcome && 'failure' in outcome && outcome.failure.retry).toBe(
+      reason,
+    );
+  });
+
+  test('is wanted for shortened values, also after a common start', () => {
+    const names = ['long text', 'opaque'];
+    const report = readTestReport(exited('long-values.json', 1), names);
+
+    expect(namesToRetry(report, 'Cut')).toEqual(['long text']);
+  });
+
+  test('compiles the tests that the virtual machine gave up', () => {
+    const seeds = testModes({ testSeeds: 9, fuzzSeconds: 1 }).find(
+      ({ environment }) => environment,
+    );
+    if (!seeds) throw new Error('no mode for the virtual machine');
+    const retry = retriesAfter(seeds).find(
+      ({ reason }) => reason === 'VmLimit',
+    );
+
+    expect(retry).toMatchObject({ args: ['--seeds', '9'] });
+    expect(retry?.environment).toBeUndefined();
+  });
+
+  test('replaces the first answer, but a failure only by a failure', () => {
+    const first = readTestReport(refused('superseded before execution'), ['a']);
+    const passed = readTestReport(
+      answer({ choices: [{ name: 'a', observation: { stop: 'Complete' } }] }),
+      ['a'],
+    );
+    const failed = readTestReport(exited('long-values.json', 1), ['long text']);
+    const unread = readTestReport({ _tag: 'Cancelled' }, ['long text']);
+
+    expect(mergeRetry(first, passed, 'Superseded')).toEqual({
+      outcomes: passed.outcomes,
+      problems: [],
+    });
+    expect(mergeRetry(failed, unread, 'Cut')).toEqual(failed);
+  });
+});
+
 describe('planTestCommands', () => {
   test('selects names that look like flags or paths literally', () => {
     expect(planTestCommands(['--json', 'edge.GET /'], false)).toEqual([
@@ -275,6 +394,20 @@ test('locateTests prefers the longest title that fits', () => {
     ['app.c', 0],
     ['app.b.c', 1],
   ]);
+});
+
+test('equal titles in one file belong to their own namespace', () => {
+  const source =
+    'namespace a.first\ntest "same" {}\nnamespace a.second\ntest "same" {}\n';
+  const located = locateTests(source, ['a.first.same', 'a.second.same']);
+
+  expect([...located].map(([name, { line }]) => [name, line])).toEqual([
+    ['a.first.same', 1],
+    ['a.second.same', 3],
+  ]);
+  expect(testSignature(source.replace('second', 'third'))).not.toBe(
+    testSignature(source),
+  );
 });
 
 test('testSignature changes only with the listed tests', () => {

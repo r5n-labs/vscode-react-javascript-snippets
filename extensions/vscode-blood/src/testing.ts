@@ -30,11 +30,14 @@ import {
   isProjectSource,
   LIST_TESTS_ARGS,
   locateTests,
+  mergeRetry,
+  namesToRetry,
   planTestCommands,
   readTestListing,
   readSnapshotNotes,
   readTestReport,
   readTrace,
+  retriesAfter,
   testSignature,
   toTerminalText,
   toUtf16Column,
@@ -46,7 +49,9 @@ import {
   describeReplay,
   findAssertLine,
   PLAIN_RUN,
-  readTestInputs,
+  readReplay,
+  replayArgs,
+  testInputsOf,
   testModes,
   type TestInputs,
   type TestMode,
@@ -76,7 +81,8 @@ type Project = {
   /** The test signature of each file at the last listing. */
   signatures: ReadonlyMap<string, string>;
   state: 'Unlisted' | 'Listed' | 'Refused';
-  isListing: boolean;
+  /** When the current listing started. */
+  listingSince: number | undefined;
 };
 
 type Selection = {
@@ -158,9 +164,10 @@ const coalesce = (action: () => Promise<void>): Coalesced => {
 /** The parameters of each test at the last look at its file. */
 const inputsOf = new WeakMap<TestItem, TestInputs>();
 
+/** The user's own tags have no prefix. */
 const MODE_TAGS = {
-  isSeeded: new TestTag('seeded'),
-  hasInputs: new TestTag('inputs'),
+  isSeeded: new TestTag('bloodTools.seeded'),
+  hasInputs: new TestTag('bloodTools.inputs'),
 } as const;
 
 const updateTags = (item: TestItem, inputs: TestInputs): void => {
@@ -179,7 +186,7 @@ const updateTags = (item: TestItem, inputs: TestInputs): void => {
 
 const updatePositions = (file: TestItem, text: string): void => {
   const names = [...file.children].map(([name]) => name);
-  const lines = text.split(/\r?\n/);
+  const readInputs = testInputsOf(text);
   for (const [name, declaration] of locateTests(text, names)) {
     const item = file.children.get(name);
     if (!item) continue;
@@ -188,8 +195,32 @@ const updatePositions = (file: TestItem, text: string): void => {
     // VS Code runs the last test that starts before the cursor, so the range
     // has to include the start of the line.
     item.range = new Range(line, 0, line, endColumn);
-    updateTags(item, readTestInputs(lines, declaration));
+    updateTags(item, readInputs(declaration));
   }
+};
+
+/**
+ * The item of a test after a new listing. A renamed test has a new item: the
+ * only new one of the file, or the one where the old one stood.
+ */
+const findCurrent = (
+  file: TestItem,
+  { id, range }: TestItem,
+  known: ReadonlySet<string>,
+): TestItem | undefined => {
+  const same = file.children.get(id);
+  if (same) return same;
+  const added = [...file.children].flatMap(([name, item]) =>
+    known.has(name) ? [] : [item],
+  );
+  return added.length === 1
+    ? added[0]
+    : added.find((item) => item.range?.start.line === range?.start.line);
+};
+
+const saveDocument = async (document: TextDocument): Promise<void> => {
+  // A document that cannot be saved stays dirty, which is checked later.
+  await document.save().then(undefined, () => false);
 };
 
 /** The menu entries that make sense for a failure. */
@@ -217,7 +248,11 @@ export const registerTesting = (session: BloodSession): Disposable => {
   /** The project of each project and file item. A test asks its parent. */
   const owners = new WeakMap<TestItem, Project>();
   const timers = new Map<string, NodeJS.Timeout>();
-  const failures = new WeakMap<TestItem, TestFailure>();
+  /**
+   * Failures by the text of their message. VS Code offers the menu on every
+   * message that it still shows, not only on the last one of a test.
+   */
+  const failures = new WeakMap<TestItem, Map<string, TestFailure>>();
   let isFlat = true;
 
   const background = (task: Promise<void>): void => {
@@ -240,6 +275,9 @@ export const registerTesting = (session: BloodSession): Disposable => {
       }, delayMs),
     );
   };
+
+  const listingKey = ({ root }: Pick<Project, 'root'>): string =>
+    `list ${root}`;
 
   const arrange = (): void => {
     const all = [...projects.values()];
@@ -345,12 +383,12 @@ export const registerTesting = (session: BloodSession): Disposable => {
   };
 
   const listTests = async (project: Project): Promise<void> => {
-    project.isListing = true;
+    project.listingSince = Date.now();
     project.item.busy = true;
     try {
       await readTests(project);
     } finally {
-      project.isListing = false;
+      project.listingSince = undefined;
       project.item.busy = false;
     }
   };
@@ -372,7 +410,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
       files: new Map(),
       signatures: new Map(),
       state: 'Unlisted',
-      isListing: false,
+      listingSince: undefined,
     };
     owners.set(item, project);
     projects.set(root, project);
@@ -445,13 +483,119 @@ export const registerTesting = (session: BloodSession): Disposable => {
     const file = relative(project.root, uri.fsPath).split(sep).join('/');
     const item = project.files.get(file);
     if (item) updatePositions(item, unsavedText(uri.fsPath) ?? text ?? '');
-    const isCurrent =
-      project.state === 'Listed' &&
-      !project.isListing &&
-      testSignature(text ?? '') === (project.signatures.get(file) ?? '');
-    const isUnseen = project.state === 'Unlisted' && !project.isListing;
-    if (isCurrent || isUnseen) return;
-    later(`list ${project.root}`, LISTING_DELAY_MS, project.listing.rerun);
+    const isSeen =
+      project.listingSince === undefined
+        ? project.state === 'Unlisted' ||
+          (project.state === 'Listed' &&
+            testSignature(text ?? '') === (project.signatures.get(file) ?? ''))
+        : text !== undefined &&
+          (await modifiedAt(uri.fsPath)) < project.listingSince;
+    if (isSeen) return;
+    later(listingKey(project), LISTING_DELAY_MS, project.listing.rerun);
+  };
+
+  /**
+   * Saves the open sources of a project, because blood reads the files. VS Code
+   * saves them too, but only after it has called a run handler, and not before
+   * the commands of a message. Returns the open sources.
+   */
+  const saveSources = async ({ root }: Project): Promise<TextDocument[]> => {
+    const documents = workspace.textDocuments.filter(
+      (document) => isBloodFile(document) && isInProject(document.uri),
+    );
+    const roots = await Promise.all(
+      documents.map(({ uri }) => session.rootFor(uri)),
+    );
+    const sources = documents.filter((_, index) => roots[index] === root);
+    const isWanted = workspace
+      .getConfiguration('testing')
+      .get<boolean>('saveBeforeTest', true);
+    if (isWanted) {
+      await Promise.all(
+        sources.filter(({ isDirty }) => isDirty).map(saveDocument),
+      );
+    }
+    return sources;
+  };
+
+  const warnAboutUnsaved = (
+    run: TestRun,
+    { root }: Project,
+    sources: readonly TextDocument[],
+  ): void => {
+    const files = sources
+      .filter(({ isDirty }) => isDirty)
+      .map(({ uri }) => relative(root, uri.fsPath));
+    if (files.length === 0) return;
+    run.appendOutput(
+      toTerminalText(
+        `Not saved, so blood runs the old text: ${files.join(', ')}\n\n`,
+      ),
+    );
+  };
+
+  /** Lists the tests again if a change is not in the tree yet. */
+  const catchUp = async (
+    project: Project,
+    sources: readonly TextDocument[],
+  ): Promise<void> => {
+    if (project.listingSince !== undefined) await project.listing.join();
+    const key = listingKey(project);
+    const isBehind =
+      timers.has(key) ||
+      sources.some((document) => {
+        const { fsPath } = document.uri;
+        const file = relative(project.root, fsPath).split(sep).join('/');
+        return (
+          !document.isDirty &&
+          testSignature(document.getText()) !==
+            (project.signatures.get(file) ?? '')
+        );
+      });
+    if (!isBehind) return;
+    clearTimeout(timers.get(key));
+    timers.delete(key);
+    await project.listing.rerun();
+  };
+
+  /**
+   * Prepares the projects of a request and returns the items to run, or
+   * undefined for all.
+   */
+  const prepare = async (
+    run: TestRun,
+    { include }: TestRunRequest,
+  ): Promise<readonly TestItem[] | undefined> => {
+    if (projects.size === 0) await findProjects.join();
+    // A listing can detach an item from its file.
+    const wanted = include?.map((item) => ({
+      item,
+      file: owners.has(item) ? undefined : item.parent,
+    }));
+    const knownNames = new Map(
+      Array.from(new Set(wanted?.map(({ file }) => file)), (file) => [
+        file,
+        new Set(Array.from(file?.children ?? [], ([name]) => name)),
+      ]),
+    );
+    const affected = wanted
+      ? new Set(wanted.map(({ item, file }) => owners.get(file ?? item)))
+      : projects.values();
+    await Promise.all(
+      Array.from(affected, async (project) => {
+        if (!project) return;
+        const sources = await saveSources(project);
+        warnAboutUnsaved(run, project, sources);
+        await catchUp(project, sources);
+      }),
+    );
+    return wanted?.flatMap(({ item, file }) => {
+      const known = knownNames.get(file);
+      const current = file && known ? findCurrent(file, item, known) : item;
+      if (current) return [current];
+      run.appendOutput(toTerminalText(`${item.id} no longer exists.\n\n`));
+      return [];
+    });
   };
 
   /** A deleted or renamed folder is one event, without its files. */
@@ -466,7 +610,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
         ![...files.keys()].some((file) => join(root, file).startsWith(inside))
       )
         continue;
-      later(`list ${root}`, LISTING_DELAY_MS, listing.rerun);
+      later(listingKey({ root }), LISTING_DELAY_MS, listing.rerun);
     }
   };
 
@@ -484,13 +628,12 @@ export const registerTesting = (session: BloodSession): Disposable => {
   };
 
   const select = async (
-    request: TestRunRequest,
+    include: readonly TestItem[] | undefined,
+    exclude: readonly TestItem[] | undefined,
     { needs }: TestMode,
   ): Promise<Selection[]> => {
-    if (projects.size === 0) await findProjects.join();
-    const included =
-      request.include ?? [...projects.values()].map(({ item }) => item);
-    const excluded = new Set(request.exclude);
+    const included = include ?? [...projects.values()].map(({ item }) => item);
+    const excluded = new Set(exclude);
     const wholeProjects = included.flatMap((item) => {
       const project = owners.get(item);
       return project?.item === item ? [project] : [];
@@ -593,6 +736,10 @@ export const registerTesting = (session: BloodSession): Disposable => {
       const location = await locate(failure, item);
       if (location) message.location = location;
       message.contextValue = actionsFor(failure).join(' ');
+      if (item) {
+        const known = failures.get(item) ?? new Map<string, TestFailure>();
+        failures.set(item, known.set(text, failure));
+      }
       return message;
     };
     const write = (text: string, item?: TestItem): void => {
@@ -621,8 +768,6 @@ export const registerTesting = (session: BloodSession): Disposable => {
     for (const { name, outcome, item, message } of settled) {
       if (!item) continue;
       totals[outcome._tag] += 1;
-      if (outcome._tag === 'Failed') failures.set(item, outcome.failure);
-      else failures.delete(item);
       write(outcome.output && `${name}\n${outcome.output}`, item);
       if (outcome._tag === 'Passed') run.passed(item);
       else if (outcome._tag === 'Skipped' || !message) run.skipped(item);
@@ -634,31 +779,33 @@ export const registerTesting = (session: BloodSession): Disposable => {
     );
   };
 
-  /** blood shortens long messages unless it shows all output. */
-  const completeMessages = async (
+  /** Runs the tests again for which another run can say more. */
+  const complete = async (
     { root }: Project,
-    report: TestReport,
+    first: TestReport,
+    mode: TestMode,
     signal: AbortSignal,
   ): Promise<TestReport> => {
-    const cut = [...report.outcomes].flatMap(([name, outcome]) =>
-      outcome._tag === 'Failed' && outcome.failure.isCut ? [name] : [],
-    );
-    const [command] = planTestCommands(cut, false, ['--show-output']);
-    if (!command) return report;
-    const full = readTestReport(
-      await session.run(root, command.args, { signal }),
-      command.names,
-    );
-    const failed = [...full.outcomes].filter(
-      ([, outcome]) => outcome._tag === 'Failed',
-    );
-    return { ...report, outcomes: new Map([...report.outcomes, ...failed]) };
+    let report = first;
+    for (const { reason, args: modeArgs, environment } of retriesAfter(mode)) {
+      const names = namesToRetry(report, reason);
+      for (const command of planTestCommands(names, false, modeArgs)) {
+        // oxlint-disable-next-line no-await-in-loop
+        const result = await session.run(root, command.args, {
+          signal,
+          environment,
+        });
+        const second = readTestReport(result, command.names);
+        report = mergeRetry(report, second, reason);
+      }
+    }
+    return report;
   };
 
   const runSelection = async (
     run: TestRun,
     selection: Selection,
-    { args: modeArgs, environment }: TestMode,
+    mode: TestMode,
     signal: AbortSignal,
   ): Promise<void> => {
     const { project, items, isWhole } = selection;
@@ -667,7 +814,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
     for (const { args, names } of planTestCommands(
       [...items.keys()],
       isWhole,
-      modeArgs,
+      mode.args,
     )) {
       for (const name of names) {
         const item = items.get(name);
@@ -677,16 +824,13 @@ export const registerTesting = (session: BloodSession): Disposable => {
       // oxlint-disable-next-line no-await-in-loop
       const result = await session.run(project.root, args, {
         signal,
-        environment,
+        environment: mode.environment,
       });
-      const report = readTestReport(result, names);
-      const complete =
-        modeArgs.length === 0
-          ? // oxlint-disable-next-line no-await-in-loop
-            await completeMessages(project, report, signal)
-          : report;
+      const first = readTestReport(result, names);
       // oxlint-disable-next-line no-await-in-loop
-      await publish(run, selection, complete);
+      const report = await complete(project, first, mode, signal);
+      // oxlint-disable-next-line no-await-in-loop
+      await publish(run, selection, report);
     }
   };
 
@@ -705,7 +849,8 @@ export const registerTesting = (session: BloodSession): Disposable => {
     const signal = AbortSignal.any([lifetime.signal, cancellation.signal]);
 
     try {
-      const selections = await select(request, mode);
+      const include = await prepare(run, request);
+      const selections = await select(include, request.exclude, mode);
       for (const { items } of selections) {
         for (const item of items.values()) run.enqueued(item);
       }
@@ -738,12 +883,11 @@ export const registerTesting = (session: BloodSession): Disposable => {
 
   /** Runs one test with other arguments and shows the result as usual. */
   const runAgain = async (
+    project: Project,
     item: TestItem,
     label: string,
     args: readonly string[],
   ): Promise<void> => {
-    const project = item.parent && owners.get(item.parent);
-    if (!project) return;
     const request = new TestRunRequest([item]);
     const run = controller.createTestRun(request, label);
     const cancellation = new AbortController();
@@ -753,6 +897,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
     const signal = AbortSignal.any([lifetime.signal, cancellation.signal]);
     try {
       run.started(item);
+      warnAboutUnsaved(run, project, await saveSources(project));
       const result = await session.run(
         project.root,
         ['test', '--json', ...args],
@@ -776,10 +921,12 @@ export const registerTesting = (session: BloodSession): Disposable => {
     }
   };
 
-  const updateSnapshot = async (item: TestItem): Promise<void> => {
-    const project = item.parent && owners.get(item.parent);
-    if (!project || !item.uri) return;
-    if (unsavedText(item.uri.fsPath) !== undefined) {
+  const updateSnapshot = async (
+    project: Project,
+    item: TestItem,
+  ): Promise<void> => {
+    await saveSources(project);
+    if (item.uri && unsavedText(item.uri.fsPath) !== undefined) {
       void window.showWarningMessage(
         'Save the file first: blood writes the new text into it.',
       );
@@ -798,34 +945,67 @@ export const registerTesting = (session: BloodSession): Disposable => {
     await runTests(new TestRunRequest([item]), undefined, PLAIN_RUN);
   };
 
-  /** VS Code passes the test and the message that a menu was opened on. */
+  /**
+   * VS Code passes the test and the message that a menu was opened on. The
+   * message can be older than this extension host, and then only its text
+   * tells which case failed.
+   */
   const registerAction = (
     name: string,
-    act: (item: TestItem, failure: TestFailure) => Promise<void> | undefined,
+    act: (
+      project: Project,
+      item: TestItem,
+      failure: TestFailure,
+    ) => Promise<void> | undefined,
   ): Disposable =>
     commands.registerCommand(
       `bloodTools.test.${name}`,
-      async ({ test: item }: { readonly test?: TestItem } = {}) => {
-        const failure = item && failures.get(item);
-        if (item && failure) await act(item, failure);
+      async ({
+        test: item,
+        message,
+      }: {
+        readonly test?: TestItem;
+        readonly message?: TestMessage;
+      } = {}) => {
+        if (!item || !message) return;
+        const text =
+          typeof message.message === 'string'
+            ? message.message
+            : message.message.value;
+        const failure = failures.get(item)?.get(text) ?? {
+          message: text,
+          replay: readReplay(text),
+        };
+        const project = item.parent && owners.get(item.parent);
+        const action = project && act(project, item, failure);
+        if (action) await action;
+        else {
+          void window.showWarningMessage(
+            `Run "${item.label}" again first: this result is from an earlier session or the test has changed.`,
+          );
+        }
       },
     );
   const actions = Disposable.from(
     registerAction(
       'replay',
-      (item, { replay }) =>
-        replay && runAgain(item, 'Replay', ['--replay', replay.token]),
+      (project, item, { replay }) =>
+        replay &&
+        runAgain(project, item, 'Replay', replayArgs(replay, replay.token)),
     ),
-    registerAction('replaySmallest', (item, { replay }) =>
+    registerAction('replaySmallest', (project, item, { replay }) =>
       replay?.smallest === undefined
         ? undefined
-        : runAgain(item, 'Replay Smallest Input', [
-            '--replay',
-            replay.smallest,
-          ]),
+        : runAgain(
+            project,
+            item,
+            'Replay Smallest Input',
+            replayArgs(replay, replay.smallest),
+          ),
     ),
-    registerAction('trace', (item, { replay }) =>
+    registerAction('trace', (project, item, { replay }) =>
       runAgain(
+        project,
         item,
         'Trace',
         replay
@@ -835,8 +1015,8 @@ export const registerTesting = (session: BloodSession): Disposable => {
     ),
     registerAction(
       'copyReplay',
-      async (_, { replay }) =>
-        replay && env.clipboard.writeText(replay.command),
+      (_project, _item, { replay }) =>
+        replay && Promise.resolve(env.clipboard.writeText(replay.command)),
     ),
     registerAction('updateSnapshot', updateSnapshot),
   );
