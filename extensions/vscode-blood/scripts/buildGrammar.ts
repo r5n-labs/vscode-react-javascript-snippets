@@ -205,6 +205,12 @@ const TYPE_ARGUMENTS = '(<(?:[\\w\\s.,:;|?$#()\\[\\]]|->|=>|\\g<2>)+>)';
 
 const FUNCTION_NAME = '\\b([a-z_][A-Za-z0-9_]*)';
 
+const GENERIC_CALL: Rule = {
+  comment: 'Type arguments touch the name, so `a < b` stays a comparison.',
+  match: `${FUNCTION_NAME}(?=\\s*\\(|(?:::)?${TYPE_ARGUMENTS}\\()`,
+  captures: { '1': { name: 'entity.name.function.blood' } },
+};
+
 const TYPE_NAME: Rule = {
   match: '\\b[A-Z][A-Za-z0-9_]*\\b',
   name: 'entity.name.type.blood',
@@ -260,13 +266,28 @@ const CORRECTIONS: readonly Correction[] = [
           match: `${FUNCTION_NAME}(?=\\s*\\()`,
           captures: { '1': { name: 'entity.name.function.blood' } },
         },
-        {
-          comment:
-            'Type arguments touch the name, so `a < b` stays a comparison.',
-          match: `${FUNCTION_NAME}(?=\\s*\\(|(?:::)?${TYPE_ARGUMENTS}\\()`,
-          captures: { '1': { name: 'entity.name.function.blood' } },
-        },
+        GENERIC_CALL,
       ),
+    },
+  },
+  {
+    name: 'calls with a trailing closure name a function',
+    edits: {
+      'function-call': replaceRule(GENERIC_CALL, {
+        patterns: [
+          GENERIC_CALL,
+          {
+            match: `(?<=\\.)${FUNCTION_NAME}(?=${TYPE_ARGUMENTS}?\\s*\\{[^{}"]*=>)`,
+            captures: { '1': { name: 'entity.name.function.blood' } },
+          },
+        ],
+      }),
+      'head-member': addRule({
+        comment:
+          'In `match shape.kind { k => ...` the brace opens the arms. A closure in a head needs parentheses.',
+        match: '(?<=\\.)[a-z_][A-Za-z0-9_]*(?=\\s*\\{)',
+      }),
+      'condition-head': includeBefore('#common-trailing', '#head-member'),
     },
   },
   {

@@ -41,5 +41,18 @@ fn generic(a: u64, b: u64, c: u64) -> bool {
 //              ^ !entity.name.function
     let table: buf<u8> = std.buf.new<u8>()
 //             ^^^ support.type !entity.name.function
+    let long = seen.filter { x => x > 1 }.map { (x, y) => x + y }
+//                  ^^^^^^ entity.name.function
+//                                        ^^^ entity.name.function
+    seen.sum_by<u64> { mut x: Pair =>
+//       ^^^^^^ entity.name.function
+        x.left
+    }
+    if (seen.any { x => x > 1 }) { return less }
+//           ^^^ entity.name.function
+    match shape.side { side => side > 1 }
+//              ^^^^ !entity.name.function
+    let shape = Shape { side: shape.side }
+//                                  ^^^^ !entity.name.function
     less == both
 }

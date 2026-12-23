@@ -1,4 +1,4 @@
-// Blood 0.0.19 refuses this file: the first two words are reserved, and only a
+// Blood refuses this file: the first two words are reserved, and only a
 // service header takes `default`.
 namespace fixture.refused
 

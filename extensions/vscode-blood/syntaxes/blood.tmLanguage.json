@@ -349,6 +349,9 @@
           "include": "#keyword-control"
         },
         {
+          "include": "#head-member"
+        },
+        {
           "include": "#common-trailing"
         }
       ]
@@ -424,13 +427,25 @@
       "name": "support.type.primitive.blood"
     },
     "function-call": {
-      "comment": "Type arguments touch the name, so `a < b` stays a comparison.",
-      "match": "\\b([a-z_][A-Za-z0-9_]*)(?=\\s*\\(|(?:::)?(<(?:[\\w\\s.,:;|?$#()\\[\\]]|->|=>|\\g<2>)+>)\\()",
-      "captures": {
-        "1": {
-          "name": "entity.name.function.blood"
+      "patterns": [
+        {
+          "comment": "Type arguments touch the name, so `a < b` stays a comparison.",
+          "match": "\\b([a-z_][A-Za-z0-9_]*)(?=\\s*\\(|(?:::)?(<(?:[\\w\\s.,:;|?$#()\\[\\]]|->|=>|\\g<2>)+>)\\()",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.blood"
+            }
+          }
+        },
+        {
+          "match": "(?<=\\.)\\b([a-z_][A-Za-z0-9_]*)(?=(<(?:[\\w\\s.,:;|?$#()\\[\\]]|->|=>|\\g<2>)+>)?\\s*\\{[^{}\"]*=>)",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.blood"
+            }
+          }
         }
-      }
+      ]
     },
     "variant-member": {
       "match": "(\\.)([A-Z][A-Za-z0-9_]*)",
@@ -498,6 +513,10 @@
           "name": "entity.name.function.blood"
         }
       }
+    },
+    "head-member": {
+      "comment": "In `match shape.kind { k => ...` the brace opens the arms. A closure in a head needs parentheses.",
+      "match": "(?<=\\.)[a-z_][A-Za-z0-9_]*(?=\\s*\\{)"
     },
     "punctuation": {
       "comment": "Upstream leaves these to the colour of plain text.",
