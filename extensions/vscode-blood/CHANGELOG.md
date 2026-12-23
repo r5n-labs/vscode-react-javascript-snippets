@@ -4,28 +4,38 @@ All notable changes to Blood Lang Tools are listed here. The format follows [Kee
 
 ## [0.2.0] - 2026-12-23
 
-Everything here uses the Blood compiler that you have installed, version 0.0.19 or newer.
+This version needs Blood 0.0.20 or newer. With an older version, highlighting and snippets still work.
 
 ### Added
 
-- Types of local variables on hover, and inlay hints for types that the code does not name.
+- Types of local variables on hover, and inlay hints for types that the code does not name. They keep working while other code is unfinished.
 - Go to definition for fields, enum variants and the standard library, which opens as read-only files.
-- Completion of members, enum variants and names, signature help, and find references.
+- Completion of members, enum variants, names and keywords, signature help, and find references.
 - Quick fixes for common compiler errors and lint findings, "fix all" for lint findings, and an action that turns off a lint rule in `blood-lint.json`.
-- Errors of closed files, of `package.blood` and of `blood-lint.json` after you save a file.
+- Errors and lint findings of closed files, of `package.blood`, of `package.lock` and of `blood-lint.json`. They appear when you open a project and follow changes on disk.
 - Test profiles for more seeds, fuzzing, optimised builds, guard pages and sanitizers.
 - Commands on a failed test that replay it, find its smallest failing input, trace it, copy the replay command or accept new expected text.
 - Settings for types, inlay hints, the number of seeds and the time for fuzzing.
+- An installation or update of Blood is noticed without a restart, and a missing Blood is shown in the language status.
+- A message and a fix for projects that pin a Blood version older than 0.0.20.
 
 ### Changed
 
 - Errors and lint findings underline the code they are about instead of a whole block, and their text no longer repeats the error code.
 - Unused code and code that never runs is faded.
 - Lint findings stay while the project has an error.
+- The language server gets only the newest text, so errors do not fall behind while you type.
+- A test run saves your open Blood files first and finds new and renamed tests.
+- Lint works while a test runs, and changing a setting no longer stops a test that has nothing to do with it.
+- Blood tasks with a problem matcher run with `--format=compact`. Set your own `--format` in `args` to change that.
+- The `prop` snippet writes a test that the Fuzz profile can run.
 
 ### Fixed
 
-- The problem matcher of tasks now reads errors about a whole definition.
+- The problem matchers of tasks read errors about a whole definition and tests that do not compile.
+- A `blood` on `PATH` that does not work no longer hides a working one.
+- Moving or deleting a source folder with a dot in its name updates the errors at once.
+- Enter inside a closure or after a match arm indents the next line, calls with a trailing closure have the colour of a function, and `// region` can be folded while the language server runs.
 
 ## [0.1.2] - 2026-12-23
 
