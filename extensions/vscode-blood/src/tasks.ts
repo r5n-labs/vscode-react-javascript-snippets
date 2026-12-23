@@ -179,6 +179,22 @@ const matchersFor = (
     : [`$blood${suffix}`];
 };
 
+/**
+ * The matchers read one line for each problem. blood may lay errors out
+ * differently in a terminal, unless it is asked for the compact format.
+ */
+const matchedArguments = (
+  args: readonly string[],
+  matchers: readonly string[],
+): readonly string[] => {
+  const end = args.indexOf('--');
+  const own = end < 0 ? args : args.slice(0, end);
+  const isChosen = own.some((arg) => /^--(?:format(?:=.*)?|json)$/.test(arg));
+  return matchers.length === 0 || isChosen
+    ? args
+    : ['--format=compact', ...args];
+};
+
 const createTask = (
   { binary }: BloodSession,
   definition: TaskDefinition,
@@ -197,9 +213,11 @@ const createTask = (
     // BLOOD_TOOLCHAIN_AUTO=0. The user started it, the terminal shows a
     // download and can stop it, and a pinned project then builds with the same
     // compiler as in the user's own terminal.
-    new ProcessExecution(binary.path, [request.command, ...request.args], {
-      cwd,
-    }),
+    new ProcessExecution(
+      binary.path,
+      [request.command, ...matchedArguments(request.args, matchers)],
+      { cwd },
+    ),
     matchers,
   );
 
