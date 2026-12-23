@@ -9,6 +9,7 @@ import { findProjectRoot } from './roots';
 export type RunOptions = {
   readonly signal?: AbortSignal | undefined;
   readonly timeoutMs?: number | undefined;
+  readonly environment?: Readonly<Record<string, string>> | undefined;
 };
 
 /** What every feature needs to work with one blood installation. */

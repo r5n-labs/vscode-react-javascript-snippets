@@ -137,17 +137,25 @@ describe('readTestReport', () => {
   test('shows the label of a helper and not the line inside std', () => {
     const outcome = outcomeOf('failures.json', 'shop.uses the helper');
 
-    expect('failure' in outcome && outcome.failure).toEqual({
+    expect('failure' in outcome && outcome.failure).toMatchObject({
       message: 'cart total',
     });
+    expect('failure' in outcome && outcome.failure.location).toBeUndefined();
   });
 
   test('tells how to replay a generated case', () => {
     expect(outcomeOf('generated.json', 'sums stay small')).toMatchObject({
       _tag: 'Failed',
       failure: {
-        message:
-          "assert failed: 535 >= 5\n\nReplay: blood test --replay 'bt1_15_sums stay small_0_535' --engine vm",
+        message: 'assert failed: 535 >= 5',
+        replay: {
+          token: 'bt1_15_sums stay small_0_535',
+          smallest: 'bt1_15_sums stay small_0_5',
+          command:
+            "blood test --replay 'bt1_15_sums stay small_0_535' --engine vm",
+        },
+        // The virtual machine reports no position.
+        unplaced: '535 >= 5',
       },
     });
   });

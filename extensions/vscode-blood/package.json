@@ -95,8 +95,89 @@
         "command": "bloodTools.showOutput",
         "title": "Show Output",
         "category": "Blood Lang Tools"
+      },
+      {
+        "command": "bloodTools.test.replay",
+        "title": "Replay This Case",
+        "category": "Blood",
+        "icon": "$(debug-rerun)"
+      },
+      {
+        "command": "bloodTools.test.replaySmallest",
+        "title": "Replay Smallest Failing Input",
+        "category": "Blood",
+        "icon": "$(debug-step-into)"
+      },
+      {
+        "command": "bloodTools.test.trace",
+        "title": "Trace This Failure",
+        "category": "Blood",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "bloodTools.test.copyReplay",
+        "title": "Copy Replay Command",
+        "category": "Blood",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "bloodTools.test.updateSnapshot",
+        "title": "Update Expected Text",
+        "category": "Blood",
+        "icon": "$(check)"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "bloodTools.test.replay",
+          "when": "false"
+        },
+        {
+          "command": "bloodTools.test.replaySmallest",
+          "when": "false"
+        },
+        {
+          "command": "bloodTools.test.trace",
+          "when": "false"
+        },
+        {
+          "command": "bloodTools.test.copyReplay",
+          "when": "false"
+        },
+        {
+          "command": "bloodTools.test.updateSnapshot",
+          "when": "false"
+        }
+      ],
+      "testing/message/context": [
+        {
+          "command": "bloodTools.test.replay",
+          "when": "testMessage =~ /^bloodTools .*\\breplay\\b/",
+          "group": "inline@1"
+        },
+        {
+          "command": "bloodTools.test.replaySmallest",
+          "when": "testMessage =~ /^bloodTools .*\\bsmallest\\b/",
+          "group": "1_blood@2"
+        },
+        {
+          "command": "bloodTools.test.trace",
+          "when": "testMessage =~ /^bloodTools .*\\btrace\\b/",
+          "group": "1_blood@3"
+        },
+        {
+          "command": "bloodTools.test.copyReplay",
+          "when": "testMessage =~ /^bloodTools .*\\breplay\\b/",
+          "group": "1_blood@4"
+        },
+        {
+          "command": "bloodTools.test.updateSnapshot",
+          "when": "testMessage =~ /^bloodTools .*\\bsnapshot\\b/",
+          "group": "inline@5"
+        }
+      ]
+    },
     "configuration": {
       "title": "Blood Lang Tools",
       "properties": {

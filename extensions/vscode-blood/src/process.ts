@@ -15,6 +15,8 @@ export type ProcessOptions = {
   readonly cwd: string;
   readonly signal?: AbortSignal | undefined;
   readonly timeoutMs?: number | undefined;
+  /** Added to the environment of the editor. */
+  readonly environment?: Readonly<Record<string, string>> | undefined;
 };
 
 /**
@@ -33,11 +35,12 @@ const startProcess = (
   command: string,
   args: readonly string[],
   cwd: string,
+  environment: ProcessOptions['environment'],
 ) => {
   try {
     return spawn(command, args, {
       cwd,
-      env: bloodEnvironment(),
+      env: { ...bloodEnvironment(), ...environment },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       // Test runs start their own children. A process group lets a cancelled
@@ -53,12 +56,12 @@ const startProcess = (
 export const runProcess = (
   command: string,
   args: readonly string[],
-  { cwd, signal, timeoutMs }: ProcessOptions,
+  { cwd, signal, timeoutMs, environment }: ProcessOptions,
 ): Promise<ProcessResult> => {
   if (signal?.aborted) return Promise.resolve({ _tag: 'Cancelled' });
 
   return new Promise((resolve) => {
-    const child = startProcess(command, args, cwd);
+    const child = startProcess(command, args, cwd, environment);
     if (child instanceof Error) {
       resolve({ _tag: 'SpawnFailed', message: child.message });
       return;

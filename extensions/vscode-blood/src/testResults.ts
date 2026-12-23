@@ -9,6 +9,7 @@ import {
   scanDeclarations,
   type Declaration,
 } from './scan';
+import { describeTrace, type Replay, type TraceEvent } from './testReplay';
 
 export type ListedTest = {
   /** The full name, such as `app.math.adds`. It is unique in a project. */
@@ -37,6 +38,16 @@ export type TestFailure = {
   readonly comparison?:
     | { readonly actual: string; readonly expected: string }
     | undefined;
+  /** A generated case that can run again. */
+  readonly replay?: Replay | undefined;
+  /** The printed values of a failed assertion in the test without a place. */
+  readonly unplaced?: string | undefined;
+  /** Whether blood can write the received text into the source. */
+  readonly isSnapshot?: boolean | undefined;
+  /** Whether blood shortened the message. */
+  readonly isCut?: boolean | undefined;
+  /** Whether the virtual machine can run the test, which a trace needs. */
+  readonly isTraceable?: boolean | undefined;
 };
 
 export type TestOutcome = {
@@ -207,8 +218,10 @@ export const isProjectSource = (relativePath: string): boolean =>
 export const planTestCommands = (
   names: readonly string[],
   isWholeProject: boolean,
+  modeArgs: readonly string[] = [],
 ): readonly TestCommand[] => {
-  if (isWholeProject) return [{ args: ['test', '--json'], names }];
+  const start = ['test', '--json', ...modeArgs];
+  if (isWholeProject) return [{ args: start, names }];
 
   const batches: string[][] = [];
   let size = Number.POSITIVE_INFINITY;
@@ -223,7 +236,7 @@ export const planTestCommands = (
     size += cost;
   }
   return batches.map((batch) => ({
-    args: ['test', '--json', '--exact', ...batch.map((name) => `-k=${name}`)],
+    args: [...start, '--exact', ...batch.map((name) => `-k=${name}`)],
     names: batch,
   }));
 };
@@ -272,10 +285,26 @@ const describeAssert = (values: string): TestFailure =>
         comparison: readComparison(values),
       };
 
+const unescapeText = (text: string): string =>
+  text.replaceAll(/\\([nt"\\])/g, (_, character: string) =>
+    character === 'n' ? '\n' : character === 't' ? '\t' : character,
+  );
+
+/** `std.test.fail_msg("text")` prints `"text" != ""`. */
+const describeLabel = (values: string): TestFailure => {
+  const cut = /^"([\s\S]*)"… \(len \d+\) != ""/.exec(values);
+  return cut
+    ? { message: `${unescapeText(cut[1] ?? '')}…`, isCut: true }
+    : { message: values.replace(/^"([\s\S]*)" != ""$/, '$1') };
+};
+
 /** Reads the text blood reports for a failed test. */
 const describeFailure = (detail: string): TestFailure => {
   const vmValues = /^assertion_failed(?:: ([\s\S]*))?$/.exec(detail.trimEnd());
-  if (vmValues) return describeAssert(vmValues[1] ?? '');
+  if (vmValues) {
+    const values = vmValues[1] ?? '';
+    return { ...describeAssert(values), unplaced: values };
+  }
 
   // The output of the test comes first, so only the last report counts.
   const start = Math.max(
@@ -294,11 +323,24 @@ const describeFailure = (detail: string): TestFailure => {
     const values = report.slice(headline.length + 1);
     // The position inside an assertion helper says nothing about the test.
     if (definition.startsWith('std.test.fail_')) {
-      return { message: values.replace(/^"([\s\S]*)" != ""$/, '$1') };
+      return describeLabel(values);
     }
-    return definition.startsWith('std.test.')
-      ? describeAssert(values)
-      : { ...describeAssert(values), location: toLocation(file, line) };
+    if (!definition.startsWith('std.test.')) {
+      return { ...describeAssert(values), location: toLocation(file, line) };
+    }
+    const snapshot = /^"expect: ([\s\S]*)" != "expect: ([\s\S]*)"$/.exec(
+      values,
+    );
+    return snapshot
+      ? {
+          message: 'The text differs from the expected one.',
+          comparison: {
+            actual: unescapeText(snapshot[1] ?? ''),
+            expected: unescapeText(snapshot[2] ?? ''),
+          },
+          isSnapshot: true,
+        }
+      : describeAssert(values);
   }
 
   const trap = /^blood trap: .+ at (\S.*?\.blood):(\d+)/.exec(headline);
@@ -327,7 +369,10 @@ const errored = (failure: TestFailure, output = ''): TestOutcome => ({
   output,
 });
 
-const readObservation = (observation: JsonRecord): TestOutcome => {
+const readObservation = (
+  observation: JsonRecord,
+  choice: JsonRecord,
+): TestOutcome => {
   const detail = textOf(observation, 'detail');
   const rerun = textOf(observation, 'rerun');
   // `detail` already repeats what a failed test wrote.
@@ -346,17 +391,36 @@ const readObservation = (observation: JsonRecord): TestOutcome => {
     case 'Complete':
       return { _tag: 'Passed', output };
     case 'Failed': {
-      const failure = describeFailure(detail);
-      const isGenerated =
-        typeof observation['seed'] === 'number' ||
-        textOf(observation, 'original') !== '';
+      // With `--show-output` the whole report is here, else a short one.
+      const stderr = textOf(observation, 'stderr');
+      const { unplaced, ...failure } = describeFailure(
+        stderr.includes('blood failure: ') ? stderr : detail,
+      );
+      const token = textOf(observation, 'original');
+      const [frame] = recordsOf(observation, 'frames');
+      const isInTest =
+        frame !== undefined &&
+        textOf(frame, 'symbol').endsWith(`:${textOf(choice, 'name')}`);
       return {
         _tag: 'Failed',
         output,
-        failure:
-          isGenerated && rerun !== ''
-            ? { ...failure, message: `${failure.message}\n\nReplay: ${rerun}` }
-            : failure,
+        failure: {
+          ...failure,
+          ...(isInTest && unplaced !== undefined ? { unplaced } : {}),
+          ...(token === ''
+            ? {}
+            : {
+                replay: {
+                  token,
+                  smallest: textOf(observation, 'reduced') || undefined,
+                  command: rerun,
+                },
+              }),
+          ...(textOf(observation, 'engine') === 'vm' ||
+          textOf(choice, 'tier') === 'Pure'
+            ? { isTraceable: true }
+            : {}),
+        },
       };
     }
     case 'Timeout':
@@ -367,6 +431,14 @@ const readObservation = (observation: JsonRecord): TestOutcome => {
         output,
         failure: {
           message: `The test process crashed (${detail.trim().replace(/:$/, '')}).`,
+        },
+      };
+    case 'Drift':
+      return {
+        _tag: 'Errored',
+        output,
+        failure: {
+          message: `The saved input no longer fits this test, because the test has changed (${detail}).`,
         },
       };
     default:
@@ -419,7 +491,10 @@ export const readTestReport = (
   for (const choice of choices) {
     const observation = choice['observation'];
     if (isRecord(observation)) {
-      reported.set(textOf(choice, 'name'), readObservation(observation));
+      reported.set(
+        textOf(choice, 'name'),
+        readObservation(observation, choice),
+      );
     }
   }
   for (const exclusion of recordsOf(answer, 'exclusions')) {
@@ -441,7 +516,8 @@ export const readTestReport = (
     }
     // A refusal also overrules a pass, for example after an incomplete run.
     const known = reported.get(name)?._tag;
-    if (known !== 'Failed' && known !== 'Errored') {
+    // A skipped test is refused too when nothing else was asked for.
+    if (known === undefined || known === 'Passed') {
       reported.set(name, errored(failure, failure.message));
     }
   }
@@ -458,6 +534,35 @@ export const readTestReport = (
     ),
     problems,
   };
+};
+
+/** The calls of a `blood test --trace --json` run. */
+export const readTrace = (result: ProcessResult): string | undefined => {
+  const answer =
+    result._tag === 'Exited' ? parseJson(result.stdout) : undefined;
+  if (!isRecord(answer)) return undefined;
+  const observation = recordsOf(answer, 'choices')[0]?.['observation'];
+  if (!isRecord(observation)) return undefined;
+  const history = recordsOf(observation, 'history').map(
+    (event): TraceEvent => ({
+      kind: event['kind'],
+      symbol: textOf(event, 'symbol'),
+    }),
+  );
+  const count = observation['events'];
+  return history.length === 0
+    ? undefined
+    : describeTrace(history, typeof count === 'number' ? count : 0);
+};
+
+/** What `blood test --update` says about the snapshots it could not write. */
+export const readSnapshotNotes = (result: ProcessResult): string[] => {
+  const answer =
+    result._tag === 'Exited' ? parseJson(result.stdout) : undefined;
+  const notes = isRecord(answer) ? answer['expect_notes'] : undefined;
+  return Array.isArray(notes)
+    ? notes.filter((note) => typeof note === 'string')
+    : [describeProcess(result)];
 };
 
 /** blood counts columns in Unicode scalars, VS Code in UTF-16 units. */

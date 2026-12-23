@@ -3,22 +3,27 @@ import { basename, join, relative, resolve, sep } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import {
+  commands,
   Disposable,
+  env,
   Location,
   Position,
   Range,
   TestMessage,
   TestRunProfileKind,
+  TestRunRequest,
   tests,
+  TestTag,
   Uri,
+  window,
   workspace,
   type CancellationToken,
   type TestItem,
   type TestRun,
-  type TestRunRequest,
   type TextDocument,
 } from 'vscode';
 
+import { readSettings } from './config';
 import type { BloodSession } from './session';
 import { isOwnSource, listBloodFiles } from './sources';
 import {
@@ -27,7 +32,9 @@ import {
   locateTests,
   planTestCommands,
   readTestListing,
+  readSnapshotNotes,
   readTestReport,
+  readTrace,
   testSignature,
   toTerminalText,
   toUtf16Column,
@@ -35,6 +42,15 @@ import {
   type TestFailure,
   type TestReport,
 } from './testResults';
+import {
+  describeReplay,
+  findAssertLine,
+  PLAIN_RUN,
+  readTestInputs,
+  testModes,
+  type TestInputs,
+  type TestMode,
+} from './testReplay';
 
 const MANIFESTS = new Set(['package.blood', 'workspace.blood']);
 const LISTING_TIMEOUT_MS = 300_000;
@@ -139,8 +155,31 @@ const coalesce = (action: () => Promise<void>): Coalesced => {
   };
 };
 
+/** The parameters of each test at the last look at its file. */
+const inputsOf = new WeakMap<TestItem, TestInputs>();
+
+const MODE_TAGS = {
+  isSeeded: new TestTag('seeded'),
+  hasInputs: new TestTag('inputs'),
+} as const;
+
+const updateTags = (item: TestItem, inputs: TestInputs): void => {
+  const { isSeeded, hasInputs, tags } = inputs;
+  inputsOf.set(item, inputs);
+  const next = [
+    ...(isSeeded ? [MODE_TAGS.isSeeded] : []),
+    ...(hasInputs ? [MODE_TAGS.hasInputs] : []),
+    ...tags.map((tag) => new TestTag(tag)),
+  ];
+  const isSame =
+    next.length === item.tags.length &&
+    next.every(({ id }, index) => item.tags[index]?.id === id);
+  if (!isSame) item.tags = next;
+};
+
 const updatePositions = (file: TestItem, text: string): void => {
   const names = [...file.children].map(([name]) => name);
+  const lines = text.split(/\r?\n/);
   for (const [name, declaration] of locateTests(text, names)) {
     const item = file.children.get(name);
     if (!item) continue;
@@ -149,8 +188,22 @@ const updatePositions = (file: TestItem, text: string): void => {
     // VS Code runs the last test that starts before the cursor, so the range
     // has to include the start of the line.
     item.range = new Range(line, 0, line, endColumn);
+    updateTags(item, readTestInputs(lines, declaration));
   }
 };
+
+/** The menu entries that make sense for a failure. */
+const actionsFor = ({
+  replay,
+  isTraceable,
+  isSnapshot,
+}: TestFailure): string[] => [
+  'bloodTools',
+  ...(replay ? ['replay'] : []),
+  ...(replay?.smallest === undefined ? [] : ['smallest']),
+  ...(isTraceable ? ['trace'] : []),
+  ...(isSnapshot ? ['snapshot'] : []),
+];
 
 /**
  * Shows the tests of every Blood project in the Test Explorer. The tree is
@@ -164,6 +217,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
   /** The project of each project and file item. A test asks its parent. */
   const owners = new WeakMap<TestItem, Project>();
   const timers = new Map<string, NodeJS.Timeout>();
+  const failures = new WeakMap<TestItem, TestFailure>();
   let isFlat = true;
 
   const background = (task: Promise<void>): void => {
@@ -429,7 +483,10 @@ export const registerTesting = (session: BloodSession): Disposable => {
     }
   };
 
-  const select = async (request: TestRunRequest): Promise<Selection[]> => {
+  const select = async (
+    request: TestRunRequest,
+    { needs }: TestMode,
+  ): Promise<Selection[]> => {
     if (projects.size === 0) await findProjects.join();
     const included =
       request.include ?? [...projects.values()].map(({ item }) => item);
@@ -455,6 +512,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
         for (const [, child] of item.children) visit(child, project);
         return;
       }
+      if (needs && !inputsOf.get(item)?.[needs]) return;
       selected.get(project)?.set(item.id, item);
     };
     for (const item of included) {
@@ -481,20 +539,36 @@ export const registerTesting = (session: BloodSession): Disposable => {
     { outcomes, problems }: TestReport,
   ): Promise<void> => {
     const sources = new Map<string, Promise<string | undefined>>();
+    const readOnce = (path: string): Promise<string | undefined> => {
+      const source = sources.get(path) ?? readText(path);
+      sources.set(path, source);
+      return source;
+    };
     const locate = async (
-      { location }: TestFailure,
+      { location, unplaced }: TestFailure,
       item: TestItem | undefined,
     ): Promise<Location | undefined> => {
       const fallback =
         item?.uri && item.range
           ? new Location(item.uri, item.range)
           : undefined;
-      if (!location) return fallback;
+      if (!location) {
+        if (unplaced === undefined || !item?.uri || !item.range) {
+          return fallback;
+        }
+        const source = await readOnce(item.uri.fsPath);
+        const line =
+          source === undefined
+            ? undefined
+            : findAssertLine(source, item.range.start.line, unplaced);
+        const column = source?.split('\n')[line ?? -1]?.search(/\S/) ?? 0;
+        return line === undefined
+          ? fallback
+          : new Location(item.uri, new Position(line, column));
+      }
 
       const path = resolve(project.root, location.file);
-      const source = sources.get(path) ?? readText(path);
-      sources.set(path, source);
-      const text = await source;
+      const text = await readOnce(path);
       // A failure inside `std` names a file that is not on this computer.
       if (text === undefined) return fallback;
       const line = text.split('\n')[location.line] ?? '';
@@ -508,12 +582,17 @@ export const registerTesting = (session: BloodSession): Disposable => {
       failure: TestFailure,
       item: TestItem | undefined,
     ): Promise<TestMessage> => {
-      const { message: text, comparison } = failure;
+      const { comparison, replay } = failure;
+      const parameters = (item && inputsOf.get(item)?.parameters) ?? [];
+      const text = replay
+        ? `${failure.message}\n\n${describeReplay(replay, parameters)}`
+        : failure.message;
       const message = comparison
         ? TestMessage.diff(text, comparison.expected, comparison.actual)
         : new TestMessage(text);
       const location = await locate(failure, item);
       if (location) message.location = location;
+      message.contextValue = actionsFor(failure).join(' ');
       return message;
     };
     const write = (text: string, item?: TestItem): void => {
@@ -542,6 +621,8 @@ export const registerTesting = (session: BloodSession): Disposable => {
     for (const { name, outcome, item, message } of settled) {
       if (!item) continue;
       totals[outcome._tag] += 1;
+      if (outcome._tag === 'Failed') failures.set(item, outcome.failure);
+      else failures.delete(item);
       write(outcome.output && `${name}\n${outcome.output}`, item);
       if (outcome._tag === 'Passed') run.passed(item);
       else if (outcome._tag === 'Skipped' || !message) run.skipped(item);
@@ -553,9 +634,31 @@ export const registerTesting = (session: BloodSession): Disposable => {
     );
   };
 
+  /** blood shortens long messages unless it shows all output. */
+  const completeMessages = async (
+    { root }: Project,
+    report: TestReport,
+    signal: AbortSignal,
+  ): Promise<TestReport> => {
+    const cut = [...report.outcomes].flatMap(([name, outcome]) =>
+      outcome._tag === 'Failed' && outcome.failure.isCut ? [name] : [],
+    );
+    const [command] = planTestCommands(cut, false, ['--show-output']);
+    if (!command) return report;
+    const full = readTestReport(
+      await session.run(root, command.args, { signal }),
+      command.names,
+    );
+    const failed = [...full.outcomes].filter(
+      ([, outcome]) => outcome._tag === 'Failed',
+    );
+    return { ...report, outcomes: new Map([...report.outcomes, ...failed]) };
+  };
+
   const runSelection = async (
     run: TestRun,
     selection: Selection,
+    { args: modeArgs, environment }: TestMode,
     signal: AbortSignal,
   ): Promise<void> => {
     const { project, items, isWhole } = selection;
@@ -564,6 +667,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
     for (const { args, names } of planTestCommands(
       [...items.keys()],
       isWhole,
+      modeArgs,
     )) {
       for (const name of names) {
         const item = items.get(name);
@@ -571,34 +675,44 @@ export const registerTesting = (session: BloodSession): Disposable => {
       }
       // One command at a time: they share the store of the project.
       // oxlint-disable-next-line no-await-in-loop
-      const result = await session.run(project.root, args, { signal });
+      const result = await session.run(project.root, args, {
+        signal,
+        environment,
+      });
+      const report = readTestReport(result, names);
+      const complete =
+        modeArgs.length === 0
+          ? // oxlint-disable-next-line no-await-in-loop
+            await completeMessages(project, report, signal)
+          : report;
       // oxlint-disable-next-line no-await-in-loop
-      await publish(run, selection, readTestReport(result, names));
+      await publish(run, selection, complete);
     }
   };
 
   const runTests = async (
     request: TestRunRequest,
-    token: CancellationToken,
+    token: CancellationToken | undefined,
+    mode: TestMode,
   ): Promise<void> => {
     const run = controller.createTestRun(request);
     const cancellation = new AbortController();
     const cancel = (): void => cancellation.abort();
-    const listeners = [token, run.token].map((source) =>
-      source.onCancellationRequested(cancel),
+    const listeners = [token, run.token].flatMap((source) =>
+      source ? [source.onCancellationRequested(cancel)] : [],
     );
-    if (token.isCancellationRequested) cancel();
+    if (token?.isCancellationRequested) cancel();
     const signal = AbortSignal.any([lifetime.signal, cancellation.signal]);
 
     try {
-      const selections = await select(request);
+      const selections = await select(request, mode);
       for (const { items } of selections) {
         for (const item of items.values()) run.enqueued(item);
       }
       for (const selection of selections) {
         // blood already uses every core for one project.
         // oxlint-disable-next-line no-await-in-loop
-        await runSelection(run, selection, signal);
+        await runSelection(run, selection, mode, signal);
       }
     } finally {
       for (const listener of listeners) listener.dispose();
@@ -606,7 +720,127 @@ export const registerTesting = (session: BloodSession): Disposable => {
     }
   };
 
-  controller.createRunProfile('Run', TestRunProfileKind.Run, runTests, true);
+  for (const { label, needs } of testModes(readSettings())) {
+    controller.createRunProfile(
+      label,
+      TestRunProfileKind.Run,
+      (request, token) => {
+        // The numbers in the settings can have changed since then.
+        const mode = testModes(readSettings()).find(
+          (candidate) => candidate.label === label,
+        );
+        return runTests(request, token, mode ?? PLAIN_RUN);
+      },
+      label === PLAIN_RUN.label,
+      needs && MODE_TAGS[needs],
+    );
+  }
+
+  /** Runs one test with other arguments and shows the result as usual. */
+  const runAgain = async (
+    item: TestItem,
+    label: string,
+    args: readonly string[],
+  ): Promise<void> => {
+    const project = item.parent && owners.get(item.parent);
+    if (!project) return;
+    const request = new TestRunRequest([item]);
+    const run = controller.createTestRun(request, label);
+    const cancellation = new AbortController();
+    const listener = run.token.onCancellationRequested(() =>
+      cancellation.abort(),
+    );
+    const signal = AbortSignal.any([lifetime.signal, cancellation.signal]);
+    try {
+      run.started(item);
+      const result = await session.run(
+        project.root,
+        ['test', '--json', ...args],
+        { signal },
+      );
+      const calls = readTrace(result);
+      if (calls !== undefined) {
+        run.appendOutput(
+          toTerminalText(`Calls in ${item.label}:\n${calls}\n\n`),
+        );
+      }
+      const selection = {
+        project,
+        isWhole: false,
+        items: new Map([[item.id, item]]),
+      };
+      await publish(run, selection, readTestReport(result, [item.id]));
+    } finally {
+      listener.dispose();
+      run.end();
+    }
+  };
+
+  const updateSnapshot = async (item: TestItem): Promise<void> => {
+    const project = item.parent && owners.get(item.parent);
+    if (!project || !item.uri) return;
+    if (unsavedText(item.uri.fsPath) !== undefined) {
+      void window.showWarningMessage(
+        'Save the file first: blood writes the new text into it.',
+      );
+      return;
+    }
+    const [command] = planTestCommands([item.id], false, ['--update']);
+    const result = await session.run(project.root, command?.args ?? [], {
+      signal: lifetime.signal,
+    });
+    const notes = readSnapshotNotes(result);
+    const skipped = notes.filter((note) => note.includes('skipped: '));
+    for (const note of notes) output.info(note);
+    if (skipped.length > 0) {
+      void window.showWarningMessage(skipped.join('\n'));
+    }
+    await runTests(new TestRunRequest([item]), undefined, PLAIN_RUN);
+  };
+
+  /** VS Code passes the test and the message that a menu was opened on. */
+  const registerAction = (
+    name: string,
+    act: (item: TestItem, failure: TestFailure) => Promise<void> | undefined,
+  ): Disposable =>
+    commands.registerCommand(
+      `bloodTools.test.${name}`,
+      async ({ test: item }: { readonly test?: TestItem } = {}) => {
+        const failure = item && failures.get(item);
+        if (item && failure) await act(item, failure);
+      },
+    );
+  const actions = Disposable.from(
+    registerAction(
+      'replay',
+      (item, { replay }) =>
+        replay && runAgain(item, 'Replay', ['--replay', replay.token]),
+    ),
+    registerAction('replaySmallest', (item, { replay }) =>
+      replay?.smallest === undefined
+        ? undefined
+        : runAgain(item, 'Replay Smallest Input', [
+            '--replay',
+            replay.smallest,
+          ]),
+    ),
+    registerAction('trace', (item, { replay }) =>
+      runAgain(
+        item,
+        'Trace',
+        replay
+          ? ['--replay', replay.smallest ?? replay.token, '--trace']
+          : ['--trace', item.id],
+      ),
+    ),
+    registerAction(
+      'copyReplay',
+      async (_, { replay }) =>
+        replay && env.clipboard.writeText(replay.command),
+    ),
+    registerAction('updateSnapshot', updateSnapshot),
+  );
+
   controller.resolveHandler = async (item) => {
     if (!item) await findProjects.join();
     const [first, ...others] = projects.values();
@@ -636,6 +870,7 @@ export const registerTesting = (session: BloodSession): Disposable => {
   }
 
   return Disposable.from(
+    actions,
     watcher,
     watcher.onDidCreate(checkSaved),
     watcher.onDidChange(checkSaved),
