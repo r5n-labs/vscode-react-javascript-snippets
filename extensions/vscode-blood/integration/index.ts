@@ -649,16 +649,18 @@ export const run = (): Promise<void> =>
     {
       name: 'explains an error code',
       run: async () => {
-        await commands.executeCommand(
-          'bloodTools.explainError',
-          'type_mismatch',
-        );
-        await eventually('the explanation', () =>
-          workspace.textDocuments.find(
+        const explained = commands.executeCommand('bloodTools.explainError');
+        // Takes the first code of the list as soon as the list is there.
+        await eventually('the explanation', async () => {
+          await commands.executeCommand(
+            'workbench.action.acceptSelectedQuickOpenItem',
+          );
+          return workspace.textDocuments.find(
             ({ uri, getText }) =>
-              uri.scheme !== 'file' && getText().startsWith('# type_mismatch'),
-          ),
-        );
+              uri.scheme === 'blood-docs' && /^# \w+\n/.test(getText()),
+          );
+        });
+        await explained;
         const previews = await eventually('the preview', () =>
           nonEmpty(
             window.tabGroups.all
@@ -863,10 +865,11 @@ pub fn open() -> bool {
         const target =
           typeof diagnostic?.code === 'object' && diagnostic.code.target;
         // A link to the compiler's own explanation of the code.
-        assertEqual(target && [target.scheme, target.path], [
-          'command',
-          'bloodTools.explainError',
-        ]);
+        const page = target && (await workspace.openTextDocument(target));
+        assertEqual(
+          page && page.getText().startsWith('# type_mismatch\n'),
+          true,
+        );
         assertEqual(diagnostic?.severity, DiagnosticSeverity.Error);
         assertEqual(diagnostic?.range.start.line, 2);
       },
