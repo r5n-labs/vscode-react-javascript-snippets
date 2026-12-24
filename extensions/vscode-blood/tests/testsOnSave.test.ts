@@ -220,7 +220,7 @@ test('reads the cones of a listing', () => {
   const answer = {
     // Shortened from `blood test --list --json` of 0.0.20.
     choices: [
-      { name: 'tt.checks.lone', cone: 'b307', reason: 'Direct' },
+      { name: 'tt.checks.lone', cone: 'b307', limit_ms: 30_000 },
       { name: 'tt.checks.odd', cone: '' },
     ],
     exclusions: [{ name: 'tt.checks.skipped', why: 'x' }],
@@ -228,9 +228,12 @@ test('reads the cones of a listing', () => {
     ok: false,
   };
   expect([...exited(JSON.stringify(answer))]).toEqual([
-    ['tt.checks.lone', 'b307'],
+    ['tt.checks.lone', 'b307 30000'],
     ['tt.checks.skipped', 'skipped: x'],
   ]);
+  // The result can change with `@timeout`, but the cone does not.
+  const patient = JSON.stringify(answer).replace('30000', '50000');
+  expect(exited(patient).get('tt.checks.lone')).toBe('b307 50000');
   expect(exited('no JSON').size).toBe(0);
   expect(exited('null').size).toBe(0);
   expect(readCones({ _tag: 'Cancelled' }).size).toBe(0);

@@ -4,9 +4,9 @@ import type { ProcessResult } from './process';
 const PAUSE_MS = 250;
 
 /**
- * What decides the result of each test, by its name. blood calls it the cone:
- * a hash of the test and of everything that it reaches. Undefined if blood does
- * not know it, because the test does not compile.
+ * What decides the result of each test, by its name: its time limit, and what
+ * blood calls the cone, a hash of the test and of everything that it reaches.
+ * Undefined if blood does not know it, because the test does not compile.
  */
 export type Cones = ReadonlyMap<string, string | undefined>;
 
@@ -36,6 +36,7 @@ export type TestsOnSave = {
 type Row = {
   readonly name?: unknown;
   readonly cone?: unknown;
+  readonly limit_ms?: unknown;
   readonly why?: unknown;
 };
 
@@ -56,9 +57,10 @@ export const readCones = (
   } catch {
     return cones;
   }
-  for (const { name, cone } of rowsOf(answer.choices)) {
+  for (const { name, cone, limit_ms: limit } of rowsOf(answer.choices)) {
     if (typeof name !== 'string' || typeof cone !== 'string') continue;
-    if (cone !== '') cones.set(name, cone);
+    // The cone does not cover `@timeout`.
+    if (cone !== '') cones.set(name, `${cone} ${String(limit)}`);
   }
   // A test with `@skip` has no cone, and its result is always the same.
   for (const { name, why } of rowsOf(answer.exclusions)) {
