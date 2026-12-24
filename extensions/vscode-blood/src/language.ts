@@ -79,9 +79,12 @@ export const registerLanguageHelp = (
     languages.registerDefinitionProvider(OWN_FILES, {
       provideDefinition: async (document, position, token) => {
         await placed(document);
-        return offers(document, 'definitionProvider')
-          ? undefined
-          : names.definition(document, position, askNothing, token);
+        const isOffered = offers(document, 'definitionProvider');
+        (globalThis as unknown as { trace?: (text: string) => void }).trace?.(`own asked, offered ${isOffered}`);
+        if (isOffered) return undefined;
+        const answer = await names.definition(document, position, askNothing, token);
+        (globalThis as unknown as { trace?: (text: string) => void }).trace?.(`own answers ${answer !== undefined}`);
+        return answer;
       },
     }),
   );

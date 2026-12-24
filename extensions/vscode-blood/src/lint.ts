@@ -567,6 +567,7 @@ export const registerLint = (
   };
 
   const setErrors = (root: string, found: readonly ProjectError[]): void => {
+    (globalThis as unknown as { trace?: (text: string) => void }).trace?.(`errors ${found.length} ${workspace.textDocuments.map((d) => `${basename(d.fileName)}:${d.version}:${d.isDirty}`).join()}`);
     const placed = placeErrors(root, found, reference);
     for (const { diagnostic } of placed) ownErrors.add(diagnostic);
     errors.set(root, placed);

@@ -148,4 +148,5 @@ jobs:
 
       - name: Test in VS Code
         if: ${{ !cancelled() }}
-        run: bun run test:vscode vscode-blood stable
+        run: |
+          foreach ($n in 1..4) { bun run test:vscode vscode-blood stable }
