@@ -412,6 +412,14 @@
               "cwd": {
                 "type": "string",
                 "description": "Folder in which the program runs. The default is the folder of the package."
+              },
+              "initCommands": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "LLDB commands to run before the program is loaded."
               }
             }
           }

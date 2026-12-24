@@ -105,6 +105,7 @@ const {
   correctMessage,
   correctRequest,
   functionName,
+  lldbInitCommands,
   mainOf,
   pickLldbDap,
   readLaunch,
@@ -415,6 +416,26 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
     editor.end?.({ id: 'second', configuration });
     await settle();
     expect(existsSync(program)).toBeFalse();
+  });
+
+  test('no symbols are looked up in the network unless the user wants it', async () => {
+    const wanted = 'settings set symbols.enable-external-lookup true';
+    const configuration = await editor.resolve?.(undefined, {
+      type: 'blood',
+      name: 'x',
+      request: 'launch',
+      root: join(folder, 'app'),
+      initCommands: [wanted],
+    });
+
+    expect(lldbInitCommands('linux')).toEqual([
+      'settings set symbols.enable-external-lookup false',
+    ]);
+    expect(lldbInitCommands('darwin')).toEqual([]);
+    expect(configuration?.['initCommands']).toEqual([
+      ...lldbInitCommands(process.platform).map((command) => `?${command}`),
+      wanted,
+    ]);
   });
 
   test('a session that starts again builds the program again', async () => {

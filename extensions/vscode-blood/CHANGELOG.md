@@ -2,6 +2,12 @@
 
 All notable changes to Blood Lang Tools are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- On Linux, debugging starts at once. LLDB asked a server for debug symbols first, which took from a few seconds to more than a minute. To turn the lookup on again, set `"initCommands": ["settings set symbols.enable-external-lookup true"]` in `launch.json`.
+
 ## [0.3.1] - 2026-12-24
 
 This version is made for Blood 0.0.22 and still works with Blood 0.0.20 and 0.0.21.

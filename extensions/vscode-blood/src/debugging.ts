@@ -258,6 +258,16 @@ const refuse = async (reason: string): Promise<undefined> => {
   return undefined;
 };
 
+/**
+ * lldb commands for the time before the program is loaded. A login shell on
+ * Ubuntu and Fedora names a server for debug symbols. lldb would ask it about
+ * the program and the system libraries, which can take a minute.
+ */
+export const lldbInitCommands = (platform: string): string[] =>
+  platform === 'linux'
+    ? ['settings set symbols.enable-external-lookup false']
+    : [];
+
 /** lldb commands that make a stop useful in a Blood program. */
 export const lldbCommands = (program: string): string[] => [
   // Every trap goes through a function such as `__blood_trap_bounds`, so the
@@ -727,6 +737,10 @@ export const registerDebugging = (
     const program = programPath(choice);
     const sources = await mapSources(directory);
     const lldb = configuration['noDebug'] === true ? [] : lldbCommands(program);
+    const lldbInit = lldbInitCommands(process.platform);
+    const ownInit: unknown = configuration['initCommands'];
+    // Those of the user come later, so they can turn the lookup on again.
+    const userInit = Array.isArray(ownInit) ? ownInit.filter(isText) : [];
     const launch = {
       ...configuration,
       entry,
@@ -746,6 +760,10 @@ export const registerDebugging = (
         ),
         sourceMap: sources,
         // The question mark keeps the commands out of the debug console.
+        initCommands: [
+          ...lldbInit.map((command) => `?${command}`),
+          ...userInit,
+        ],
         preRunCommands: lldb.map((command) => `?${command}`),
       };
     }
@@ -756,6 +774,7 @@ export const registerDebugging = (
         type: CODELLDB.type,
         env: request.env,
         sourceMap: Object.fromEntries(sources),
+        initCommands: [...lldbInit, ...userInit],
         preRunCommands: lldb,
       },
       choice,
