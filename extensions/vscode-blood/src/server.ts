@@ -129,7 +129,8 @@ type ServerHost = {
 
 type ProjectServer = {
   readonly state: () => ServerState;
-  readonly has: (capability: ServerCapability) => boolean;
+  /** Whether the server has a feature, and the document to use it on. */
+  readonly offers: (uri: string, capability: ServerCapability) => boolean;
   readonly open: (document: TextDocument) => Promise<void>;
   readonly close: (document: TextDocument) => Promise<void>;
   /** Makes the server read the project from disk again. */
@@ -562,8 +563,11 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
 
   return {
     state: () => state,
-    has: (capability) =>
+    // The client runs for a moment before it opens the documents. Until then
+    // only the extension can answer.
+    offers: (uri, capability) =>
       state._tag === 'Running' &&
+      opened.has(uri) &&
       Boolean(client.initializeResult?.capabilities[capability]),
     // Before the server is ready there is no provider. The client then opens
     // the documents of this root itself, through the same gate.
@@ -936,8 +940,10 @@ export const registerServers = (
   return {
     placed: async ({ uri }) => placing.get(uri.toString()),
     offers: (document, capability) => {
-      const root = routes.get(document.uri.toString());
-      return root !== undefined && servers.get(root)?.has(capability) === true;
+      const uri = document.uri.toString();
+      const root = routes.get(uri);
+      if (root === undefined) return false;
+      return servers.get(root)?.offers(uri, capability) === true;
     },
     hasFailed: () =>
       [...servers.values()].some((server) => server.state()._tag === 'Failed'),

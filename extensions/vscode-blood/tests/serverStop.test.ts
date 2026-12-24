@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { LogOutputChannel, TextDocument, Uri } from 'vscode';
+import type { Middleware } from 'vscode-languageclient/node';
 
 import type { ServerRegistration } from '../src/server';
 import type { ServerHooks } from '../src/serverHooks';
@@ -15,6 +16,9 @@ const fileUri = (fsPath: string): Uri =>
 
 const documents: TextDocument[] = [];
 const client = { isStarted: false, isStopped: false };
+/** What the extension gives to the client library. */
+let announceState: (event: { newState: string }) => void = () => undefined;
+let didOpen: Middleware['didOpen'];
 const errors: string[] = [];
 
 /** Like the one of VS Code, which refuses every use once it is disposed. */
@@ -96,21 +100,31 @@ const fakeClient = {
   ErrorAction: {},
   FoldingRangeRequest: {},
   HoverRequest: {},
-  LanguageClient: function LanguageClient() {
+  LanguageClient: function LanguageClient(
+    _id: string,
+    _name: string,
+    _spawn: unknown,
+    { middleware }: { readonly middleware: Middleware },
+  ) {
+    didOpen = middleware.didOpen;
     return {
+      initializeResult: { capabilities: { definitionProvider: true } },
       dispose: async () => {
         client.isStopped = true;
       },
       getFeature: () => ({ getProvider: () => undefined }),
       isRunning: () => true,
-      onDidChangeState: listen,
+      onDidChangeState: (listener: typeof announceState) => {
+        announceState = listener;
+        return nothing;
+      },
       start: async () => {
         client.isStarted = true;
       },
     };
   },
   RevealOutputChannelOn: {},
-  State: {},
+  State: { Running: 'running' },
 };
 
 let root = '';
@@ -148,4 +162,22 @@ test('disposing the registration stops the server of an open project', async () 
 
   await servers.dispose();
   expect(client.isStopped).toBe(true);
+});
+
+test('a server offers nothing for a document that it does not have yet', async () => {
+  const [document] = documents;
+  if (!document) throw new Error('No document is open');
+  client.isStarted = false;
+  const servers = await startServers();
+  while (!client.isStarted) await Bun.sleep(5);
+
+  // The client library runs for a moment before it opens the documents. An
+  // extension that relied on the server then would answer nothing.
+  announceState({ newState: 'running' });
+  expect(servers.offers(document, 'definitionProvider')).toBe(false);
+
+  await didOpen?.(document, () => Promise.resolve());
+  expect(servers.offers(document, 'definitionProvider')).toBe(true);
+  expect(servers.offers(document, 'renameProvider')).toBe(false);
+  await servers.dispose();
 });
