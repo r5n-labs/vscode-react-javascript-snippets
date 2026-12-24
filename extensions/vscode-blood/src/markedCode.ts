@@ -1,10 +1,12 @@
-import { callEnd } from './calls';
+import { callEnd, chainAt } from './calls';
 import type { Range } from './statements';
 import type { Source } from './typedHoles';
 
-/** `prices.total`, `"text"` or `-1`, for an error that has only a start. */
+/** `prices.total`, `"text"` or `-1e+5`, for an error that has only a start. */
 export const wordAtError = (code: string): string =>
-  /^(?:-?\d[\w.]*|[\w.]+|"[^"]*"|\S)/.exec(code)?.[0] ?? '';
+  /^(?:-?\d[\d_.]*[eE][+-]\d\w*|-?\d[\w.]*|[\w.]+|"[^"]*"|\S)/.exec(
+    code,
+  )?.[0] ?? '';
 
 /** The call that can fail, unless another one has the same name. */
 const failingCall = (
@@ -30,14 +32,21 @@ const wrongMember = (
   const [, field, method] =
     /no (?:`(\w+)` field|method `(\w+)`) on /.exec(message) ?? [];
   const name = field ?? method;
-  // A chain can go on in the lines below.
-  const chain = /^[^\n]*(?:\n\s*\.[^\n]*)*/.exec(code.slice(start))?.[0] ?? '';
-  const [found, ...others] = chain.matchAll(
-    new RegExp(`\\.\\s*${name ?? ''}(?!\\w)`, 'g'),
-  );
-  return name === undefined || !found || others.length > 0
-    ? undefined
-    : start + found.index + found[0].length;
+  const [found, ...others] =
+    chainAt(code, start)
+      ?.slice(1)
+      .filter((part) => part.name === name) ?? [];
+  return others.length > 0 ? undefined : found?.nameEnd;
+};
+
+/** The end of `v` or `s[0].v`, if that is all that stands there. */
+const wholePlace = (code: string, start: number): number | undefined => {
+  const parts = chainAt(code, start);
+  const end = parts?.at(-1)?.end;
+  if (end === undefined || parts?.some(({ isCall }) => isCall)) {
+    return undefined;
+  }
+  return /^\s*[,)}\]\n]/.test(code.slice(end)) ? end : undefined;
 };
 
 /**
@@ -62,8 +71,7 @@ export const markedCode = (
         return wrongMember(code, start, message);
       case 'convention_mismatch':
       case 'moved_read_param':
-        // Not the start of a longer value, such as a call.
-        return /^\s*[,)}\n]/.test(code.slice(word)) ? word : undefined;
+        return wholePlace(code, start);
       default:
         return word;
     }

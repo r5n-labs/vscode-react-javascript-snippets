@@ -19,9 +19,10 @@ const endOf = (
   return pattern.test(code) ? pattern.lastIndex : undefined;
 };
 
-const afterBrackets = (code: string, from: number, bracket = ''): number => {
-  const open = bracket === '' ? from : code.indexOf(bracket, from);
-  return (closingBracket(code, open) ?? code.length) + 1;
+/** Behind the bracket that closes the one at an offset, if there is one. */
+const afterBrackets = (code: string, open: number): number | undefined => {
+  const close = closingBracket(code, open);
+  return close === undefined ? undefined : close + 1;
 };
 
 /**
@@ -44,6 +45,57 @@ const isMatched = (code: string, start: number): boolean => {
   return false;
 };
 
+/** One part of a chain such as `cart.first(1)?.items[0]`. */
+export type ChainPart = {
+  /** Without `r#`; empty for brackets, as in `(a + b).total`. */
+  readonly name: string;
+  readonly nameEnd: number;
+  readonly isCall: boolean;
+  /** Behind the arguments, but before a `?` and an index. */
+  readonly callEnd: number;
+  /** Behind everything that belongs to the part. */
+  readonly end: number;
+};
+
+/**
+ * The parts of the chain that starts at an offset, without looking into any
+ * brackets. Undefined if a bracket is not closed.
+ */
+export const chainAt = (
+  code: string,
+  start: number,
+): readonly ChainPart[] | undefined => {
+  const canHaveBraces = !isMatched(code, start);
+  const parts: ChainPart[] = [];
+  let next: number | undefined = start;
+  while (next !== undefined && next < code.length) {
+    const nameEnd: number = endOf(NAME, code, next) ?? next;
+    const name = code.slice(next, nameEnd).replace('r#', '');
+    let end: number | undefined = endOf(TYPES, code, nameEnd) ?? nameEnd;
+    const hasList = code[end] === '(';
+    if (hasList) end = afterBrackets(code, end);
+    if (end === undefined) return undefined;
+    const hasClosure = canHaveBraces && endOf(CLOSURE, code, end) !== undefined;
+    if (hasClosure) end = afterBrackets(code, code.indexOf('{', end));
+    if (end === undefined) return undefined;
+    const isCall = hasList || hasClosure;
+    const callEnd = end;
+    const hasFields =
+      canHaveBraces &&
+      !isCall &&
+      name !== '' &&
+      endOf(FIELDS, code, end) !== undefined;
+    if (hasFields) end = afterBrackets(code, code.indexOf('{', end));
+    while (end !== undefined && /[[(?]/.test(code[end] ?? '')) {
+      end = code[end] === '?' ? end + 1 : afterBrackets(code, end);
+    }
+    if (end === undefined) return undefined;
+    parts.push({ name, nameEnd, isCall, callEnd, end });
+    next = endOf(DOT, code, end);
+  }
+  return parts;
+};
+
 /**
  * Where the first call of a function without a `?` ends. Blood marks only the
  * start of the whole expression, such as `cart` in `cart.first().price()`.
@@ -56,32 +108,11 @@ export const callEnd = (
   isRuledOut: (end: number) => boolean = () => false,
 ): number | undefined => {
   const wanted = callee.slice(callee.lastIndexOf('.') + 1);
-  const canHaveBraces = !isMatched(code, start);
-  let offset = start;
-  while (offset < code.length) {
-    const nameEnd = endOf(NAME, code, offset) ?? offset;
-    const name = code.slice(offset, nameEnd).replace('r#', '');
-    offset = endOf(TYPES, code, nameEnd) ?? nameEnd;
-    const hasList = code[offset] === '(';
-    if (hasList) offset = afterBrackets(code, offset);
-    const hasClosure =
-      canHaveBraces && endOf(CLOSURE, code, offset) !== undefined;
-    if (hasClosure) offset = afterBrackets(code, offset, '{');
-    const isCall = hasList || hasClosure;
-    const isWanted = isCall && name === wanted && code[offset] !== '?';
-    if (isWanted && !isRuledOut(offset)) return offset;
-    const hasFields =
-      canHaveBraces &&
-      !isCall &&
-      name !== '' &&
-      endOf(FIELDS, code, offset) !== undefined;
-    if (hasFields) offset = afterBrackets(code, offset, '{');
-    while (/[[(?]/.test(code[offset] ?? '')) {
-      offset = code[offset] === '?' ? offset + 1 : afterBrackets(code, offset);
-    }
-    const next = endOf(DOT, code, offset);
-    if (next === undefined) return undefined;
-    offset = next;
-  }
-  return undefined;
+  return chainAt(code, start)?.find(
+    (part) =>
+      part.isCall &&
+      part.name === wanted &&
+      code[part.callEnd] !== '?' &&
+      !isRuledOut(part.callEnd),
+  )?.callEnd;
 };
