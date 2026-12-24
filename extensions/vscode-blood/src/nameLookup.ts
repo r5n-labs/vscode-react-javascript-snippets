@@ -43,6 +43,7 @@ import {
   derivedTraits,
   findMembers,
   fullNames,
+  isLibraryPending,
   joinTables,
   lastPart,
   memberAt,
@@ -53,6 +54,7 @@ import {
   resolvePath,
   signatureText,
   variantSymbol,
+  withoutLibrary,
   type BloodSymbol,
   type DeclarationSite,
   type Member,
@@ -70,6 +72,11 @@ export type NameContext = {
   readonly document: TextDocument;
   readonly source: Source;
   readonly table: SymbolTable;
+  /**
+   * The names of the project alone, while the standard library is still being
+   * listed. `table` then throws `LibraryPending` for what needs the library.
+   */
+  readonly early?: SymbolTable;
   readonly root: string | undefined;
   readonly version: string;
 };
@@ -84,9 +91,22 @@ export type Found = {
 };
 
 export type NameLookup = {
+  /** Waits for the standard library. */
   readonly contextOf: (
     document: TextDocument,
   ) => Promise<NameContext | undefined>;
+  /** Does not wait: the context has `early` names while the library is late. */
+  readonly earlyContextOf: (
+    document: TextDocument,
+  ) => Promise<NameContext | undefined>;
+  /**
+   * Asks with the names of the project, and again with the standard library
+   * when the answer needs it or there is none.
+   */
+  readonly answer: <Answer>(
+    document: TextDocument,
+    ask: (context: NameContext) => Promise<Answer | undefined>,
+  ) => Promise<Answer | undefined>;
   /** The same for another file of the project, which need not be open. */
   readonly contextIn: (
     context: NameContext,
@@ -250,9 +270,15 @@ export const createNameLookup = (
   const sourceOf = (document: TextDocument): Source =>
     probe?.sourceOf(document) ?? readSource(document.getText());
 
-  const contextOf = async (
+  const placeOf = async (
     document: TextDocument,
-  ): Promise<NameContext | undefined> => {
+  ): Promise<Pick<NameContext, 'root' | 'version'>> => {
+    const root = await session.rootFor(document.uri);
+    const pin = root === undefined ? undefined : await readToolchainPin(root);
+    return { root, version: pin ?? session.binary.version };
+  };
+
+  const contextOf: NameLookup['contextOf'] = async (document) => {
     if (document.uri.scheme === STANDARD_SCHEME) {
       const version = parseStandardUri(document.uri)?.version ?? '';
       const library = await libraryOf(version);
@@ -261,9 +287,7 @@ export const createNameLookup = (
       const table = library.symbols;
       return { document, source, table, root: undefined, version };
     }
-    const root = await session.rootFor(document.uri);
-    const pin = root === undefined ? undefined : await readToolchainPin(root);
-    const version = pin ?? session.binary.version;
+    const { root, version } = await placeOf(document);
     const [library, project] = await Promise.all([
       libraryOf(version),
       root === undefined ? undefined : projectOf(root),
@@ -277,6 +301,38 @@ export const createNameLookup = (
           )
         : library.symbols;
     return { document, source: sourceOf(document), table, root, version };
+  };
+
+  const earlyContextOf: NameLookup['earlyContextOf'] = async (document) => {
+    if (document.uri.scheme === STANDARD_SCHEME) return contextOf(document);
+    const { root, version } = await placeOf(document);
+    const listed = libraryOf(version);
+    const project = root === undefined ? undefined : await projectOf(root);
+    // A library that is there already wins this race.
+    const library = await Promise.race([listed, Promise.resolve(undefined)]);
+    if (library || !project || root === undefined) return contextOf(document);
+    const early = project.tableFor(relative(root, document.uri.fsPath));
+    const table = withoutLibrary(early);
+    return {
+      document,
+      source: sourceOf(document),
+      table,
+      early,
+      root,
+      version,
+    };
+  };
+
+  const answer: NameLookup['answer'] = async (document, ask) => {
+    const first = await earlyContextOf(document);
+    if (!first?.early) return first && ask(first);
+    const found = await ask(first).catch((error: unknown) => {
+      if (isLibraryPending(error)) return undefined;
+      throw error;
+    });
+    if (found !== undefined) return found;
+    const context = await contextOf(document);
+    return context && ask(context);
   };
 
   const contextIn: NameLookup['contextIn'] = async (
@@ -575,6 +631,8 @@ export const createNameLookup = (
 
   return {
     contextOf,
+    earlyContextOf,
+    answer,
     contextIn,
     find,
     open,

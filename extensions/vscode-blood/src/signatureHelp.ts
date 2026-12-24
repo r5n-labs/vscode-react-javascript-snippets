@@ -92,20 +92,27 @@ export const registerSignatureHelp = (
     {
       provideSignatureHelp: async (document, position, token) => {
         if (offers(document, 'signatureHelpProvider')) return undefined;
-        const context = await lookup.contextOf(document);
-        if (!context) return undefined;
-        const offset = document.offsetAt(position);
-        const source = closeAt(context.source, offset);
-        const [inner] = placeAt(source, offset).open;
-        if (inner?.bracket !== '(') return undefined;
-        const called = await lookup.callee(
-          { ...context, source },
-          inner.offset,
-          token,
-        );
-        if (!called || token.isCancellationRequested) return undefined;
+        const call = await lookup.answer(document, async (context) => {
+          const offset = document.offsetAt(position);
+          const source = closeAt(context.source, offset);
+          const [inner] = placeAt(source, offset).open;
+          if (inner?.bracket !== '(') return undefined;
+          const { offset: bracket } = inner;
+          const called = await lookup.callee(
+            { ...context, source },
+            bracket,
+            token,
+          );
+          return (
+            called && {
+              ...called,
+              index: argumentIndex(source.code, bracket, offset),
+            }
+          );
+        });
+        if (!call || token.isCancellationRequested) return undefined;
 
-        const { found, isMethod } = called;
+        const { found, isMethod, index } = call;
         const { doc } = describeFound(found);
         const { label, parameters } = labelOf(found);
         if (parameters.length === 0) return undefined;
@@ -121,8 +128,7 @@ export const registerSignatureHelp = (
         help.signatures = [signature];
         help.activeSignature = 0;
         // The value before the dot is the first argument.
-        help.activeParameter =
-          argumentIndex(source.code, inner.offset, offset) + (isMethod ? 1 : 0);
+        help.activeParameter = index + (isMethod ? 1 : 0);
         return help;
       },
     },

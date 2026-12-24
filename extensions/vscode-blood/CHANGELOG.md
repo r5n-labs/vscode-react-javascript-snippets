@@ -26,6 +26,7 @@ All notable changes to Blood Lang Tools are listed here. The format follows [Kee
 - The code of an error is a link to the compiler's explanation.
 - A number without a type has a clearer message.
 - Without the language server, the errors that appear after a save have all quick fixes.
+- Directly after an installation or an update of Blood, completion, hover, signature help and go to definition no longer wait for the index of the standard library when they need only names of your project. A list gets the names of the library as soon as they are there.
 - The quick fix for `package.lock` runs in a notification that can cancel it, instead of a task, and asks before a package gets more rights.
 
 ## [0.2.1] - 2026-12-24

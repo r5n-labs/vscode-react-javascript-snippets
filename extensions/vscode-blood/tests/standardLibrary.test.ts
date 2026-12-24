@@ -10,8 +10,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { findBinary } from '../src/binary';
+import { runProcess } from '../src/process';
 import type { BloodSession } from '../src/session';
 import { createLibraries } from '../src/standardLibrary';
+import { LIBRARY_NAMESPACES, parseSymbols } from '../src/symbols';
 
 const MAP =
   '[{"name":"std.Vec","kind":"struct","file":"std/vec.blood","sig":"pub struct std.Vec<T>"}]';
@@ -94,3 +97,28 @@ test('the index of another window stays', async () => {
   ]);
   expect(await readdir(folder('0.0.20-v1'))).toContain('theirs');
 });
+
+const installed = await findBinary('');
+const binary = installed._tag === 'Found' ? installed.binary : undefined;
+
+// Names of a project count as certain before the library is listed, because
+// the library has names only there.
+test.skipIf(!binary)(
+  'an installed blood has its library in the known namespaces',
+  async () => {
+    if (!binary) return;
+    await writeFile(join(storage, 'package.blood'), 'Package { name: "a" }\n');
+    await writeFile(join(storage, 'a.blood'), 'namespace a\n\nfn b() { }\n');
+    const result = await runProcess(
+      binary.path,
+      ['map', '--json', '--all', '--limit', '1000000'],
+      { cwd: storage, timeoutMs: 60_000 },
+    );
+    const symbols = parseSymbols(
+      result._tag === 'Exited' ? result.stdout : '',
+    )?.filter(({ file }) => file.startsWith('std/'));
+    const heads = new Set(symbols?.map(({ name }) => name.split('.')[0]));
+    expect([...heads].toSorted()).toEqual([...LIBRARY_NAMESPACES].toSorted());
+  },
+  70_000,
+);

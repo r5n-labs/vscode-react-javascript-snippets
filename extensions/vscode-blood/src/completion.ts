@@ -38,6 +38,7 @@ import { isManifest } from './serverMessages';
 import { expressionStart } from './statements';
 import {
   fullNames,
+  isLibraryPending,
   isMethodOf,
   lastPart,
   ownersOf,
@@ -180,13 +181,6 @@ const PATIENCE_MS = 100;
 
 const SELECTOR = { language: 'blood', scheme: 'file' };
 
-/** What the compiler adds to the names at one place. */
-type LateNames = {
-  readonly fields: readonly CompletionItem[];
-  /** Undefined when the compiler has no answer. */
-  readonly locals: readonly CompletionItem[] | undefined;
-};
-
 /** What stands around a word. An answer is of use while it stays the same. */
 type Around = {
   readonly document: TextDocument;
@@ -198,33 +192,34 @@ type Around = {
 
 /** A word that is being typed. */
 type OpenWord = Around & {
-  /** Variables that the compiler listed further up in the block. */
-  readonly earlier: readonly CompletionItem[];
-  readonly atHand: readonly CompletionItem[];
   readonly question: CancellationTokenSource;
-  readonly answer: Promise<void>;
-  late: LateNames | undefined;
-  /** What was typed when VS Code got an unfinished list. */
-  shownFor: string | undefined;
+  /** What the compiler and the standard library can still add. */
+  readonly pending: Set<Promise<void>>;
+  fields: readonly CompletionItem[];
+  /** First those that the compiler listed further up in the block. */
+  locals: readonly CompletionItem[];
+  atHand: readonly CompletionItem[];
+  /** The last unfinished list that VS Code got, and what was typed then. */
+  shown:
+    | { readonly typed: string; readonly names: ReadonlySet<string> }
+    | undefined;
 };
 
-/** Whether the compiler has found names that the list on the screen lacks. */
-const isListStale = ({
-  earlier,
-  atHand,
-  late,
-  shownFor,
-}: OpenWord): boolean => {
-  if (shownFor === undefined || !late) return false;
-  const shown = new Set([...earlier, ...atHand].map(labelOf));
-  return [...late.fields, ...(late.locals ?? [])].some(
-    (item) => fits(item, shownFor) && !shown.has(labelOf(item)),
+const itemsOf = ({ fields, locals, atHand }: OpenWord): CompletionItem[] =>
+  withoutRepeats([...fields, ...locals, ...atHand]);
+
+/** Whether names were found that the list on the screen lacks. */
+const isListStale = (word: OpenWord): boolean => {
+  const { shown } = word;
+  if (!shown) return false;
+  return itemsOf(word).some(
+    (item) => fits(item, shown.typed) && !shown.names.has(labelOf(item)),
   );
 };
 
 /** The names that a place can use, as far as no compiler is needed. */
 const namesAtHand = (
-  { source, table }: NameContext,
+  { source, table: whole, early: table = whole }: NameContext,
   start: number,
   place: Place,
 ): CompletionItem[] => {
@@ -287,7 +282,7 @@ export const registerCompletion = (
     type: string,
     namespace: string | undefined,
   ): Promise<CompletionItem[]> => {
-    const { table } = context;
+    const { table, early = table } = context;
     const items: CompletionItem[] = [];
     for (const owner of ownersOf(type)) {
       const symbol = table.get(owner);
@@ -312,9 +307,10 @@ export const registerCompletion = (
             item.kind = CompletionItemKind.Method;
             return item;
           }),
-        ...(await lookup.operationsOf(context, owner)).flatMap((found) =>
-          memberItem(found, 'other'),
-        ),
+        // Traits of the library come later, when the list is complete.
+        ...(
+          await lookup.operationsOf({ ...context, table: early }, owner)
+        ).flatMap((found) => memberItem(found, 'other')),
       );
     }
     // Part of the language, so no file declares it.
@@ -392,33 +388,32 @@ export const registerCompletion = (
     );
   };
 
-  const lateNames = async (
+  /** The fields that can be named at an offset. */
+  const fieldsAt = async (
     context: NameContext,
-    position: Position,
     start: number,
-    place: Place,
     token: CancellationToken,
-  ): Promise<LateNames> => {
-    const { document, source } = context;
-    if (source.code[start - 1] === '@') return { fields: [], locals: [] };
-    const namespace = namespaceAt(source.code, start);
+  ): Promise<CompletionItem[]> => {
     // A field can be named only where an entry starts.
     const isEntry = /(?:[{(,]|\n)[ \t]*$/.test(
-      source.code.slice(Math.max(0, start - 200), start),
+      context.source.code.slice(Math.max(0, start - 200), start),
     );
-    const [owner, locals] = await Promise.all([
-      isEntry ? lookup.labelOwner(context, start, token) : undefined,
-      canHaveVariables(place)
-        ? probe?.localsAt(document, position, token)
-        : undefined,
-    ]);
+    const owner = isEntry
+      ? await lookup.labelOwner(context, start, token)
+      : undefined;
     const fields = owner ? await lookup.membersOf(context, owner) : [];
-    return {
-      fields: fields
-        .filter(({ member }) => member?.kind === 'field')
-        .flatMap((found) => memberItem(found, 'near')),
-      locals: locals?.map((local) => localItem(local, namespace)),
-    };
+    return fields
+      .filter(({ member }) => member?.kind === 'field')
+      .flatMap((found) => memberItem(found, 'near'));
+  };
+
+  /** The same place, as soon as the standard library is known. */
+  const withLibrary = async ({
+    early: _,
+    ...context
+  }: NameContext): Promise<NameContext | undefined> => {
+    const whole = await lookup.contextOf(context.document);
+    return whole && { ...context, table: whole.table };
   };
 
   let current: OpenWord | undefined;
@@ -451,39 +446,89 @@ export const registerCompletion = (
   };
 
   const openWord = (
+    around: Around,
+    names: Pick<OpenWord, 'locals' | 'atHand'>,
+  ): OpenWord => ({
+    ...around,
+    ...names,
+    question: new CancellationTokenSource(),
+    pending: new Set(),
+    fields: [],
+    shown: undefined,
+  });
+
+  const addLater = (word: OpenWord, work: () => Promise<void>): void => {
+    const part = work()
+      .catch(() => undefined)
+      .then(() => {
+        word.pending.delete(part);
+        if (current === word && isListStale(word)) renewList();
+      });
+    word.pending.add(part);
+  };
+
+  const addWithLibrary = (
+    word: OpenWord,
+    context: NameContext,
+    add: (whole: NameContext) => Promise<void> | void,
+  ): void =>
+    addLater(word, async () => {
+      const { token } = word.question;
+      const whole = await withLibrary(context);
+      if (whole && !token.isCancellationRequested) await add(whole);
+    });
+
+  const openNames = (
     context: NameContext,
     position: Position,
     start: number,
     around: Around,
   ): OpenWord => {
-    const { document } = around;
-    const place = placeAt(context.source, start);
+    const { document, before } = around;
+    const { source } = context;
+    const place = placeAt(source, start);
+    const isAttribute = source.code[start - 1] === '@';
     const isStillVisible =
+      !isAttribute &&
       seen?.document === document &&
-      around.before.startsWith(seen.before) &&
+      before.startsWith(seen.before) &&
       place.open.some(({ offset }) => offset === seen?.bracket);
-    const question = new CancellationTokenSource();
-    const answer = lateNames(context, position, start, place, question.token)
-      .catch((): LateNames => ({ fields: [], locals: undefined }))
-      .then((late) => {
-        word.late = late;
-        const { locals } = late;
-        const brace = place.open.find(({ bracket }) => bracket === '{');
-        if (locals && brace?.isBlock) {
-          const { before } = around;
-          seen = { document, before, bracket: brace.offset, locals };
-        }
-        if (current === word && isListStale(word)) renewList();
-      });
-    const word: OpenWord = {
-      ...around,
-      earlier: isStillVisible ? (seen?.locals ?? []) : [],
+    const word = openWord(around, {
+      locals: isStillVisible ? (seen?.locals ?? []) : [],
       atHand: namesAtHand(context, start, place),
-      question,
-      answer,
-      late: undefined,
-      shownFor: undefined,
+    });
+    const { token } = word.question;
+
+    const askFields = async (): Promise<void> => {
+      try {
+        word.fields = await fieldsAt(context, start, token);
+      } catch (error) {
+        if (!isLibraryPending(error)) throw error;
+        addWithLibrary(word, context, async (whole) => {
+          word.fields = await fieldsAt(whole, start, token);
+        });
+      }
     };
+    const askLocals = async (): Promise<void> => {
+      if (!canHaveVariables(place)) return;
+      const locals = await probe?.localsAt(document, position, token);
+      if (!locals) return;
+      const namespace = namespaceAt(source.code, start);
+      word.locals = locals.map((local) => localItem(local, namespace));
+      const brace = place.open.find(({ bracket }) => bracket === '{');
+      if (!brace?.isBlock) return;
+      seen = { document, before, bracket: brace.offset, locals: word.locals };
+    };
+    if (!isAttribute) {
+      addLater(word, async () => {
+        await Promise.all([askFields(), askLocals()]);
+      });
+    }
+    if (context.early) {
+      addWithLibrary(word, context, (whole) => {
+        word.atHand = namesAtHand(whole, start, place);
+      });
+    }
     return word;
   };
 
@@ -492,20 +537,49 @@ export const registerCompletion = (
     typed: string,
     patience: number,
   ): Promise<CompletionList> => {
-    const known = [...word.earlier, ...word.atHand];
+    const { pending } = word;
+    await Promise.race([Promise.all(pending), pause(patience)]);
     // VS Code gives up a list in which nothing fits.
-    await (known.some((item) => fits(item, typed))
-      ? Promise.race([word.answer, pause(patience)])
-      : word.answer);
-    if (!word.late) {
-      word.shownFor = typed;
-      return new CompletionList(withoutRepeats(known), true);
+    while (pending.size > 0 && !itemsOf(word).some((item) => fits(item, typed)))
+      await Promise.race(pending);
+    const items = itemsOf(word);
+    if (pending.size > 0) {
+      word.shown = { typed, names: new Set(items.map(labelOf)) };
+      return new CompletionList(items, true);
     }
     if (current === word) current = undefined;
-    const { fields, locals = word.earlier } = word.late;
-    return new CompletionList(
-      withoutRepeats([...fields, ...locals, ...word.atHand]),
+    return new CompletionList(items);
+  };
+
+  /** Members of the project at once, and all others with the library. */
+  const membersAt = async (
+    context: NameContext,
+    around: Around,
+    typed: string,
+    end: number,
+    token: CancellationToken,
+  ): Promise<CompletionItem[] | CompletionList> => {
+    const dot = around.before.length - 1;
+    const items = await afterDot(context, dot, end, token).catch(
+      (error: unknown) => {
+        if (isLibraryPending(error)) return [];
+        throw error;
+      },
     );
+    if (!context.early) return withoutRepeats(items);
+    if (items.length === 0) {
+      const whole = await withLibrary(context);
+      return whole && !token.isCancellationRequested
+        ? withoutRepeats(await afterDot(whole, dot, end, token))
+        : [];
+    }
+    if (token.isCancellationRequested) return [];
+    const word = openWord(around, { locals: [], atHand: items });
+    addWithLibrary(word, context, async (whole) => {
+      word.atHand = await afterDot(whole, dot, end, word.question.token);
+    });
+    current = word;
+    return listOf(word, typed, 0);
   };
 
   const complete = async (
@@ -546,15 +620,15 @@ export const registerCompletion = (
     // Two dots open no list by themselves: `{ a, .. }` often ends there.
     const isTyped = triggerKind === CompletionTriggerKind.TriggerCharacter;
     if (isTyped && !isMember) return [];
-    const context = await lookup.contextOf(document);
+    const context = await lookup.earlyContextOf(document);
     if (!context || token.isCancellationRequested) return [];
     if (!isMember) {
       const source = closeAt(context.source, end);
-      current = openWord({ ...context, source }, position, start, around);
+      current = openNames({ ...context, source }, position, start, around);
       return listOf(current, typed, PATIENCE_MS);
     }
     if (isAfterNumber(context.source.code, start - 1)) return [];
-    return withoutRepeats(await afterDot(context, start - 1, end, token));
+    return membersAt(context, around, typed, end, token);
   };
 
   // Blood lists its library once per version, which takes seconds. Begin
