@@ -1,7 +1,7 @@
 {
   "name": "blood-tools",
   "displayName": "Blood Lang Tools",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Unofficial Blood language support: errors with quick fixes, types, completion, navigation, rename, debugging, tests with simulation, lint and snippets for .blood files.",
   "categories": [
     "Debuggers",
@@ -622,7 +622,8 @@
               "build",
               "run",
               "test",
-              "lint"
+              "lint",
+              "bench"
             ],
             "description": "The blood command to run."
           },

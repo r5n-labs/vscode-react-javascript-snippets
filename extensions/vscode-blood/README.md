@@ -31,28 +31,28 @@ Editor support for the [Blood](https://blood-lang.org) programming language: err
 
 **With the compiler**
 
-| Feature            | Details                                                                                                                                                                       |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Errors             | Updated while you type for the files you have open and the code they depend on. Closed files are checked when you open a project, after a save and after changes on disk.     |
-| Lint               | The findings of `blood lint`, at the same moments as the errors of closed files. Unused code is faded.                                                                        |
-| Quick fixes        | For common compiler errors and lint findings. They also write missing `match` arms, operations and fields, replace old syntax, and turn off a lint rule in `blood-lint.json`. |
-| Error codes        | The code of an error is a link to the compiler's explanation.                                                                                                                 |
-| Pass on to callers | Adds a missing `needs` or `fails` to all callers. See [Changes in the whole project](#changes-in-the-whole-project).                                                          |
-| Types              | Hover shows the type of a local variable. Inlay hints show types that the code does not name.                                                                                 |
-| Hover              | Signatures and documentation of functions, types, fields and services, also from the standard library.                                                                        |
-| Go to definition   | Functions, methods, types, fields and enum variants in your project and in the standard library, which opens as read-only files.                                              |
-| Implementations    | From a trait to its `impl` blocks and derives, from a service to its layers, and from one operation to its functions.                                                         |
-| Go to type         | From a variable, field, call or constant to the declaration of its type.                                                                                                      |
-| Rename             | Checked by the compiler before anything changes. See [Changes in the whole project](#changes-in-the-whole-project).                                                           |
-| Completion         | Members after a dot, enum variants after a leading dot, names, also in `${...}` in strings, and the keywords that fit the place.                                              |
-| Signature help     | The parameters of the function you are calling.                                                                                                                               |
-| Find references    | All uses of functions, types, methods, fields, enum variants and trait operations of your project.                                                                            |
-| Symbols, folding   | Outline, breadcrumbs, workspace symbol search and code folding.                                                                                                               |
-| Test Explorer      | Finds, runs and reports the tests in your project. See [Tests and simulation](#tests-and-simulation).                                                                         |
-| Run button         | In the editor title and above every `main` that Blood can start. Click it again to start the program anew.                                                                    |
-| Debugging          | Breakpoints, stepping, the call stack and variables. See [Debugging](#debugging).                                                                                             |
-| Packages           | Completion, hover and repairs for manifests. See [Packages](#packages).                                                                                                       |
-| Tasks              | `check`, `build`, `run`, `test` and `lint`.                                                                                                                                   |
+| Feature            | Details                                                                                                                                                                                                                 |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Errors             | Updated while you type for the files you have open and the code they depend on. Closed files are checked when you open a project, after a save and after changes on disk.                                               |
+| Lint               | The findings of `blood lint`, at the same moments as the errors of closed files. Unused code is faded.                                                                                                                  |
+| Quick fixes        | For common compiler errors and lint findings. They also write missing `match` arms, operations and fields, replace old syntax, and turn off a lint rule in `blood-lint.json`.                                           |
+| Error codes        | The code of an error is a link to the compiler's explanation.                                                                                                                                                           |
+| Pass on to callers | Adds a missing `needs` or `fails` to all callers. See [Changes in the whole project](#changes-in-the-whole-project).                                                                                                    |
+| Types              | Hover shows the type of a local variable. Inlay hints show types that the code does not name.                                                                                                                           |
+| Hover              | Signatures and documentation of functions, types, fields and services, also from the standard library.                                                                                                                  |
+| Go to definition   | Functions, methods, types, fields, enum variants, variables and parameters in your project and in the standard library, which opens as read-only files.                                                                 |
+| Implementations    | From a trait to its `impl` blocks and derives, from a service to its layers, and from one operation to its functions.                                                                                                   |
+| Go to type         | From a variable, field, call or constant to the declaration of its type.                                                                                                                                                |
+| Rename             | Checked by the compiler before anything changes. See [Changes in the whole project](#changes-in-the-whole-project).                                                                                                     |
+| Completion         | Members after a dot, enum variants after a leading dot, names, also in `${...}` in strings, and the keywords that fit the place.                                                                                        |
+| Signature help     | The parameters of the function you are calling.                                                                                                                                                                         |
+| Find references    | All uses of functions, types, methods, fields, enum variants and trait operations of your project, and of variables and parameters. On a variable, the editor marks only its own places, not others with the same name. |
+| Symbols, folding   | Outline, breadcrumbs, workspace symbol search and code folding.                                                                                                                                                         |
+| Test Explorer      | Finds, runs and reports the tests in your project. See [Tests and simulation](#tests-and-simulation).                                                                                                                   |
+| Run button         | In the editor title and above every `main` that Blood can start. Click it again to start the program anew.                                                                                                              |
+| Debugging          | Breakpoints, stepping, the call stack and variables, in programs and in tests. See [Debugging](#debugging).                                                                                                             |
+| Packages           | Completion, hover and repairs for manifests. See [Packages](#packages).                                                                                                                                                 |
+| Tasks              | `check`, `build`, `run`, `test`, `lint`, `lint --fix` and `bench`.                                                                                                                                                      |
 
 Everything in the second table comes from your installed compiler: from `blood lsp`, its language server, and from its other commands.
 
@@ -60,9 +60,8 @@ Everything in the second table comes from your installed compiler: from `blood l
 
 ## What does not exist yet
 
-- Go to definition for local variables and parameters.
 - Formatting. Blood 0.0.22 has no formatter.
-- Debugging of tests and of single files without a package.
+- Debugging of single files without a package.
 - VS Code for the Web.
 
 ## Requirements
@@ -122,6 +121,13 @@ Breakpoints do not work on Windows. Blood 0.0.22 does not tell a debugger there 
 Set breakpoints and press F5. Without a `launch.json`, this starts the `main` function of the open file, then the `entry` of its package, or asks you. When the program traps, for example at an index out of range, the debugger stops at that line.
 
 You see the values of variables if Blood describes them to the debugger. Blood 0.0.20 describes none. Blood 0.0.21 and 0.0.22 describe numbers, truth values and structs, but not every variable: enums, for example, are missing. A list shows its length and address, and a text only its address. This works with the LLDB of Xcode. The LLDB 21 of Linux shows no variables of a program that Blood 0.0.22 built.
+
+To debug a test, right-click its icon beside the line and choose **Debug Test**, or use the debug button in the Testing view. The debugger stops at your breakpoints and where an `assert` fails. Blood builds only functions for a debugger, so the extension builds the test as a function in a private copy of the project. This has some limits:
+
+- You debug one test at a time.
+- A test with a `seed: u64`, and a `std.Tape` after it, runs with one seed: that of its last failure, or 0. Tests with other generated parameters cannot be debugged.
+- An error that leaves the test with `?` does not stop the debugger. The Debug Console shows it.
+- The copy has only Blood files, the lock file and the fetched packages. A test that needs other files to compile, such as C code, does not build.
 
 Debugging needs `lldb-dap`. On macOS it comes with Xcode or its Command Line Tools (`xcode-select --install`), on Linux with LLDB 18 or newer. For Windows, see [Windows](#windows). Without it, the extension uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) if that is installed.
 
@@ -208,7 +214,7 @@ Run **Tasks: Run Task** and choose **blood**, or add a task to `.vscode/tasks.js
 }
 ```
 
-`command` is `check`, `build`, `run`, `test` or `lint`. `args` and `root` are optional. A relative `root` starts at the workspace folder.
+`command` is `check`, `build`, `run`, `test`, `lint` or `bench`. `args` and `root` are optional. A relative `root` starts at the workspace folder.
 
 ## Colours
 

@@ -9,6 +9,7 @@ import {
   findUnits,
   openingBracket,
   splitStatements,
+  type Range,
 } from './statements';
 
 export type TestInputs = {
@@ -71,20 +72,27 @@ export const testModes = ({
 /** Longer than any name of an attribute with the space after it. */
 const MAX_ATTRIBUTE_NAME = 500;
 
-const readParameters = (
-  code: string,
-  nameEnd: number,
-): TestInputs['parameters'] => {
+type Parameter = {
+  /** `mut`, `move` or empty. */
+  readonly mode: string;
+  readonly name: string;
+  readonly type: string;
+};
+
+/** The parameters after the name of a test. */
+export const readParameters = (code: string, nameEnd: number): Parameter[] => {
   const open = nameEnd + code.slice(nameEnd).search(/\S/);
   if (code[open] !== '(') return [];
   const end = closingBracket(code, open);
   if (end === undefined) return [];
   return splitStatements(code, { start: open + 1, end }, ',').flatMap(
     (range) => {
-      const match = /^(?:(?:mut|move)\s+)?(\w+)\s*:\s*(\S.*)$/s.exec(
+      const match = /^(?:(mut|move)\s+)?(\w+)\s*:\s*(\S.*)$/s.exec(
         code.slice(range.start, range.end),
       );
-      return match ? [{ name: match[1] ?? '', type: match[2] ?? '' }] : [];
+      if (!match) return [];
+      const [, mode = '', name = '', type = ''] = match;
+      return [{ mode, name, type: type.trimEnd() }];
     },
   );
 };
@@ -96,9 +104,19 @@ const skipSpaceBefore = (code: string, offset: number): number => {
   return end;
 };
 
-/** Walks up through the attributes that end at `end`, over comments too. */
-const readTags = (text: string, code: string, end: number): string[] => {
-  const tags: string[] = [];
+type Attribute = {
+  readonly name: string;
+  readonly start: number;
+  /** The content of its brackets, if it has any. */
+  readonly content: Range | undefined;
+};
+
+/**
+ * Walks up through the attributes that end at `end`, over comments too. The
+ * nearest one comes first.
+ */
+export const attributesAbove = (code: string, end: number): Attribute[] => {
+  const attributes: Attribute[] = [];
   let offset = skipSpaceBefore(code, end);
   while (offset > 0) {
     const close = offset - 1;
@@ -108,16 +126,27 @@ const readTags = (text: string, code: string, end: number): string[] => {
       code.slice(Math.max(0, nameEnd - MAX_ATTRIBUTE_NAME), nameEnd),
     );
     if (!name) break;
-    if (name[1] === 'tag' && open !== undefined) {
-      for (const literal of code.slice(open, close).matchAll(/"[^"]+"/g)) {
-        const first = open + literal.index + 1;
-        tags.push(text.slice(first, first + literal[0].length - 2));
-      }
-    }
-    offset = skipSpaceBefore(code, nameEnd - name[0].length);
+    const start = nameEnd - name[0].length;
+    attributes.push({
+      name: name[1] ?? '',
+      start,
+      content: open === undefined ? undefined : { start: open + 1, end: close },
+    });
+    offset = skipSpaceBefore(code, start);
   }
-  return tags;
+  return attributes;
 };
+
+const readTags = (text: string, code: string, end: number): string[] =>
+  attributesAbove(code, end).flatMap(({ name, content }) => {
+    if (name !== 'tag' || !content) return [];
+    const { start } = content;
+    return Array.from(
+      code.slice(start, content.end).matchAll(/"[^"]+"/g),
+      ({ 0: literal, index }) =>
+        text.slice(start + index + 1, start + index + literal.length - 1),
+    );
+  });
 
 /** Reads the parameters and tags of the tests of one file. */
 export const testInputsOf = (
