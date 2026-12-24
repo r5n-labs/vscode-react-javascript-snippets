@@ -181,7 +181,8 @@ const debugProgram = async (): Promise<void | Skipped> => {
       () => undefined,
       ({ code }: { readonly code?: number | string }) => code,
     );
-    if (reason !== undefined) {
+    // A system error, such as a missing DLL. Other codes are for the test.
+    if (typeof reason === 'number' && reason >= 0xc0_00_00_00) {
       return { skipped: `lldb-dap does not start here (${reason})` };
     }
   }
