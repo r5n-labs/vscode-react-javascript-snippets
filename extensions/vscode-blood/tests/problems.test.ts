@@ -642,6 +642,12 @@ test.each<[string, object, 'lock' | 'fetch' | undefined]>([
     { file: 'package.blood', line: 4, column: 20 },
     'fetch',
   ],
+  // Another lock would name the same version.
+  [
+    'package.lock: `greet` exceeds its package.blood edge: the version floor',
+    { file: 'package.blood', line: 4, column: 20 },
+    undefined,
+  ],
   // `blood pkg lock` cannot read such a file either.
   [
     'package.lock: 1:1: expected a constructor',

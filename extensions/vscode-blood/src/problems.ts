@@ -284,9 +284,12 @@ export type ProjectError = {
   readonly line: number;
   /** Zero-based, in Unicode scalars. */
   readonly column: number;
+  /** Other places that explain the error. */
+  readonly notes?: readonly Note[];
 };
 
 const PLACE = /^ *--> (.+\.blood):(\d+):(\d+)$/m;
+const PLACE_OF_NOTE = /^ at (.+\.blood):(\d+):(\d+) \(expr \d+\): (.+)$/gm;
 /** Errors in a signature have only this. */
 const PLACE_IN_HEADLINE = /^.* \(in (.+\.blood):(\d+):(\d+)\)$/;
 
@@ -315,6 +318,15 @@ export const parseCheckErrors = (
       diagnostic.matchAll(/^ +(hint: .+)$/gm),
       ([, hint = '']) => hint,
     );
+    const notes = Array.from(
+      diagnostic.matchAll(PLACE_OF_NOTE),
+      ([, noteFile = '', noteLine, noteColumn, note = '']): Note => ({
+        text: note,
+        file: noteFile,
+        line: Math.max(0, Number(noteLine) - 1),
+        column: Math.max(0, Number(noteColumn) - 1),
+      }),
+    );
     // The language server gives the same codes.
     const code = kind === 'unsupported' ? `unsupported:${name}` : name;
     return [
@@ -324,6 +336,7 @@ export const parseCheckErrors = (
         file,
         line: Math.max(0, Number(line) - 1),
         column: Math.max(0, Number(column) - 1),
+        ...(notes.length > 0 ? { notes } : {}),
       },
     ];
   });
@@ -355,9 +368,13 @@ const parseDependencyError = (
   const offset = (named ?? /\bdeps\b/.exec(text))?.index ?? 0;
   const before = text.slice(0, offset).split('\n');
   const command = /\bblood pkg (\w+)/.exec(detail)?.[1] ?? 'lock';
+  // Another lock would name the same version.
+  const hint = detail.includes('the version floor')
+    ? 'the locked version is lower than `version` in the manifest, so change `tag` or `version` there'
+    : `run \`blood pkg ${command}\``;
   return {
     code: isLock ? LOCK_ERROR : 'manifest',
-    message: isLock ? `${message}\nhint: run \`blood pkg ${command}\`` : detail,
+    message: isLock ? `${message}\nhint: ${hint}` : detail,
     file,
     line: before.length - 1,
     column: [...(before.at(-1) ?? '')].length,
