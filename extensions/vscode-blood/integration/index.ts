@@ -291,6 +291,15 @@ const quickFixesFor = (
     'quickfix',
   );
 
+/**
+ * VS Code takes back a request for quick fixes when another extension, such as
+ * one of its own, registers some in the meantime. An editor then asks again.
+ */
+const unlessCancelled = (error: unknown): undefined => {
+  if (error instanceof Error && error.name === 'Canceled') return undefined;
+  throw error;
+};
+
 const nonEmpty = <Item>(items: readonly Item[]): readonly Item[] | undefined =>
   items.length > 0 ? items : undefined;
 
@@ -913,7 +922,12 @@ pub fn open() -> bool {
                   [
                     codeOf(error),
                     typeof error.code,
-                    (await quickFixesFor(uri, error))
+                    (
+                      (await quickFixesFor(uri, error).then(
+                        undefined,
+                        unlessCancelled,
+                      )) ?? []
+                    )
                       .map(({ title }) => title)
                       // VS Code adds these for its own assistant.
                       .filter((title) => !/^(?:Fix|Explain)$/.test(title)),
