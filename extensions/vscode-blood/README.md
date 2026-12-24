@@ -141,6 +141,8 @@ A configuration in `launch.json` can name the program and its input:
 
 `cwd` sets the folder in which the program runs. The output appears in the Debug Console, and the program cannot read from the keyboard. With CodeLLDB, stop and start the program after a change; Restart does not build it again.
 
+`initCommands` lists LLDB commands to run before the program is loaded. On Linux, the extension turns off the lookup of debug symbols on the network, because it can delay the start by more than a minute. To turn it on again, add `"settings set symbols.enable-external-lookup true"` to the list.
+
 ## Packages
 
 In `package.blood` and `workspace.blood`, completion offers fields, capabilities, sources, package names and member folders. Hover explains them, and says for a package what it may use and what needs it.
