@@ -9,7 +9,7 @@ All notable changes to Blood Lang Tools are listed here. The format follows [Kee
 - Rename Symbol for functions, types, constants, fields, variants, traits, services, layers and operations. Blood checks each rename in a private copy of the project first.
 - Rename Symbol for variables and parameters. Blood confirms that every place still means the same variable, and otherwise the name stays.
 - Tests on save: turn on continuous run for the profile Run, and each save runs the tests whose result it can change.
-- Debugging with breakpoints, stepping and the call stack, through `lldb-dap` or CodeLLDB. Values of variables are not shown, because Blood does not describe them yet.
+- Debugging with breakpoints, stepping and the call stack, through `lldb-dap` or CodeLLDB. With Blood 0.0.21 you also see the values of many variables.
 - A Run button in the editor title and above every `main` that Blood can start, also in single files.
 - Run Tests That Reach This, which runs every test that uses the code at the cursor.
 - Go to Implementations for traits, services and their operations, and Go to Type Definition.
@@ -26,9 +26,14 @@ All notable changes to Blood Lang Tools are listed here. The format follows [Kee
 
 - The code of an error is a link to the compiler's explanation.
 - A number without a type has a clearer message.
-- Without the language server, the errors that appear after a save have all quick fixes.
+- Without the language server, the errors that appear after a save have almost all quick fixes.
 - Directly after an installation or an update of Blood, completion, hover, signature help and go to definition no longer wait for the index of the standard library when they need only names of your project. A list gets the names of the library as soon as they are there.
 - The quick fix for `package.lock` runs in a notification that can cancel it, instead of a task, and asks before a package gets more rights.
+
+### Fixed
+
+- Completion after a dot lists the operations of a `pub impl`.
+- The hover of a public field no longer writes `pub` in the middle of its name.
 
 ## [0.2.1] - 2026-12-24
 

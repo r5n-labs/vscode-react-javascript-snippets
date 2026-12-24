@@ -49,8 +49,8 @@ Editor support for the [Blood](https://blood-lang.org) programming language: err
 | Find references    | All uses of functions, types, methods, fields, enum variants and trait operations of your project.                                                                            |
 | Symbols, folding   | Outline, breadcrumbs, workspace symbol search and code folding.                                                                                                               |
 | Test Explorer      | Finds, runs and reports the tests in your project. See [Tests and simulation](#tests-and-simulation).                                                                         |
-| Run button         | In the editor title and above every `main` that Blood can start.                                                                                                              |
-| Debugging          | Breakpoints, stepping and the call stack. See [Debugging](#debugging).                                                                                                        |
+| Run button         | In the editor title and above every `main` that Blood can start. Click it again to start the program anew.                                                                    |
+| Debugging          | Breakpoints, stepping, the call stack and variables. See [Debugging](#debugging).                                                                                             |
 | Packages           | Completion, hover and repairs for manifests. See [Packages](#packages).                                                                                                       |
 | Tasks              | `check`, `build`, `run`, `test` and `lint`.                                                                                                                                   |
 
@@ -62,7 +62,7 @@ Everything in the second table comes from your installed compiler: from `blood l
 
 - Go to definition for local variables and parameters.
 - Formatting. Blood 0.0.21 has no formatter.
-- Values of variables in the debugger, because Blood 0.0.20 does not describe them. Tests and single files without a package cannot be debugged.
+- Debugging of tests and of single files without a package.
 - VS Code for the Web.
 
 ## Requirements
@@ -100,7 +100,7 @@ Blood 0.0.21 is the first version with a release for Windows, and Blood calls it
 
 ## Changes in the whole project
 
-**Rename Symbol** (F2) works for functions, types, constants, fields, variants, traits, services, layers, the operations of traits and services, and for variables and parameters. Blood checks each rename in a private copy of the project. You get the edit only if the copy compiles and still means the same, and otherwise the reason. This can take ten seconds or more.
+**Rename Symbol** (F2) works for functions, types, constants, fields, variants, traits, services, layers, the operations of traits and services, and for variables and parameters. Blood checks each rename in a private copy of the project. You get the edit only if the copy compiles and still means the same, and otherwise the reason. This can take ten seconds or more. To stop it, choose **Cancel** in the notification that appears after a second.
 
 - The project must have no errors, because an error can hide a place that uses the name.
 - Comments and plain text keep the old name. Names in `${...}` change too.
@@ -114,6 +114,8 @@ Blood 0.0.21 is the first version with a release for Windows, and Blood calls it
 ## Debugging
 
 Set breakpoints and press F5. Without a `launch.json`, this starts the `main` function of the open file, then the `entry` of its package, or asks you. When the program traps, for example at an index out of range, the debugger stops at that line.
+
+You see the values of variables if Blood describes them to the debugger. Blood 0.0.20 describes none. Blood 0.0.21 describes numbers, truth values and structs, but not every variable: enums, for example, are missing. A list shows its length and address, and a text only its address.
 
 Debugging needs `lldb-dap`. On macOS it comes with Xcode or its Command Line Tools (`xcode-select --install`), on Linux with LLDB 18 or newer, on Windows with LLVM. Without it, the extension uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) if that is installed.
 
