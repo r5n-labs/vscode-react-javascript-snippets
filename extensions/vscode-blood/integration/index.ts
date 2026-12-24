@@ -6,17 +6,22 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { basename, delimiter, join } from 'node:path';
+import { promisify } from 'node:util';
 
 import {
   commands,
   ConfigurationTarget,
+  debug,
   DiagnosticSeverity,
   extensions,
   languages,
+  Location,
   Position,
   Range,
   Selection,
+  SourceBreakpoint,
   TabInputWebview,
   tasks,
   Uri,
@@ -26,10 +31,10 @@ import {
   type CodeAction,
   type CodeLens,
   type CompletionList,
+  type DebugSession,
   type Diagnostic,
   type Hover,
   type InlayHint,
-  type Location,
   type LocationLink,
   type SignatureHelp,
   type Task,
@@ -40,6 +45,7 @@ import {
   assertEqual,
   eventually,
   runSuite,
+  type Skipped,
 } from '../../../scripts/integrationSuite';
 
 const EXTENSION_ID = 'r5n.blood-tools';
@@ -108,6 +114,134 @@ const positionAfter = (document: TextDocument, text: string): Position =>
   document.positionAt(
     document.offsetAt(positionOf(document, text)) + text.length,
   );
+
+/** The folder of an lldb-dap, wherever the extension has to find one. */
+const findDebugger = async (): Promise<string | undefined> => {
+  const folders = (process.env['PATH'] ?? '').split(delimiter).filter(Boolean);
+  if (process.platform === 'darwin') {
+    const selected = await promisify(execFile)('/usr/bin/xcode-select', [
+      '-p',
+    ]).catch(() => undefined);
+    if (selected) folders.push(join(selected.stdout.trim(), 'usr', 'bin'));
+  }
+  const listings = await Promise.all(
+    folders.map(async (folder) => ({
+      folder,
+      names: await readdir(folder).catch((): string[] => []),
+    })),
+  );
+  return listings.find(({ names }) =>
+    names.some((name) =>
+      process.platform === 'win32'
+        ? name.toLowerCase() === 'lldb-dap.exe'
+        : /^lldb-dap(?:-\d+)?$/.test(name),
+    ),
+  )?.folder;
+};
+
+type DebugMessage = {
+  readonly event?: string;
+  readonly body?: {
+    readonly reason?: string;
+    readonly threadId?: number;
+    readonly output?: string;
+  };
+};
+type StackTrace = {
+  readonly stackFrames: readonly {
+    readonly name: string;
+    readonly line: number;
+    readonly source?: { readonly path?: string };
+  }[];
+};
+
+const STEPS = `namespace steps
+
+fn double(n: u8) -> u8 {
+    let twice = n * 2
+    twice + 1
+}
+
+fn main() -> u8 {
+    let start: u8 = 20
+    let result = double(start)
+    result - 41
+}
+`;
+
+/** Presses F5 in a small package, waits for a breakpoint and stops. */
+const debugProgram = async (): Promise<void | Skipped> => {
+  const found = await findDebugger();
+  if (found === undefined) return { skipped: 'there is no lldb-dap here' };
+  console.log(`        lldb-dap is in ${found}`);
+
+  const folder = file('steps').fsPath;
+  await mkdir(folder);
+  await writeFile(
+    join(folder, 'package.blood'),
+    'Package {\n    name: "steps"\n    version: "0.1.0"\n    entry: "steps.main"\n}\n',
+  );
+  await writeFile(join(folder, 'main.blood'), STEPS);
+  const document = await open('steps/main.blood');
+  const breakpoint = new SourceBreakpoint(
+    // The second line of `double`.
+    new Location(document.uri, new Position(4, 0)),
+  );
+
+  const events: DebugMessage[] = [];
+  let session: DebugSession | undefined;
+  let hasEnded = false;
+  const subscriptions = [
+    debug.registerDebugAdapterTrackerFactory('blood', {
+      createDebugAdapterTracker: () => ({
+        onDidSendMessage: (message: DebugMessage) => {
+          if (message.event !== undefined) events.push(message);
+        },
+      }),
+    }),
+    debug.onDidStartDebugSession((started) => {
+      session = started;
+    }),
+    debug.onDidTerminateDebugSession(() => {
+      hasEnded = true;
+    }),
+  ];
+  debug.addBreakpoints([breakpoint]);
+  try {
+    await commands.executeCommand('workbench.action.debug.start');
+    const stopped = await eventually('the breakpoint', () => {
+      const stop = events.find(({ event }) => event === 'stopped');
+      if (stop || !hasEnded) return stop;
+      const output = events.map(({ body }) => body?.output ?? '').join('');
+      throw new Error(`The program ended without a stop:\n${output}`);
+    });
+    assertEqual(stopped.body?.reason, 'breakpoint');
+    if (!session) throw new Error('No debug session has started');
+    const { stackFrames }: StackTrace = await session.customRequest(
+      'stackTrace',
+      { threadId: stopped.body?.threadId },
+    );
+    assertEqual(
+      stackFrames
+        .slice(0, 2)
+        .map(({ name, line, source }) => [
+          name,
+          line,
+          basename(source?.path ?? ''),
+        ]),
+      [
+        ['steps.double', 5, 'main.blood'],
+        ['steps.main', 10, 'main.blood'],
+      ],
+    );
+
+    await debug.stopDebugging(session);
+    await eventually('the end of the session', () => hasEnded || undefined);
+  } finally {
+    debug.removeBreakpoints([breakpoint]);
+    for (const subscription of subscriptions) subscription.dispose();
+  }
+};
 
 const definitionsAt = async (
   document: TextDocument,
@@ -582,8 +716,14 @@ export const run = (): Promise<void> =>
             .filter((title) => title.includes('blood pkg')),
           ['Run `blood pkg lock`'],
         );
-        await rm(folder, { recursive: true });
+        // The file is still open. The retries are for a lint that ends soon,
+        // because Windows keeps the folder in which a program runs.
+        await rm(folder, { recursive: true, maxRetries: 10, retryDelay: 100 });
       },
+    },
+    {
+      name: 'stops at a breakpoint and shows the call stack',
+      run: debugProgram,
     },
     {
       name: 'offers to run a program and runs it',

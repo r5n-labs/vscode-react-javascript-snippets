@@ -6,8 +6,11 @@ import { deepStrictEqual } from 'node:assert/strict';
  */
 export type IntegrationTest = {
   readonly name: string;
-  readonly run: () => Promise<void>;
+  /** Resolves to a reason if this computer lacks what the test needs. */
+  readonly run: () => Promise<void | Skipped>;
 };
+
+export type Skipped = { readonly skipped: string };
 
 const POLL_INTERVAL_MS = 100;
 const TEST_TIMEOUT_MS = 90_000;
@@ -38,7 +41,9 @@ export const assertEqual = (actual: unknown, expected: unknown): void =>
   deepStrictEqual(actual, expected);
 
 /** Some editor events never arrive, and the suite would then wait forever. */
-const withTimeout = async (run: () => Promise<void>): Promise<void> => {
+const withTimeout = async (
+  run: IntegrationTest['run'],
+): Promise<void | Skipped> => {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -47,7 +52,7 @@ const withTimeout = async (run: () => Promise<void>): Promise<void> => {
     );
   });
   try {
-    await Promise.race([run(), timeout]);
+    return await Promise.race([run(), timeout]);
   } finally {
     clearTimeout(timer);
   }
@@ -57,10 +62,16 @@ export const runSuite = async (
   tests: readonly IntegrationTest[],
 ): Promise<void> => {
   const failures: string[] = [];
+  let skipped = 0;
   for (const { name, run } of tests) {
     const startedAt = Date.now();
     try {
-      await withTimeout(run);
+      const result = await withTimeout(run);
+      if (result) {
+        skipped += 1;
+        console.warn(`  SKIP  ${name}: ${result.skipped}`);
+        continue;
+      }
       console.log(`  pass  ${name} (${Date.now() - startedAt} ms)`);
     } catch (error) {
       const detail =
@@ -72,5 +83,6 @@ export const runSuite = async (
   if (failures.length > 0) {
     throw new Error(`${failures.length} of ${tests.length} tests failed`);
   }
-  console.log(`${tests.length} tests passed`);
+  const rest = skipped === 0 ? '' : `, ${skipped} skipped`;
+  console.log(`${tests.length - skipped} tests passed${rest}`);
 };
