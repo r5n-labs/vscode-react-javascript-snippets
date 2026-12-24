@@ -37,6 +37,14 @@ const MISSING_TEXTS: Partial<Record<string, (detail: string) => string>> = {
   reserved_copy: () =>
     '`copy` and `clone` belong to the language: rename the function.',
   unbound_name: (name) => `\`${name}\` is not bound, or it is private.`,
+  sealed_field_read: (name) =>
+    `The field \`${name}\` is private in another package: read it with a public function of its type.`,
+  sealed_field_write: (name) =>
+    `The field \`${name}\` is private: only the namespace of its type can give it a value.`,
+  privacy_violation: (detail) =>
+    detail.includes(' ')
+      ? 'Only the namespace of this type can build it or take it apart, because it has a private field or is `linear`.'
+      : `Only the namespace of its type can build or match \`${detail}\`, because it has a private part or is \`linear\`.`,
   contract_violation_static: () =>
     'This breaks a rule of the type, or a `requires` or `ensures`: change the value or the rule.',
   service_wiring: (name) => `\`${name}\` uses a service that it does not hold.`,
@@ -52,7 +60,10 @@ export const explain = (code: string, raw: string): Explanation => {
   const [head = '', ...rest] = raw.split(/\n(?=(?:hint|note): )/);
   const plain = head.replace(/^(?:rejected|unsupported) [\w ]+?(?:: |$)/, '');
   const missing = MISSING_TEXTS[code];
-  const isBare = /^(?:[\w.]*|found `[^`]+`)$/.test(plain);
+  const isBare =
+    /^(?:[\w.]*|found `[^`]+`|(?:priv|linear) struct (?:literal|pattern))$/.test(
+      plain,
+    );
   const hint = rest.find((part) => part.startsWith('hint: '))?.slice(6);
   const message = missing && isBare ? missing(plain) : plain || (hint ?? raw);
 
