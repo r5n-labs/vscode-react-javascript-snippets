@@ -309,15 +309,17 @@ const getSnapshotBeforeUpdate: OthersSnippet = {
 const createContext: OthersSnippet = {
   key: 'createContext',
   prefix: 'rcontext',
-  body: [`const ${Placeholders.FirstTab} = React.createContext();`],
-  description: 'Create React context',
+  body: [
+    `const ${Placeholders.FirstTab} = createContext(${Placeholders.SecondTab});`,
+  ],
+  description: 'Creates a context with a default value',
 };
 
 const createRef: OthersSnippet = {
   key: 'createRef',
   prefix: 'cref',
-  body: [`this.${Placeholders.FirstTab}Ref = React.createRef();`],
-  description: 'Create ref statement used inside constructor',
+  body: [`this.${Placeholders.FirstTab}Ref = createRef();`],
+  description: 'Creates a ref in the constructor of a class component',
 };
 
 const componentSetStateObject: OthersSnippet = {

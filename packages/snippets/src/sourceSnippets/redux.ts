@@ -67,7 +67,7 @@ const reduxSelector: ReduxSnippet = {
   key: 'reduxSelector',
   prefix: 'rxselect',
   body: [
-    "import { createSelector } from 'reselect';",
+    "import { createSelector } from '@reduxjs/toolkit';",
     '',
     `export const ${Placeholders.FirstTab} = createSelector(`,
     `  [(state) => state.${Placeholders.SecondTab}],`,

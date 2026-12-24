@@ -4,8 +4,10 @@ type ModernReactMapping = {
   importCreateRoot: 'imrdc';
   reactActivity: 'ract';
   reactArrowFunctionComponentWithRef: 'rafref';
+  reactErrorBoundary: 'rerrb';
   reactLazy: 'rlazy';
   reactRoot: 'rroot';
+  reactSuspense: 'rsus';
   reactViewTransition: 'rvt';
 };
 
@@ -46,7 +48,7 @@ const reactLazy: ModernReactSnippet = {
   body: [
     `const ${Placeholders.FirstTab} = lazy(() => import('${Placeholders.SecondTab}'));`,
   ],
-  description: 'Loads a component on demand; render it inside Suspense',
+  description: 'Loads a component on demand; render it inside Suspense (rsus)',
 };
 
 const reactActivity: ModernReactSnippet = {
@@ -65,7 +67,8 @@ const reactViewTransition: ModernReactSnippet = {
   key: 'reactViewTransition',
   prefix: 'rvt',
   body: ['<ViewTransition>', `  ${Placeholders.FirstTab}`, '</ViewTransition>'],
-  description: 'Animates children in a transition (React 19.3+)',
+  description:
+    'Animates children in a transition (React 19.3+, import from react)',
   scope: JSX_SCOPE,
 };
 
@@ -82,11 +85,51 @@ const reactArrowFunctionComponentWithRef: ModernReactSnippet = {
   description: 'Creates a component that takes ref as a prop (React 19+)',
 };
 
+const reactSuspense: ModernReactSnippet = {
+  key: 'reactSuspense',
+  prefix: 'rsus',
+  body: [
+    `<Suspense fallback={${Placeholders.FirstTab}}>`,
+    `  ${Placeholders.SecondTab}`,
+    '</Suspense>',
+  ],
+  description: 'Shows a fallback until its children have loaded',
+  scope: JSX_SCOPE,
+};
+
+const reactErrorBoundary: ModernReactSnippet = {
+  key: 'reactErrorBoundary',
+  prefix: 'rerrb',
+  body: [
+    "import { Component } from 'react';",
+    '',
+    `export class ${Placeholders.ComponentName} extends Component {`,
+    '  state = { hasError: false };',
+    '',
+    '  static getDerivedStateFromError() {',
+    '    return { hasError: true };',
+    '  }',
+    '',
+    '  componentDidCatch(error, info) {',
+    `    ${Placeholders.FirstTab}`,
+    '  }',
+    '',
+    '  render() {',
+    '    return this.state.hasError ? this.props.fallback : this.props.children;',
+    '  }',
+    '}',
+  ],
+  description: 'Creates an error boundary that shows a fallback',
+  scope: JAVASCRIPT_SCOPE,
+};
+
 export default [
   importCreateRoot,
   reactActivity,
   reactArrowFunctionComponentWithRef,
+  reactErrorBoundary,
   reactLazy,
   reactRoot,
+  reactSuspense,
   reactViewTransition,
 ];

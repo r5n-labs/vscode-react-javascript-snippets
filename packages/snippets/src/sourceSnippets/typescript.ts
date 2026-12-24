@@ -1,4 +1,4 @@
-import { Placeholders, SnippetMapping } from '../types';
+import { Placeholders, SnippetMapping, TYPESCRIPT_SCOPE } from '../types';
 
 import {
   exportDefault,
@@ -270,7 +270,7 @@ const routeWithLoaderActionTypescript: TypescriptSnippet = {
   description: 'React Router v6.4+ TypeScript route with loader and action',
 };
 
-export default [
+const typescriptSnippets: readonly TypescriptSnippet[] = [
   exportType,
   exportInterface,
   typescriptReactClassComponent,
@@ -286,3 +286,9 @@ export default [
   typescriptReactNativeArrowFunctionComponentWithStyles,
   routeWithLoaderActionTypescript,
 ];
+
+// Types are a syntax error in a JavaScript file.
+export default typescriptSnippets.map((snippet) => ({
+  scope: TYPESCRIPT_SCOPE,
+  ...snippet,
+}));

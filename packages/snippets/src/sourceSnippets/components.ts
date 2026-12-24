@@ -108,8 +108,7 @@ const reactFunctionalComponentWithPropTypes: ComponentsSnippet = {
     ...exportDefault,
     '',
   ],
-  description:
-    'Creates a React Functional Component with PropTypes (React 17-18; ignored by React 19)',
+  description: 'Creates a React Functional Component with PropTypes',
 };
 
 const reactArrowFunctionExportComponent: ComponentsSnippet = {
@@ -155,8 +154,7 @@ const reactArrowFunctionComponentWithPropTypes: ComponentsSnippet = {
     `${Placeholders.ComponentName}.propTypes = {};`,
     ...exportDefault,
   ],
-  description:
-    'Creates a React Arrow Function Component with PropTypes (React 17-18; ignored by React 19)',
+  description: 'Creates a React Arrow Function Component with PropTypes',
 };
 
 const reactClassExportComponentWithPropTypes: ComponentsSnippet = {
@@ -250,8 +248,7 @@ const reactFunctionMemoComponentWithPropTypes: ComponentsSnippet = {
     `${Placeholders.ComponentName}.propTypes = {};`,
     ...exportDefault,
   ],
-  description:
-    'Creates a React Memo Function Component with PropTypes (React 17-18; ignored by React 19)',
+  description: 'Creates a React Memo Function Component with PropTypes',
 };
 
 const reactClassComponentPropTypes: ComponentsSnippet = {
@@ -338,8 +335,7 @@ const reactFunctionalComponentReduxPropTypes: ComponentsSnippet = {
     '};',
     ...reduxComponentExport,
   ],
-  description:
-    'DEPRECATED: React Redux function component with PropTypes (React 17-18; ignored by React 19)',
+  description: 'DEPRECATED: React Redux function component with PropTypes',
 };
 
 export default [
