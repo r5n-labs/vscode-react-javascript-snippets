@@ -9,19 +9,18 @@ suffix=''; [ "$RUNNER_OS" = Windows ] && suffix='.exe'
 blood build steps.main --dev --symbols -o "../out$suffix" --db ../db; cd ..
 if [ "$RUNNER_OS" = Windows ]; then
   bin='/c/Program Files/LLVM/bin'
-  lldb="$bin/lldb.exe"; dap="$bin/lldb-dap.exe"
-  "$bin/llvm-readobj.exe" --coff-imports "$bin/liblldb.dll" | grep -iE '^ *Name: .*(python|dll)' | sort -u
-  ls -d /c/hostedtoolcache/windows/Python/*/x64/python3*.dll
-  "$bin/llvm-pdbutil.exe" dump --files "out.pdb" 2>&1 | grep -i steps | head
-  "$bin/llvm-pdbutil.exe" dump --symbols "out.pdb" 2>&1 | grep -iE 'steps[._].*double' -A4 | head
-  time choco install python310 -y --no-progress 2>&1 | tail -4
-  ls -d /c/Python310/python3*.dll
-  export PATH="/c/Python310:$PATH"
+  "$bin/llvm-pdbutil.exe" dump -l out.pdb 2>&1 | grep -aE '\.(blood|c|cpp|asm)' | sort | uniq -c | sort -rn | head -5
+  echo "names of .blood files in the pdb: $(grep -aoc '\.blood' out.pdb), in the exe: $(grep -aoc '\.blood' out.exe)"
+  "$bin/llvm-pdbutil.exe" dump --publics out.pdb 2>&1 | grep -aE 'steps' | head -4
+  "$bin/lldb-dap.exe" --help > /dev/null; echo "lldb-dap: $?"
 else
-  lldb=$(ls /usr/bin/lldb-[0-9]* | tail -1); dap=$(ls /usr/bin/lldb-dap-[0-9]* | tail -1)
-  $(ls /usr/bin/llvm-dwarfdump-* | tail -1) --name=steps.double out | head -40
-  $(ls /usr/bin/llvm-dwarfdump-* | tail -1) --debug-info out | grep -A12 'DW_TAG_compile_unit' | head -30
+  lldb=$(ls /usr/bin/lldb-[0-9]* | tail -1); dump=$(ls /usr/bin/llvm-dwarfdump-* | tail -1)
+  "$dump" --name=steps.double --show-children out | head -40
+  printf 'namespace steps\n\nfn main() -> u8 {\n    let xs: Vec<u8> = [1, 2]\n    let n = xs.len()\n    if n == 2 { 0 } else { 1 }\n}\n' > steps/main.blood
+  (cd steps && blood build steps.main --dev --symbols -o ../step --db ../db)
+  for avoid in '^std\.' '^(blood\$)?std\.'; do
+    timeout 60 "$lldb" --batch -o "settings set target.process.thread.step-avoid-regexp $avoid" -o 'settings show target.process.thread.step-avoid-regexp' \
+      -o 'breakpoint set -f main.blood -l 5' -o run -o 'thread step-in' -o bt step 2>&1 | grep -E 'avoid-regexp|frame #0'
+  done
 fi
-timeout 30 "$dap" --help 2>&1 | head -3; echo "lldb-dap: ${PIPESTATUS[0]}"
-timeout 90 "$lldb" --batch -o 'breakpoint set -f main.blood -l 5' -o run -o bt -o 'frame variable' -o 'image lookup -v -n steps.double' -o 'image list' "out$suffix" 2>&1 | head -80
 exit 0
