@@ -113,6 +113,8 @@ Blood 0.0.21 is the first version with a release for Windows, and Blood calls it
 
 ## Debugging
 
+![A variable gets a new name in every place, and a breakpoint stops the program where the variable shows its value](https://raw.githubusercontent.com/r5n-labs/vscode-snippets/develop/extensions/vscode-blood/images/debug.gif)
+
 Set breakpoints and press F5. Without a `launch.json`, this starts the `main` function of the open file, then the `entry` of its package, or asks you. When the program traps, for example at an index out of range, the debugger stops at that line.
 
 You see the values of variables if Blood describes them to the debugger. Blood 0.0.20 describes none. Blood 0.0.21 describes numbers, truth values and structs, but not every variable: enums, for example, are missing. A list shows its length and address, and a text only its address.
