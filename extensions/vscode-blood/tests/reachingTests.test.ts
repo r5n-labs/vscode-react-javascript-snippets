@@ -187,6 +187,7 @@ test('finds the name of an impl for any type', () => {
     impl('a.points', 'impl Area for std.Vec<Point>'),
     impl('a.bytes', 'impl Area for std.Vec<u8>'),
     impl('a.two', 'impl<A, B> Area for r.a.Two< A, B, >'),
+    impl('a.open', 'pub impl Area for a.Open'),
   ].map(({ sig, ...symbol }) => ({ ...symbol, signature: sig, doc: '' }));
   const nameOf = (header: string): string | undefined => {
     const definition = at('body', `namespace a;\n${header} { body }\n`);
@@ -199,6 +200,7 @@ test('finds the name of an impl for any type', () => {
   expect(nameOf('impl Area for [u8; 4]')).toBe('a.array');
   expect(nameOf('impl lib.Area for Vec<u8>')).toBe('a.bytes');
   expect(nameOf('impl<A, B> Area for Two<\n    A,\n    B,\n>')).toBe('a.two');
+  expect(nameOf('pub impl Area for Open')).toBe('a.open');
   expect(nameOf('impl Area for [u64]')).toBeUndefined();
 });
 

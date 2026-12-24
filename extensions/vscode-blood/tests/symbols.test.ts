@@ -14,6 +14,7 @@ import {
   findMembers,
   isMethodOf,
   joinTables,
+  memberText,
   ownersOf,
   parametersOf,
   parentOf,
@@ -80,6 +81,26 @@ const membersOf = (name: string): string[] => {
 };
 
 describe('declarations in the text of a file', () => {
+  test('a public impl gives its type the operations too', () => {
+    const source = readSource(
+      'namespace a\npub impl Loud for Dog { fn shout(x: Dog) {} }\n',
+    );
+    const [impl] = scanSymbols(source, 'a.blood');
+    expect(readImpl(impl?.signature ?? '')).toEqual({
+      trait: 'Loud',
+      type: 'Dog',
+    });
+  });
+
+  test('the text of a field names its type behind the modifiers', () => {
+    const source = readSource('pub struct Line { pub count: u64, r#fn: str }');
+    const line = findDeclaration(source, 'Line');
+    const texts = line
+      ? findMembers(source, line).map((member) => memberText('Line', member))
+      : [];
+    expect(texts).toEqual(['pub Line.count: u64', 'Line.r#fn: str']);
+  });
+
   test('have their full names and leave out what belongs to an impl', () => {
     expect(findDeclarations(MODEL).map(({ fullName }) => fullName)).toEqual([
       'shop.model.Line',

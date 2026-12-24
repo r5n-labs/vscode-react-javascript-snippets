@@ -1,5 +1,5 @@
 import { afterAll, expect, mock, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -73,6 +73,8 @@ test('leaves tests with their own namespace out for code only', () => {
 
 test('writes the line once, into an empty file that the user opens', async () => {
   await writeFile(join(folder, 'shop.blood'), 'namespace old\n');
+  // The store that blood keeps in the root of every project.
+  await mkdir(join(folder, '.blood'));
   // The old side of a comparison has the same path as the file.
   openDocuments = [
     ['git', 'namespace old'],

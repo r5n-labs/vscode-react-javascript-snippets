@@ -48,7 +48,7 @@ export type ReachingTests =
   | { readonly _tag: 'Refused'; readonly reason: string }
   | { readonly _tag: 'Cancelled' };
 
-const IMPL = /^impl\b/gm;
+const IMPL = /^(?:(?:pub|priv)[ \t]+)*impl\b/gm;
 /** Attributes on a line of their own. */
 const ATTRIBUTES = /^\s*(?:@[\w.]+(?:\([^()]*\))?\s*)+$/;
 
@@ -96,8 +96,8 @@ const definitionAround = (
       body && kind !== 'type' ? body.end + 1 : looseEnd(code, name.end);
     if (offset <= end) return { _tag: 'Named', name: fullName };
   }
-  for (const { index } of code.matchAll(IMPL)) {
-    const body = bodyAfter(code, index + 'impl'.length);
+  for (const { 0: start, index } of code.matchAll(IMPL)) {
+    const body = bodyAfter(code, index + start.length);
     if (!body || offset < index || offset > body.end + 1) continue;
     const header = code.slice(index, body.start - 1).replaceAll(/\s+/g, ' ');
     return { _tag: 'Impl', header: header.trim() };

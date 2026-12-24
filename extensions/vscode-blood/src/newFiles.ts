@@ -67,9 +67,14 @@ const readSource = async (path: string): Promise<string> => {
 
 const readSiblings = async (file: string): Promise<SiblingFile[]> => {
   const folder = dirname(file);
-  const names = await readdir(folder).catch(() => []);
+  const entries = await readdir(folder, { withFileTypes: true }).catch(
+    () => [],
+  );
   return Promise.all(
-    names
+    entries
+      // The store of blood is a folder with the name `.blood`.
+      .filter((entry) => entry.isFile())
+      .map(({ name }) => name)
       .filter((name) => isSource(name) && name !== basename(file))
       .map(async (name) => ({
         name,

@@ -34,7 +34,7 @@ export type ProjectSymbols = {
   readonly sourceOf: (file: string) => Source | undefined;
 };
 
-const IMPL = /^impl\b[^{\n]*\sfor\s[^{\n]*/gm;
+const IMPL = /^(?:(?:pub|priv)[ \t]+)*impl\b[^{\n]*\sfor\s[^{\n]*/gm;
 
 export const scanSymbols = (source: Source, file: string): BloodSymbol[] => {
   const { text, code } = source;

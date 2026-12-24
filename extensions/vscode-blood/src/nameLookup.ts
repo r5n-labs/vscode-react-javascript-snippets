@@ -48,6 +48,7 @@ import {
   joinTables,
   lastPart,
   memberAt,
+  memberText,
   ownersOf,
   parametersOf,
   parentOf,
@@ -675,7 +676,7 @@ export const describeFound = ({
         code:
           member.kind === 'operation'
             ? member.text
-            : `${lastPart(symbol.name)}.${member.text}`,
+            : memberText(lastPart(symbol.name), member),
         doc: member.doc,
       }
     : {

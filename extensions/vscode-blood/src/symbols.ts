@@ -434,6 +434,12 @@ export const derivedTraits = (
 const MEMBER =
   /^((?:@[\w.]+(?:\([^()]*\))?\s*)*(?:(?:pub|priv|default)\s+)*)(fn\s+)?(?:r#)?([A-Za-z_]\w*)/;
 
+/** `pub Line.count: u64` for a field that its type declares as `pub count`. */
+export const memberText = (owner: string, { text }: Member): string =>
+  text.replace(MEMBER, (whole, modifiers: string) =>
+    [modifiers, owner, '.', whole.slice(modifiers.length)].join(''),
+  );
+
 const HAS_NAMED_PARTS = new Set(['struct', 'enum', VARIANT]);
 
 /** Fields of a struct or variant, variants of an enum, operations of others. */
