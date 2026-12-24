@@ -1041,19 +1041,29 @@ export const registerTesting = (
     return test === undefined ? fileItem : fileItem?.children.get(test);
   };
 
-  /** Runs the chosen tests after each save that can change their results. */
+  /**
+   * Runs the chosen tests after each save that can change their results. The
+   * open places wait until blood can list the tests of their project.
+   */
   const runOnSave = async (
     { include, exclude, profile }: TestRunRequest,
     token: CancellationToken,
+    open: WatchedTests = { include: undefined, exclude: [] },
   ): Promise<void> => {
     let choices = include?.map(choiceOf);
+    let excluded = exclude ?? [];
+    let openChoices = open.include ?? [];
+    let openExcluded = open.exclude;
     const keep = (): void => {
       if (token.isCancellationRequested) return;
       watches.set(token, {
-        include: choices?.flatMap((choice) =>
-          placeOf(currentItem(choice) ?? choice.item),
-        ),
-        exclude: (exclude ?? []).flatMap(placeOf),
+        include: choices && [
+          ...choices.flatMap((choice) =>
+            placeOf(currentItem(choice) ?? choice.item),
+          ),
+          ...openChoices,
+        ],
+        exclude: [...excluded.flatMap(placeOf), ...openExcluded],
       });
     };
     lifetime.signal.addEventListener('abort', keep, { once: true });
@@ -1061,9 +1071,29 @@ export const registerTesting = (
     if (token.isCancellationRequested || lifetime.signal.aborted) return;
     const selected = new Map<string, Selection>();
 
+    /** Tells whether it is certain which tests of a project are chosen. */
+    const settleIn = async (project: Project): Promise<boolean> => {
+      const isHere = ({ root }: TestPlace): boolean => root === project.root;
+      const isOther = (place: TestPlace): boolean => !isHere(place);
+      if (![...openChoices, ...openExcluded].some(isHere)) return true;
+      if (project.state !== 'Listed') await project.listing.rerun();
+      if (project.state !== 'Listed') return false;
+      const itemsAt = (places: readonly TestPlace[]): TestItem[] =>
+        places.filter(isHere).flatMap((place) => itemAt(place) ?? []);
+      choices = choices && [
+        ...choices,
+        ...itemsAt(openChoices).map(choiceOf),
+      ];
+      excluded = [...excluded, ...itemsAt(openExcluded)];
+      openChoices = openChoices.filter(isOther);
+      openExcluded = openExcluded.filter(isOther);
+      return true;
+    };
+
     const selectIn = async (
       project: Project,
     ): Promise<Selection | undefined> => {
+      if (!(await settleIn(project))) return undefined;
       choices = choices?.map((choice) => {
         const current = currentItem(choice);
         return current ? choiceOf(current) : choice;
@@ -1073,14 +1103,17 @@ export const registerTesting = (
         .map(({ item }) => item);
       const [selection] = await select(
         items ?? [project.item],
-        exclude,
+        excluded,
         PLAIN_RUN,
       );
       return selection;
     };
     const onSave = createTestsOnSave(
       choices
-        ? new Set(choices.flatMap((choice) => ownerOf(choice)?.root ?? []))
+        ? new Set([
+            ...choices.flatMap((choice) => ownerOf(choice)?.root ?? []),
+            ...openChoices.map(({ root }) => root),
+          ])
         : [...projects.keys()],
       {
         // blood reads the files, so a result would belong to an older text.
@@ -1141,7 +1174,9 @@ export const registerTesting = (
         const root = await session.rootFor(document.uri);
         const project = root === undefined ? undefined : projects.get(root);
         const isChosen =
-          !choices || choices.some((choice) => ownerOf(choice) === project);
+          !choices ||
+          choices.some((choice) => ownerOf(choice) === project) ||
+          openChoices.some(({ root }) => root === project?.root);
         if (project && isChosen) onSave.saved(project.root);
       };
       background(save());
@@ -1174,15 +1209,17 @@ export const registerTesting = (
     if (lifetime.signal.aborted) return;
     watches.delete(token);
     if (token.isCancellationRequested) return;
-    const items = include?.flatMap((place) => {
+    // Without a listing nobody knows whether an item still exists.
+    const isOpen = (place: TestPlace): boolean => {
       const project = projects.get(place.root);
-      // Without a listing nobody knows whether the item still exists.
-      const item =
-        itemAt(place) ??
-        (project?.state === 'Listed' ? undefined : project?.item);
-      return item ?? [];
-    });
-    if (items?.length === 0) {
+      return !!project && project.state !== 'Listed' && !itemAt(place);
+    };
+    const items = include?.flatMap((place) => itemAt(place) ?? []);
+    const open = {
+      include: include?.filter(isOpen),
+      exclude: exclude.filter(isOpen),
+    };
+    if (items?.length === 0 && open.include?.length === 0) {
       output.info('Tests on save have ended: the chosen tests are gone.');
       return;
     }
@@ -1194,6 +1231,7 @@ export const registerTesting = (
         true,
       ),
       token,
+      open,
     );
   };
 

@@ -147,6 +147,8 @@ let listings = 0;
 /** What blood says about the tests, and the commands that ran them. */
 let cones: Record<string, string> = {};
 const commands: (readonly string[])[] = [];
+/** Whether a syntax error keeps blood from listing the tests. */
+let isBroken = false;
 let stop: { dispose: () => void } = disposable;
 let watches = createWatches();
 let restart = (): void => undefined;
@@ -163,6 +165,7 @@ const list = async (): Promise<ProcessResult> => {
     }
   }
   await answer;
+  if (isBroken) return { _tag: 'Exited', code: 1, stdout: '', stderr: 'error' };
   return { _tag: 'Exited', code: 0, stdout: JSON.stringify(rows), stderr: '' };
 };
 
@@ -205,6 +208,7 @@ beforeEach(async () => {
   tree = createItems();
   answer = Promise.resolve();
   listings = 0;
+  isBroken = false;
   cones = {};
   for (const log of [commands, continuous, started]) log.length = 0;
   await open('m.blood', 'one');
@@ -411,4 +415,28 @@ test('tests on save go on after a restart, until they are stopped', async () => 
   await save(1);
   expect(started).toHaveLength(1);
   expect(watches.size).toBe(0);
+});
+
+test('a restart during a syntax error keeps the choice of tests', async () => {
+  await open('n.blood', 'two');
+  await open('o.blood', 'three');
+  await runAll();
+  started.length = 0;
+  const itemsOf = (file: string): Item[] =>
+    [...tree].filter(([id]) => id === file).map(([, item]) => item);
+  const end = await watch(itemsOf('n.blood'));
+
+  isBroken = true;
+  restart();
+  await Bun.sleep(50);
+  await save(1);
+  expect(started).toEqual([]);
+  // Another restart must not make the project the choice.
+  restart();
+  await Bun.sleep(50);
+
+  isBroken = false;
+  await save(1);
+  expect(started).toMatchObject([{ include: [{ id: 'p.two' }] }]);
+  end();
 });
