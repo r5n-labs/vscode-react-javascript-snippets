@@ -141,10 +141,10 @@ const findDebugger = async (): Promise<string | undefined> => {
 
 type DebugMessage = {
   readonly event?: string;
+  readonly success?: boolean;
   readonly body?: {
     readonly reason?: string;
     readonly threadId?: number;
-    readonly output?: string;
   };
 };
 type StackTrace = {
@@ -189,6 +189,8 @@ const debugProgram = async (): Promise<void | Skipped> => {
   );
 
   const events: DebugMessage[] = [];
+  /** What the debugger said, for the message of a failure. */
+  const log: string[] = [];
   let session: DebugSession | undefined;
   let hasEnded = false;
   const subscriptions = [
@@ -196,7 +198,13 @@ const debugProgram = async (): Promise<void | Skipped> => {
       createDebugAdapterTracker: () => ({
         onDidSendMessage: (message: DebugMessage) => {
           if (message.event !== undefined) events.push(message);
+          const isWorthReading =
+            message.success === false ||
+            ['breakpoint', 'exited', 'output'].includes(message.event ?? '');
+          if (isWorthReading) log.push(JSON.stringify(message));
         },
+        onError: (error) => log.push(String(error)),
+        onExit: (code, signal) => log.push(`lldb-dap: ${code ?? signal}`),
       }),
     }),
     debug.onDidStartDebugSession((started) => {
@@ -212,8 +220,7 @@ const debugProgram = async (): Promise<void | Skipped> => {
     const stopped = await eventually('the breakpoint', () => {
       const stop = events.find(({ event }) => event === 'stopped');
       if (stop || !hasEnded) return stop;
-      const output = events.map(({ body }) => body?.output ?? '').join('');
-      throw new Error(`The program ended without a stop:\n${output}`);
+      throw new Error('The program ended without a stop');
     });
     assertEqual(stopped.body?.reason, 'breakpoint');
     if (!session) throw new Error('No debug session has started');
@@ -237,6 +244,8 @@ const debugProgram = async (): Promise<void | Skipped> => {
 
     await debug.stopDebugging(session);
     await eventually('the end of the session', () => hasEnded || undefined);
+  } catch (error) {
+    throw new Error(`${String(error)}\n${log.join('\n')}`, { cause: error });
   } finally {
     debug.removeBreakpoints([breakpoint]);
     for (const subscription of subscriptions) subscription.dispose();
@@ -1178,6 +1187,46 @@ pub fn open() -> bool {
           },
         );
         assertEqual(first?.range.start, second?.range.start);
+      },
+    },
+    {
+      name: 'reports the errors of a task whose root is a full path',
+      run: async () => {
+        const { uri: broken } = await open('second/broken.blood');
+        const settings = file('.vscode');
+        const root = file('second').fsPath;
+        const task = {
+          type: 'blood',
+          label: 'by path',
+          command: 'check',
+          // People write the drive in capitals, and VS Code does not.
+          root: root.replace(/^[a-z]:/, (drive) => drive.toUpperCase()),
+        };
+        await mkdir(settings.fsPath, { recursive: true });
+        await writeFile(
+          join(settings.fsPath, 'tasks.json'),
+          JSON.stringify({ version: '2.0.0', tasks: [task] }),
+        );
+        try {
+          const configured = await eventually(
+            'the task of the file',
+            async () =>
+              (await tasks.fetchTasks({ type: 'blood' })).find(
+                ({ name }) => name === task.label,
+              ),
+          );
+          await eventually('the error of the language server', () =>
+            diagnosticsFrom(broken, 'blood').length > 0 ? true : undefined,
+          );
+          assertEqual(await runTask(configured), 1);
+          await eventually(
+            'the error of the task',
+            () => diagnosticsFrom(broken, 'blood').length === 2 || undefined,
+            10_000,
+          );
+        } finally {
+          await rm(settings.fsPath, { recursive: true });
+        }
       },
     },
     {
