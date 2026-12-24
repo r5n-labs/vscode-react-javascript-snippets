@@ -49,6 +49,7 @@ import { installGuide } from './binary';
 import { createChangeQueue, type ChangeQueue } from './changeQueue';
 import { CONFIGURATION_SECTION } from './config';
 import { hasEditor } from './editors';
+import { folderToRunIn } from './files';
 import { bloodEnvironment } from './process';
 import { addRegions } from './regions';
 import { findToolchainPin, readToolchainPin, rootManifest } from './roots';
@@ -307,12 +308,19 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
 
   const spawnServer = async (): Promise<ChildProcessWithoutNullStreams> => {
     pin = await readToolchainPin(root);
+    // The client names the project. blood looks at the folder it runs in only
+    // for a pin, to start the version that the project asks for.
+    const cwd = await folderToRunIn(
+      root,
+      dirname(host.database),
+      pin !== undefined && pin !== binary.version,
+    );
     if (stopping) throw new Error('The language server is being stopped');
     wasReady = false;
     output.info(`[${label}] Starting blood lsp in ${root}`);
     // `TransportKind.stdio` would add `--stdio`, which blood refuses.
     const child = spawn(binary.path, ['lsp', '--db', host.database], {
-      cwd: root,
+      cwd,
       env: bloodEnvironment(),
       windowsHide: true,
     });

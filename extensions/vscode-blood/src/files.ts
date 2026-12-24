@@ -1,4 +1,4 @@
-import { rename } from 'node:fs/promises';
+import { mkdir, rename } from 'node:fs/promises';
 
 const isWindows = process.platform === 'win32';
 
@@ -37,4 +37,22 @@ export const moveFolder = async (
       await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
     }
   }
+};
+
+/**
+ * The folder in which a program runs for as long as a project is open. Windows
+ * neither moves nor deletes such a folder, so there it is `neutral`, unless the
+ * program really has to run in the project.
+ */
+export const folderToRunIn = async (
+  root: string,
+  neutral: string,
+  needsRoot: boolean,
+  onWindows = isWindows,
+): Promise<string> => {
+  if (!onWindows || needsRoot) return root;
+  return mkdir(neutral, { recursive: true }).then(
+    () => neutral,
+    () => root,
+  );
 };
