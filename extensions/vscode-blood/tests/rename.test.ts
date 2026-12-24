@@ -76,8 +76,14 @@ void mock.module('vscode', () => ({
     }
   },
 }));
-const { offsetIn, patternsFor, positionIn, registerRename, renameSymbol } =
-  await import('../src/rename');
+const {
+  offsetIn,
+  patternsFor,
+  positionIn,
+  registerRename,
+  renameSymbol,
+  whyFixed,
+} = await import('../src/rename');
 
 type Project = Readonly<Record<string, string>>;
 
@@ -553,6 +559,22 @@ test('keeps names that belong to code outside Blood', async () => {
   expect(result).toMatchObject({
     reason: expect.stringContaining('outside Blood'),
   });
+});
+
+test('says at once that a field inside a variant keeps its name', () => {
+  const declared = {
+    file: 'main.blood',
+    start: NAMES['main.blood'].indexOf('item: Item'),
+  };
+  const target = {
+    symbol: { name: 'shop.List.More', kind: 'variant' },
+    member: { name: 'item', kind: 'field' },
+    declared,
+  } as const;
+  const { sources } = readProject(NAMES);
+  expect(whyFixed(target, declared, sources)).toBe(
+    'Fields inside a variant cannot be renamed.',
+  );
 });
 
 test('maps offsets in the changed text back to the original', () => {

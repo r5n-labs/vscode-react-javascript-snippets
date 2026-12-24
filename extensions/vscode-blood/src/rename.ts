@@ -226,6 +226,9 @@ export const whyFixed = (
   if (entry) {
     return `The program starts at \`${entry.entry}\`, and Blood does not check that name in ${entry.file}. Write the new name there first.`;
   }
+  if (member?.kind === 'field' && symbol.kind === 'variant') {
+    return 'Fields inside a variant cannot be renamed.';
+  }
   // The lookup takes an operation in an `impl` for a function with its name,
   // and one in a `layer` for a member of the layer.
   const code = sources.get(selected.file)?.code ?? '';

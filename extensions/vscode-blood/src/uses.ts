@@ -285,16 +285,25 @@ const ownerText = (source: Source, start: number): string | undefined => {
   return from === undefined ? '.' : code.slice(from, start);
 };
 
+/** From a label in the pattern of an arm to what the arm gives. */
+const TO_ARM =
+  /^\w+[^{}]*\}[\s)}]*(?:(?:if\b|\|)(?:(?!=>)[^;])*)?=>\s*(\{\s*)?/;
+
 /** The places at which the compiler can report a word. */
 const reportedAt = (code: string, { start }: Word): (number | undefined)[] => {
   const label = /^\w+\s*:\s*/.exec(code.slice(start, start + 200));
   const path = pathStart(code, start);
+  const arm = TO_ARM.exec(code.slice(start, start + 1000));
+  const armStart = arm && start + arm[0].length;
   return [
     start,
     path,
     code[path - 1] === '.' ? path - 1 : undefined,
     code[start - 1] === '.' ? valueStart(code, start - 1) : undefined,
     label ? start + label[0].length : undefined,
+    // The arm of a `catch` is reported, and not its pattern.
+    armStart ?? undefined,
+    armStart ? armStart - (arm?.[1]?.length ?? 0) : undefined,
   ];
 };
 

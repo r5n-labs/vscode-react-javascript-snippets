@@ -270,6 +270,41 @@ fn other(count: u64, done: bool) -> u64 { if done { count } else { 0 } }
   expect(words.open.size).toBe(0);
 });
 
+test('a short label in a `catch` is a use, reported at its arm', async () => {
+  const text = `namespace app
+
+struct Big { limit: u64, why: str }
+
+fn a(k: u64) -> u64 {
+    checked(k) catch { Big { limit, .. } => limit }
+}
+
+fn checked(k: u64) -> u64 fails { Big } { fail Big { limit: k, why: "" } }
+`;
+  const { check, texts } = reportInTurn([
+    [
+      {
+        headline:
+          '[check] rejected unknown_field: no `limit` field on this type (app.a)',
+        after: '.. } => ',
+        at: 'limit }',
+      },
+      {
+        headline: '[check] rejected extra_struct_field: limit (app.checked)',
+        after: 'fail Big { limit: ',
+        at: 'k,',
+      },
+    ],
+  ]);
+  const { words, settle } = searchIn(text, 'app.Big#limit');
+  await settle(check);
+  expect(texts.at(-1)).toContain(
+    'Big { blood_tools_renamed: limit, .. } => limit',
+  );
+  expect(words.open.size).toBe(0);
+  expect(words.used.size).toBe(2);
+});
+
 type Failure = {
   /** The headline of blood 0.0.20, up to the place. */
   readonly headline: string;
