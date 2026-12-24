@@ -129,8 +129,12 @@ type ServerHost = {
 
 type ProjectServer = {
   readonly state: () => ServerState;
-  /** Whether the server has a feature, and the document to use it on. */
-  readonly offers: (uri: string, capability: ServerCapability) => boolean;
+  /** Whether the server answers a question that was asked at some time. */
+  readonly offers: (
+    uri: string,
+    capability: ServerCapability,
+    askedAt: number,
+  ) => boolean;
   readonly open: (document: TextDocument) => Promise<void>;
   readonly close: (document: TextDocument) => Promise<void>;
   /** Makes the server read the project from disk again. */
@@ -236,6 +240,11 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
   let pin: string | undefined;
   let wasReady = false;
   let stopping = false;
+  /**
+   * Since when VS Code asks the server too. A question from before that is for
+   * the extension alone, even when it arrives after the server is ready.
+   */
+  let answersSince = Number.POSITIVE_INFINITY;
 
   const setState = (next: ServerState): void => {
     if (stopping) return;
@@ -283,6 +292,7 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
 
   /** Forgets what belongs to a server process that has ended. */
   const forgetProcess = (): void => {
+    answersSince = Number.POSITIVE_INFINITY;
     opened.clear();
     sentAt.clear();
     changes.dispose();
@@ -395,6 +405,20 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
     return opened.has(uri.toString());
   };
 
+  /**
+   * The client registers its providers after it says that it runs. VS Code keeps
+   * the order of messages, so an answer to a later one means that all questions
+   * from before the registration have arrived.
+   */
+  const awaitProviders = async (): Promise<void> => {
+    const current = running;
+    await client.start();
+    await languages.getLanguages();
+    if (current === running && client.isRunning()) {
+      answersSince = performance.now();
+    }
+  };
+
   /** By document. The client library drops the version of a report. */
   const checkedVersions = new Map<string, number | undefined>();
 
@@ -450,6 +474,7 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
           (null as R);
     },
     provideHover: async (document, position, token, next) => {
+      if (performance.now() < answersSince) return undefined;
       const isOpen = await isOpened(document);
       const answer = (await next(document, position, token)) ?? undefined;
       if (!isOpen) return answer;
@@ -462,6 +487,7 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       );
     },
     provideDefinition: async (document, position, token, next) => {
+      if (performance.now() < answersSince) return undefined;
       const isOpen = await isOpened(document);
       const answer = await next(document, position, token);
       const isKnown = Array.isArray(answer) ? answer.length > 0 : answer;
@@ -557,16 +583,17 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       _tag: 'Running',
       version: client.initializeResult?.serverInfo?.version,
     });
+    // Without its providers the extension goes on to answer alone.
+    awaitProviders().catch(() => undefined);
   });
   // `spawnServer` and the error handler report why a start failed.
   client.start().catch(() => undefined);
 
   return {
     state: () => state,
-    // The client runs for a moment before it opens the documents. Until then
-    // only the extension can answer.
-    offers: (uri, capability) =>
+    offers: (uri, capability, askedAt) =>
       state._tag === 'Running' &&
+      answersSince <= askedAt &&
       opened.has(uri) &&
       Boolean(client.initializeResult?.capabilities[capability]),
     // Before the server is ready there is no provider. The client then opens
@@ -939,11 +966,11 @@ export const registerServers = (
 
   return {
     placed: async ({ uri }) => placing.get(uri.toString()),
-    offers: (document, capability) => {
+    offers: (document, capability, askedAt = performance.now()) => {
       const uri = document.uri.toString();
       const root = routes.get(uri);
       if (root === undefined) return false;
-      return servers.get(root)?.offers(uri, capability) === true;
+      return servers.get(root)?.offers(uri, capability, askedAt) === true;
     },
     hasFailed: () =>
       [...servers.values()].some((server) => server.state()._tag === 'Failed'),

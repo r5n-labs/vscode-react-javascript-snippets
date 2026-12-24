@@ -64,11 +64,13 @@ export type ServerCapability =
 
 /**
  * Whether the server of a document has a feature itself. The extension then
- * keeps its own version of that feature quiet.
+ * keeps its own version of that feature quiet. `askedAt` is the time of the
+ * question by `performance.now()`, for an answer that had to wait.
  */
 export type ServerOffers = (
   document: TextDocument,
   capability: ServerCapability,
+  askedAt?: number,
 ) => boolean;
 
 /**

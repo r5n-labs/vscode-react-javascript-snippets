@@ -214,8 +214,8 @@ const createFeatures = (
   let servers: ServerRegistration | undefined;
   let help: LanguageHelp | undefined;
   let packages: ManifestFixes | undefined;
-  const offers: ServerOffers = (document, capability) =>
-    servers?.offers(document, capability) ?? false;
+  const offers: ServerOffers = (...question) =>
+    servers?.offers(...question) ?? false;
 
   const placed: ServerPlaced = async (document) => servers?.placed(document);
 

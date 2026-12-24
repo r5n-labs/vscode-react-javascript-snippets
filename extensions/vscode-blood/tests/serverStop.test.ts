@@ -3,7 +3,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { LogOutputChannel, TextDocument, Uri } from 'vscode';
+import type {
+  CancellationToken,
+  Definition,
+  LogOutputChannel,
+  Position,
+  TextDocument,
+  Uri,
+} from 'vscode';
 import type { Middleware } from 'vscode-languageclient/node';
 
 import type { ServerRegistration } from '../src/server';
@@ -18,7 +25,8 @@ const documents: TextDocument[] = [];
 const client = { isStarted: false, isStopped: false };
 /** What the extension gives to the client library. */
 let announceState: (event: { newState: string }) => void = () => undefined;
-let didOpen: Middleware['didOpen'];
+let middleware: Middleware = {};
+let roundTrip = (): Promise<string[]> => Promise.resolve([]);
 const errors: string[] = [];
 
 /** Like the one of VS Code, which refuses every use once it is disposed. */
@@ -55,6 +63,7 @@ const fakeVsCode = {
   languages: {
     createDiagnosticCollection: createStrictCollection,
     createLanguageStatusItem: () => ({ ...nothing }),
+    getLanguages: () => roundTrip(),
   },
   LanguageStatusSeverity: {},
   Location: Object,
@@ -104,9 +113,9 @@ const fakeClient = {
     _id: string,
     _name: string,
     _spawn: unknown,
-    { middleware }: { readonly middleware: Middleware },
+    options: { readonly middleware: Middleware },
   ) {
-    didOpen = middleware.didOpen;
+    ({ middleware } = options);
     return {
       initializeResult: { capabilities: { definitionProvider: true } },
       dispose: async () => {
@@ -164,20 +173,37 @@ test('disposing the registration stops the server of an open project', async () 
   expect(client.isStopped).toBe(true);
 });
 
-test('a server offers nothing for a document that it does not have yet', async () => {
+test('either the server or the extension answers a question', async () => {
   const [document] = documents;
   if (!document) throw new Error('No document is open');
   client.isStarted = false;
+  const reply = Promise.withResolvers<string[]>();
+  roundTrip = () => reply.promise;
   const servers = await startServers();
   while (!client.isStarted) await Bun.sleep(5);
 
-  // The client library runs for a moment before it opens the documents. An
-  // extension that relied on the server then would answer nothing.
-  announceState({ newState: 'running' });
-  expect(servers.offers(document, 'definitionProvider')).toBe(false);
+  const position = {} as Position;
+  const token = {} as CancellationToken;
+  const definition = {} as Definition;
+  const doesServerAnswer = async (): Promise<boolean> =>
+    (await middleware.provideDefinition?.(
+      document,
+      position,
+      token,
+      () => definition,
+    )) === definition;
 
-  await didOpen?.(document, () => Promise.resolve());
-  expect(servers.offers(document, 'definitionProvider')).toBe(true);
+  // VS Code can have chosen who to ask before it knew the server.
+  announceState({ newState: 'running' });
+  await middleware.didOpen?.(document, () => Promise.resolve());
+  const early = performance.now();
+  expect(servers.offers(document, 'definitionProvider', early)).toBe(false);
+  expect(await doesServerAnswer()).toBe(false);
+
+  reply.resolve([]);
+  while (!servers.offers(document, 'definitionProvider')) await Bun.sleep(1);
+  expect(await doesServerAnswer()).toBe(true);
+  expect(servers.offers(document, 'definitionProvider', early)).toBe(false);
   expect(servers.offers(document, 'renameProvider')).toBe(false);
   await servers.dispose();
 });
