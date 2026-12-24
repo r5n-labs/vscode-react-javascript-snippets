@@ -9,6 +9,7 @@ import { findBinary } from '../src/binary';
 import { ATTRIBUTES, keywordsAt, placeAt } from '../src/cursor';
 import { runProcess } from '../src/process';
 import type { BloodSession } from '../src/session';
+import type { StandardLibrary } from '../src/standardLibrary';
 import { createSymbolTable, type BloodSymbol } from '../src/symbols';
 import { readSource } from '../src/typedHoles';
 import type { TypeProbe, VisibleLocal } from '../src/typeProbe';
@@ -192,7 +193,7 @@ await Promise.all(
     'package.blood': 'Package { name: "shop" }\n',
     'app.blood': appWith('    0'),
     'model.blood':
-      'namespace shop.model\n\npub struct Line { sku: str, qty: u64 }\npub struct Order { note: str }\npriv struct Hidden { at: u64 }\n',
+      'namespace shop.model\n\npub struct Line { sku: str, qty: u64 }\n@derive(Show)\npub struct Order { note: str }\npub fn Order.brief(o: Order, size: u64) -> u64 { size }\nimpl shop.app.Priced for Order { }\npriv struct Hidden { at: u64 }\n',
     'rules.blood': 'namespace shop.rules\n\npub enum Line { Short, Long }\n',
   }).map(([file, text]) => writeFile(join(root, file), text)),
 );
@@ -208,18 +209,21 @@ const LIBRARY = {
   version: '0.0.20',
   symbols: createSymbolTable([
     standard('std.Vec', 'struct'),
+    standard('std.Show', 'trait'),
     standard('std.Map', 'struct'),
     standard('std.Map.new', 'fn', 'pub fn std.Map.new<K, V>() -> Map<K, V>'),
     standard('std.text.len', 'fn', 'pub fn std.text.len(s: str) -> u64'),
     standard('std.dbg_site', 'fn'),
   ]),
   read: async () =>
-    'namespace std\n\npub fn std.dbg_site(tag: u64) -> u64 = @intrinsic("site")\n\nstruct Map { size: u64 }\n',
+    'namespace std\n\npub fn std.dbg_site(tag: u64) -> u64 = @intrinsic("site")\n\nstruct Map { size: u64 }\n\ntrait Show { fn show(x: Self) -> str }\n',
 };
 
 /** What the compiler would answer, and how often it was asked. */
 let locals: () => Promise<readonly VisibleLocal[] | undefined>;
 let questions = 0;
+/** What `blood map` lists of the standard library, once it is done. */
+let library: () => Promise<StandardLibrary | undefined>;
 const local = (name: string, type = 'u64'): VisibleLocal => ({
   name,
   mode: 'borrow',
@@ -228,11 +232,14 @@ const local = (name: string, type = 'u64'): VisibleLocal => ({
 const COUNT = [local('count')];
 beforeEach(() => {
   locals = () => Promise.resolve(COUNT);
+  library = () => Promise.resolve(LIBRARY);
   questions = 0;
 });
 const TYPES: Readonly<Record<string, string>> = {
   pair: '(u64, std.Map<str, u64>)',
   'pair.1': 'str',
+  order: 'shop.model.Order',
+  list: 'std.Map<str, u64>',
 };
 const probe: Partial<TypeProbe> = {
   sourceOf: (document) => readSource(document.getText()),
@@ -253,7 +260,7 @@ const session: Partial<BloodSession> = {
 };
 const lookup = createNameLookup(
   session as BloodSession,
-  () => Promise.resolve(LIBRARY),
+  () => library(),
   probe as TypeProbe,
 );
 registerCompletion(lookup, probe as TypeProbe, () => false);
@@ -263,6 +270,7 @@ const token = new FakeTokenSource().token;
 
 /** A file in the editor. `‸` in a new text is the cursor. */
 const openFile = (): {
+  readonly document: TextDocument;
   readonly write: (text: string) => void;
   readonly ask: (triggerKind?: number) => Promise<List>;
   readonly help: () => Promise<SignatureHelp | undefined>;
@@ -296,6 +304,7 @@ const openFile = (): {
   const document = file as TextDocument;
   openDocuments.splice(0, openDocuments.length, document);
   return {
+    document,
     write: (marked) => {
       text = marked.replace('‸', '');
       version += 1;
@@ -484,6 +493,155 @@ describe('while the compiler works', () => {
     file.write(appWith(`${inBlock}        first()\n    }\n    f‸`));
     expect(labelsOf(await file.ask())).not.toContain('inner');
     await answer(undefined);
+  });
+});
+
+/** A library that is listed when the test wants it. */
+const listLater = (): ((
+  found: StandardLibrary | undefined,
+) => Promise<void>) => {
+  const later = Promise.withResolvers<StandardLibrary | undefined>();
+  library = () => later.promise;
+  return async (found) => {
+    later.resolve(found);
+    await Bun.sleep(5);
+  };
+};
+
+/** Whether an answer is there before the library is. */
+const isEarly = (answer: Promise<unknown>): Promise<boolean> =>
+  Promise.race([answer.then(() => true), Bun.sleep(150).then(() => false)]);
+
+/** The name of what is found at the cursor. */
+const findIn = (body: string): Promise<string | undefined> => {
+  const file = openFile();
+  file.write(appWith(body));
+  const offset = appWith(body).indexOf('‸');
+  return lookup.answer(file.document, async (context) => {
+    const found = await lookup.find(context, offset, token as never);
+    return found?.member?.name ?? found?.symbol.name;
+  });
+};
+
+describe('while the standard library is being listed', () => {
+  test('the members of a project type come at once, the others later', async () => {
+    const list = listLater();
+    const file = openFile();
+    file.write(appWith('    order.‸'));
+    const early = await file.ask(1);
+    expect(early.isIncomplete).toBe(true);
+    expect(labelsOf(early)).toEqual(['note', 'brief', 'price', 'clone']);
+
+    const before = changes;
+    await list(LIBRARY);
+    expect(changes).toBe(before + 1);
+    const late = await file.ask();
+    expect(late.isIncomplete).toBe(false);
+    expect(labelsOf(late).toSorted()).toEqual(
+      ['note', 'brief', 'price', 'clone', 'show'].toSorted(),
+    );
+  });
+
+  test('variants and paths of the project need no library', async () => {
+    listLater();
+    expect(await labelsIn('    let x = shop.rules.Line.‸')).toEqual([
+      'Short',
+      'Long',
+    ]);
+    expect(await labelsIn('    let x = shop.model.‸')).toEqual([
+      'Line',
+      'Order',
+    ]);
+  });
+
+  test('names, variables and fields come at once, the others later', async () => {
+    const list = listLater();
+    const file = openFile();
+    file.write(appWith('    ‸'));
+    const early = await file.ask();
+    expect(early.isIncomplete).toBe(true);
+    expect(labelsOf(early)).toEqual(
+      expect.arrayContaining(['count', 'first', 'match', 'shop']),
+    );
+    expect(labelsOf(early)).not.toContain('Vec');
+    await list(LIBRARY);
+    const late = await file.ask();
+    expect(late.isIncomplete).toBe(false);
+    expect(labelsOf(late)).toEqual(
+      expect.arrayContaining(['count', 'first', 'Vec', 'std']),
+    );
+    listLater();
+    const value = '    let x = shop.model.Line { ‸ }';
+    expect(await labelsIn(value)).toContain('qty');
+  });
+
+  test('fields of a library type are added to the list', async () => {
+    const list = listLater();
+    const file = openFile();
+    file.write(appWith('    let x = Map { s‸ }'));
+    const early = await file.ask();
+    expect(early.isIncomplete).toBe(true);
+    const before = changes;
+    await list(LIBRARY);
+    expect(changes).toBeGreaterThan(before);
+    expect(labelsOf(await file.ask())).toContain('size');
+  });
+
+  test.each(['    list.‸', '    let x = std.‸', '    zq‸'])(
+    'a list waits when the project has nothing for %s',
+    async (body) => {
+      const list = listLater();
+      const file = openFile();
+      file.write(appWith(body));
+      const answer = file.ask();
+      expect(await isEarly(answer)).toBe(false);
+      await list(LIBRARY);
+      expect((await answer).isIncomplete).toBe(false);
+    },
+  );
+
+  test('parameters of project functions are shown at once', async () => {
+    const list = listLater();
+    const file = openFile();
+    file.write(appWith('    let x = order.brief(‸)\n    count'));
+    expect(await file.help()).toMatchObject({ activeParameter: 1 });
+
+    file.write(appWith('    let x = std.dbg_site(‸)\n    count'));
+    const answer = file.help();
+    expect(await isEarly(answer)).toBe(false);
+    await list(LIBRARY);
+    expect((await answer)?.signatures).toHaveLength(1);
+  });
+
+  test('only a name that is certain is found at once', async () => {
+    const list = listLater();
+    expect(await findIn('    f‸irst(1)')).toBe('shop.app.first');
+    expect(await findIn('    order.n‸ote')).toBe('note');
+    expect(await findIn('    order.b‸rief(1)')).toBe('shop.model.Order.brief');
+    // Another trait could have an operation with the same name.
+    const operation = findIn('    order.p‸rice(1)');
+    const standardName = findIn('    let x: V‸ec<u64> = y');
+    const unknown = findIn('    let x: N‸owhere = y');
+    const answers = [operation, standardName, unknown];
+    expect(await Promise.all(answers.map(isEarly))).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    await list(LIBRARY);
+    expect(await operation).toBe('price');
+    expect(await unknown).toBe(undefined);
+  });
+
+  test('a library that cannot be listed leaves the names of the project', async () => {
+    const list = listLater();
+    const file = openFile();
+    file.write(appWith('    order.‸'));
+    expect((await file.ask()).isIncomplete).toBe(true);
+    await list(undefined);
+    const last = await file.ask();
+    expect(last.isIncomplete).toBe(false);
+    expect(labelsOf(last)).toContain('note');
   });
 });
 

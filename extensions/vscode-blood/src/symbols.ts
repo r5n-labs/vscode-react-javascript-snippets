@@ -114,6 +114,41 @@ export const joinTables = (
   ofKind: (kind) => [...first.ofKind(kind), ...second.ofKind(kind)],
 });
 
+/** Where all names of the standard library start. */
+export const LIBRARY_NAMESPACES: readonly string[] = [
+  'std',
+  'bind',
+  'cli',
+  'ws',
+];
+
+const LIBRARY_PENDING = 'LibraryPending';
+
+export const isLibraryPending = (error: unknown): boolean =>
+  error instanceof Error && '_tag' in error && error._tag === LIBRARY_PENDING;
+
+/** An answer about a name of which the library surely has nothing. */
+const certain = <Answer>(name: string, answer: Answer): Answer => {
+  const [head = ''] = name.split('.');
+  if (head !== '' && !LIBRARY_NAMESPACES.includes(head)) return answer;
+  throw Object.assign(
+    new Error(`Only the standard library tells what \`${name}\` has.`),
+    { _tag: LIBRARY_PENDING },
+  );
+};
+
+/**
+ * The names of a project while those of the standard library are not known yet.
+ * It throws `LibraryPending` where the library could change the answer.
+ */
+export const withoutLibrary = (project: SymbolTable): SymbolTable => ({
+  get: (name) => project.get(name) ?? certain(name, undefined),
+  childrenOf: (parent) => certain(parent, project.childrenOf(parent)),
+  namespacesIn: (parent) => certain(parent, project.namespacesIn(parent)),
+  // The library implements nothing for the types of a project.
+  ofKind: project.ofKind,
+});
+
 /** Names that need no path. Blood looks here after everything else. */
 export const PRELUDE: Readonly<Record<string, string>> = {
   ...Object.fromEntries(

@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import type { BloodSession } from './session';
 import {
   createSymbolTable,
+  LIBRARY_NAMESPACES,
   parseSymbols,
   type BloodSymbol,
   type SymbolTable,
@@ -26,7 +27,7 @@ const RETRY_MS = 10_000;
 /** Another window can still use an index, so only its age tells. */
 const UNUSED_MS = 30 * 24 * 60 * 60 * 1000;
 const INDEX = 'index.json';
-const SOURCES = ['std.*', 'bind.*', 'cli.*', 'ws.*'];
+const SOURCES = LIBRARY_NAMESPACES.map((name) => `${name}.*`);
 
 export type StandardLibrary = {
   readonly version: string;

@@ -116,9 +116,9 @@ export const registerNames = (
   const hover: Names['hover'] = (document, position, answer, token) =>
     quietly(async () => {
       if (answer) return undefined;
-      const context = await lookup.contextOf(document);
-      const offset = document.offsetAt(position);
-      const found = context && (await lookup.find(context, offset, token));
+      const found = await lookup.answer(document, (context) =>
+        lookup.find(context, document.offsetAt(position), token),
+      );
       return found && describe(found);
     });
 
@@ -130,19 +130,20 @@ export const registerNames = (
   ) =>
     quietly(async () => {
       const range = document.getWordRangeAtPosition(position, /[A-Za-z_]\w*/);
-      const context = range && (await lookup.contextOf(document));
-      if (!context) return undefined;
+      if (!range) return undefined;
       // The server knows what a standard name means, only not where it is.
       const answer = await askHover();
       const subject =
         answer && standardSubject(textOf(answer), document.getText(range));
-      const symbol =
-        subject === undefined ? undefined : context.table.get(subject);
-      const known =
-        symbol && (await lookup.open(context, { _tag: 'Symbol', symbol }));
-      if (known) return locationOf(known);
-      const offset = document.offsetAt(position);
-      const found = await lookup.find(context, offset, token);
+      const found = await lookup.answer(document, async (context) => {
+        const symbol =
+          subject === undefined ? undefined : context.table.get(subject);
+        const known =
+          symbol && (await lookup.open(context, { _tag: 'Symbol', symbol }));
+        return (
+          known ?? lookup.find(context, document.offsetAt(position), token)
+        );
+      });
       return found && locationOf(found);
     });
 
