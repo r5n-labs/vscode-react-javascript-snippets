@@ -278,7 +278,7 @@ case "$2" in
   main)
     # blood takes the short name for the only function that fits.
     case "$PWD" in
-      */other) : > "$6"; echo "ok: built app.main -> $6" ;;
+      */other|*/short) : > "$6"; echo "ok: built app.main -> $6" ;;
       *) echo 'error: expected exactly one build entry: main' >&2; exit 1 ;;
     esac ;;
   app.slow) exec sleep 60 ;;
@@ -312,6 +312,7 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
     for (const [name, entry] of [
       ['app', 'app.main'],
       ['other', 'app.main'],
+      ['short', 'main'],
       ['hostile', '../../../precious/x'],
       ['parent', '..'],
       ['option', '--release'],
@@ -392,8 +393,24 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
     expect(String(failure)).toContain('Write a `namespace` line');
   });
 
+  test('debugs the main that a short entry in the manifest means', async () => {
+    const configuration = await launch('short');
+    await start('short', configuration);
+    expect(existsSync(String(configuration['program']))).toBeTrue();
+
+    // The same entry, written into launch.json.
+    const { type, name, request, root, entry } = configuration;
+    const named = { type, name, request, root, entry };
+    const again = await editor.resolve?.(undefined, named);
+    expect(again?.['isManifestEntry']).toBeTrue();
+  });
+
   test('never debugs another program for a main that is not loaded', async () => {
-    const configuration = { ...(await launch('other')), entry: 'main' };
+    const configuration = {
+      ...(await launch('other')),
+      entry: 'main',
+      isManifestEntry: false,
+    };
     const failure = await failureOf('unloaded', configuration);
 
     expect(String(failure)).toContain('blood would start app.main instead');

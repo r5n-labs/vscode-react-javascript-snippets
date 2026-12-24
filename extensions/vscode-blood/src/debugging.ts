@@ -72,6 +72,8 @@ const XCODE_SELECT_TIMEOUT_MS = 10_000;
 export type Program = {
   readonly directory: string;
   readonly entry: string;
+  /** The manifest names this entry, so blood decides what a short name means. */
+  readonly isManifestEntry: boolean;
 };
 
 type Choice =
@@ -332,7 +334,9 @@ const readProgram = async (directory: string): Promise<Program[]> => {
     parseEntry,
     () => undefined,
   );
-  return entry === undefined ? [] : [{ directory, entry }];
+  return entry === undefined
+    ? []
+    : [{ directory, entry, isManifestEntry: true }];
 };
 
 const listPrograms = async (folder: string): Promise<Program[]> => {
@@ -402,7 +406,9 @@ const chooseProgram = async (
   }
   const directory = packageFolder(document.uri.fsPath, root);
   const entry = mainOf(document.getText());
-  if (entry !== undefined) return { _tag: 'Program', directory, entry };
+  if (entry !== undefined) {
+    return { _tag: 'Program', directory, entry, isManifestEntry: false };
+  }
   const [program] = await readProgram(directory);
   return program ? { _tag: 'Program', ...program } : askProgram(root);
 };
@@ -436,7 +442,9 @@ const locateProgram = async (
   if (entry !== undefined) {
     const directory =
       root === undefined ? ((await findProjectRoot(base)) ?? base) : base;
-    return { _tag: 'Program', directory, entry };
+    const [program] = await readProgram(directory);
+    const isManifestEntry = program?.entry === entry;
+    return { _tag: 'Program', directory, entry, isManifestEntry };
   }
   const [program] = await readProgram(base);
   return program
@@ -543,7 +551,7 @@ export const registerDebugging = (
   };
 
   const build = async (program: Program): Promise<Build> => {
-    const { directory, entry } = program;
+    const { directory, entry, isManifestEntry } = program;
     const result = await window.withProgress(
       {
         location: ProgressLocation.Notification,
@@ -570,7 +578,9 @@ export const registerDebugging = (
       if (text !== '') output.warn(`blood build ${entry}: ${text}`);
       // blood takes `main` for `app.main` when no other `main` is loaded.
       const built = /^ok: built (\S+) ->/m.exec(result.stdout)?.[1];
-      if (built !== undefined && built !== entry.replaceAll('r#', '')) {
+      const isOther =
+        built !== undefined && built !== entry.replaceAll('r#', '');
+      if (isOther && !isManifestEntry) {
         return {
           _tag: 'Failed',
           reason: `The package does not load a function with the full name ${entry}, and blood would start ${built} instead. Files in the "unloaded" folders of ${PACKAGE_MANIFEST} cannot be debugged`,
@@ -652,13 +662,14 @@ export const registerDebugging = (
       return undefined;
     }
 
-    const { directory, entry } = choice;
+    const { directory, entry, isManifestEntry } = choice;
     const program = programPath(choice);
     const sources = await mapSources(directory);
     const lldb = configuration['noDebug'] === true ? [] : lldbCommands(program);
     const launch = {
       ...configuration,
       entry,
+      isManifestEntry,
       root: directory,
       program,
       args: request.args,
@@ -721,9 +732,13 @@ export const registerDebugging = (
   /** Runs at each start, also after Restart, which does not resolve again. */
   const createAdapter = async (
     id: string,
-    { root, entry }: DebugConfiguration,
+    { root, entry, isManifestEntry }: DebugConfiguration,
   ): Promise<DebugAdapterExecutable> => {
-    const program: Program = { directory: root, entry };
+    const program: Program = {
+      directory: root,
+      entry,
+      isManifestEntry: isManifestEntry === true,
+    };
     running.set(id, program);
     const built = await build(program);
     const adapter = built._tag === 'Built' ? await findAdapter() : undefined;
