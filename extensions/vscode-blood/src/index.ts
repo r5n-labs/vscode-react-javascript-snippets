@@ -123,7 +123,7 @@ const MISSING: Readonly<Record<PlatformSupport, string>> = {
   Supported:
     'Blood is not installed or could not be found. Highlighting and snippets work without it; diagnostics, tests and tasks do not.',
   Experimental:
-    'Blood is not installed or could not be found. Highlighting and snippets work without it. The release of Blood for Windows is experimental, and Blood Lang Tools is not tested with it yet.',
+    'Blood is not installed or could not be found. Highlighting and snippets work without it. The release of Blood for Windows is experimental.',
   None: 'Blood has no ready-made release for this computer, so only highlighting and snippets are available.',
 };
 
@@ -357,7 +357,7 @@ export const activate = async (context: ExtensionContext): Promise<void> => {
     output.info(`Using blood ${binary.version} at ${binary.path}`);
     if (platformSupport() === 'Experimental') {
       output.warn(
-        'Blood for Windows is experimental, and Blood Lang Tools is not tested with it yet.',
+        'Blood for Windows is experimental, and debugging does not work there yet.',
       );
     }
     const reference = await loadErrorReference(binary);

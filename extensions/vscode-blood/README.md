@@ -75,12 +75,16 @@ Blood has no ready-made release for Intel Macs and for Windows on arm64, so ther
 
 ### Windows
 
-Blood 0.0.21 is the first version with a release for Windows, and Blood calls it experimental. The extension is written to work with it, but it has not been tested on Windows yet: not every feature may work. A daily job runs its tests there, and a failure of that job does not stop a release of the extension.
+Blood 0.0.21 is the first version with a release for Windows, and Blood calls it experimental.
+
+The tests of the extension also run on Windows, each day and with the latest Blood, in a real VS Code. They cover the language server, hover, completion, references, rename, quick fixes, tasks, the Run button, lint on save, and running tests. Some tests run on macOS and Linux only, such as those of creating a project, of package commands and of preparing a debug session. Nobody has tested the extension on Windows by hand yet.
+
+Breakpoints do not work on Windows. Blood 0.0.22 does not tell a debugger there which line a piece of the program belongs to. The `lldb-dap.exe` of LLVM also starts only with the version of Python that LLVM was built with, such as Python 3.10 for LLVM 20.
 
 - Install Blood with its [guide for Windows](https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#install-it). It also needs LLVM and the Visual Studio Build Tools.
 - The extension looks for `blood.exe` on `PATH`, then in `%LOCALAPPDATA%\Programs\Blood\bin`. `bloodTools.path` must name a program, not a script such as `blood.cmd`.
 - Blood cannot update itself on Windows, nor install the version that a project pins. Run its installer again.
-- Windows does not rename or delete the folder of a project while its language server runs. Close the Blood files of the project first.
+- Windows does not rename or delete a folder while a program runs in it, such as a terminal or a test. The language server runs elsewhere, unless the project pins another version of Blood than the installed one.
 
 ## Settings
 
@@ -117,9 +121,9 @@ Blood 0.0.21 is the first version with a release for Windows, and Blood calls it
 
 Set breakpoints and press F5. Without a `launch.json`, this starts the `main` function of the open file, then the `entry` of its package, or asks you. When the program traps, for example at an index out of range, the debugger stops at that line.
 
-You see the values of variables if Blood describes them to the debugger. Blood 0.0.20 describes none. Blood 0.0.21 describes numbers, truth values and structs, but not every variable: enums, for example, are missing. A list shows its length and address, and a text only its address.
+You see the values of variables if Blood describes them to the debugger. Blood 0.0.20 describes none. Blood 0.0.21 describes numbers, truth values and structs, but not every variable: enums, for example, are missing. A list shows its length and address, and a text only its address. This works with the LLDB of Xcode. The LLDB 21 of Linux shows no variables of a program that Blood 0.0.22 built.
 
-Debugging needs `lldb-dap`. On macOS it comes with Xcode or its Command Line Tools (`xcode-select --install`), on Linux with LLDB 18 or newer, on Windows with LLVM. Without it, the extension uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) if that is installed.
+Debugging needs `lldb-dap`. On macOS it comes with Xcode or its Command Line Tools (`xcode-select --install`), on Linux with LLDB 18 or newer. For Windows, see [Windows](#windows). Without it, the extension uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) if that is installed.
 
 A configuration in `launch.json` can name the program and its input:
 
