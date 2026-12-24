@@ -903,23 +903,27 @@ pub fn open() -> bool {
             'pub struct Bust {}',
             'pub struct Bust {} ',
           );
-          const errors = await eventually('the errors of the lint', () => {
-            const found = diagnosticsFrom(uri, 'blood');
-            return found.length === 4 ? found : undefined;
+          // The first errors can be from before the save. They have no fixes,
+          // because their places in the new text would be a guess.
+          const titles = await eventually('errors with fixes', async () => {
+            const errors = diagnosticsFrom(uri, 'blood');
+            const found = await Promise.all(
+              errors.map(
+                async (error) =>
+                  [
+                    codeOf(error),
+                    typeof error.code,
+                    (await quickFixesFor(uri, error))
+                      .map(({ title }) => title)
+                      // VS Code adds these for its own assistant.
+                      .filter((title) => !/^(?:Fix|Explain)$/.test(title)),
+                  ] as const,
+              ),
+            );
+            const isComplete =
+              found.length === 4 && found.every(([, , fixes]) => fixes.length);
+            return isComplete ? found : undefined;
           });
-          const titles = await Promise.all(
-            errors.map(
-              async (error) =>
-                [
-                  codeOf(error),
-                  typeof error.code,
-                  (await quickFixesFor(uri, error))
-                    .map(({ title }) => title)
-                    // VS Code adds these for its own assistant.
-                    .filter((title) => !/^(?:Fix|Explain)$/.test(title)),
-                ] as const,
-            ),
-          );
           assertEqual(
             titles.toSorted(([a], [b]) => String(a).localeCompare(String(b))),
             [
@@ -944,7 +948,7 @@ pub fn open() -> bool {
               ],
             ],
           );
-          const failure = errors.find(
+          const failure = diagnosticsFrom(uri, 'blood').find(
             (error) => codeOf(error) === 'unhandled_failure',
           );
           const [fix] = failure ? await quickFixesFor(uri, failure) : [];
