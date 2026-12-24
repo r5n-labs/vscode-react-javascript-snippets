@@ -403,7 +403,6 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       const uri = document.uri.toString();
       if (!host.owns(uri) || opened.has(uri)) return;
       opened.set(uri, document);
-      (globalThis as unknown as { trace?: (text: string) => void }).trace?.('didOpen');
       setWarning(undefined);
       await next(document);
     },
@@ -464,9 +463,7 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
     },
     provideDefinition: async (document, position, token, next) => {
       const isOpen = await isOpened(document);
-      (globalThis as unknown as { trace?: (text: string) => void }).trace?.(`server asked, open ${isOpen}`);
       const answer = await next(document, position, token);
-      (globalThis as unknown as { trace?: (text: string) => void }).trace?.(`server answers ${JSON.stringify(answer)?.slice(0, 40)}`);
       const isKnown = Array.isArray(answer) ? answer.length > 0 : answer;
       if (isKnown || !isOpen) return answer;
       const askHover = async (): Promise<Hover | undefined> => {
@@ -555,7 +552,6 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
   client.onDidChangeState(({ newState }) => {
     if (newState !== State.Running) return;
     wasReady = true;
-    (globalThis as unknown as { trace?: (text: string) => void }).trace?.('running');
     // A pinned project runs another compiler than the one that was found.
     setState({
       _tag: 'Running',
