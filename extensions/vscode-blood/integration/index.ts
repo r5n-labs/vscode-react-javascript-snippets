@@ -1192,9 +1192,19 @@ pub fn open() -> bool {
     {
       name: 'reports the errors of a task whose root is a full path',
       run: async () => {
-        const { uri: broken } = await open('second/broken.blood');
+        // Not a package of another test, whose tasks leave their errors behind.
+        const root = file('byPath').fsPath;
+        await mkdir(root);
+        await writeFile(
+          join(root, 'package.blood'),
+          'Package {\n    name: "by_path"\n    version: "0.1.0"\n}\n',
+        );
+        await writeFile(
+          join(root, 'wrong.blood'),
+          'namespace by_path\n\npub fn count() -> u64 { "one" }\n',
+        );
+        const { uri: wrong } = await open('byPath/wrong.blood');
         const settings = file('.vscode');
-        const root = file('second').fsPath;
         const task = {
           type: 'blood',
           label: 'by path',
@@ -1216,12 +1226,12 @@ pub fn open() -> bool {
               ),
           );
           await eventually('the error of the language server', () =>
-            diagnosticsFrom(broken, 'blood').length > 0 ? true : undefined,
+            diagnosticsFrom(wrong, 'blood').length === 1 ? true : undefined,
           );
           assertEqual(await runTask(configured), 1);
           await eventually(
             'the error of the task',
-            () => diagnosticsFrom(broken, 'blood').length === 2 || undefined,
+            () => diagnosticsFrom(wrong, 'blood').length === 2 || undefined,
             10_000,
           );
         } finally {
