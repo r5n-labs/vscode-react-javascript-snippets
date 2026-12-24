@@ -10,6 +10,14 @@ import type { CancellationToken, TextDocument } from 'vscode';
 import { addDerive, type ErrorContext, type Fix, type FixEdit } from './fixes';
 import type { NameLookup } from './nameLookup';
 import {
+  canName,
+  isAtHome,
+  isLinear,
+  isSealed,
+  type Declared,
+  type Viewer,
+} from './privacy';
+import {
   bodyAfter,
   closingBracket,
   splitStatements,
@@ -28,14 +36,10 @@ import {
 import type { Source } from './typedHoles';
 import { namespaceAt } from './typeText';
 
-export type Declared = {
-  readonly source: Source;
-  readonly declaration: DeclarationSite;
-};
-
 /** What has to be known about the names that a file can use. */
 export type KnownNames = {
   readonly table: SymbolTable;
+  readonly viewer: Viewer;
   readonly open: (symbol: BloodSymbol) => Promise<Declared | undefined>;
   /** The type that the arms of a `match` cover, by the offset after its `{`. */
   readonly matchedType: (arms: number) => Promise<string | undefined>;
@@ -189,35 +193,39 @@ const readArms = (
 const variantsOf = ({ source, declaration }: Declared): Member[] =>
   findMembers(source, declaration).filter(({ kind }) => kind === 'variant');
 
-const isHidden = (
-  { name, signature }: BloodSymbol,
-  namespace: string | undefined,
-): boolean =>
-  /^priv\b/.test(signature) && !name.startsWith(`${namespace ?? ''}.`);
+/** The arm for variants that code outside their namespace cannot name. */
+const ANY_OTHER = '_';
 
 /** The patterns for variants, which can come from only one enum. */
 const findPatterns = async (
   missing: readonly string[],
   arms: { readonly names: readonly string[]; readonly path: string },
   namespace: string | undefined,
-  { table, open }: KnownNames,
+  { table, viewer, open }: KnownNames,
   matchedType: () => Promise<string | undefined>,
 ): Promise<readonly string[] | undefined> => {
-  const patternsIn = (declared: Declared): string[] | undefined => {
-    const variants = new Map(
-      variantsOf(declared).map((variant) => [variant.name, variant]),
+  const patternsIn = (
+    { file }: BloodSymbol,
+    declared: Declared,
+  ): string[] | undefined => {
+    const variants = variantsOf(declared).filter(({ name }) =>
+      missing.includes(name),
     );
-    const patterns = missing.flatMap((name) => {
-      const variant = variants.get(name);
-      return variant ? [patternOf(declared.source, variant)] : [];
-    });
-    return patterns.length === missing.length ? patterns : undefined;
+    if (variants.length !== missing.length) return undefined;
+    const isHome = isAtHome(declared, file, namespace, viewer);
+    // Even an arm for all others does not consume a linear value.
+    if (!isHome && isLinear(declared)) return undefined;
+    const usable = variants.filter(({ isPrivate }) => isHome || !isPrivate);
+    return [
+      ...usable.map((variant) => patternOf(declared.source, variant)),
+      ...(usable.length < variants.length ? [ANY_OTHER] : []),
+    ];
   };
   const patternsOf = async (
     symbol: BloodSymbol | undefined,
   ): Promise<string[] | undefined> => {
     const declared = symbol && (await open(symbol));
-    return declared && patternsIn(declared);
+    return declared && patternsIn(symbol, declared);
   };
 
   if (arms.path !== '') {
@@ -230,12 +238,12 @@ const findPatterns = async (
   const names = new Set([...missing, ...arms.names]);
   const found = new Map<string, string[]>();
   for (const symbol of table.ofKind('enum')) {
-    if (isHidden(symbol, namespace)) continue;
+    if (!canName(symbol, namespace, viewer, table, 'short')) continue;
     const declared = await open(symbol);
     const variants = declared ? variantsOf(declared) : [];
     if (!declared || variants.length !== names.size) continue;
     if (variants.some(({ name }) => !names.has(name))) continue;
-    const patterns = patternsIn(declared);
+    const patterns = patternsIn(symbol, declared);
     if (patterns) found.set(patterns.join('\n'), patterns);
   }
   if (found.size === 1) return [...found.values()][0];
@@ -271,10 +279,13 @@ const missingArms = async (
   if (!found) return [];
   const hole = createHoles(source);
   const start = isBool ? '' : arms.path || '.';
-  const entries = found.map((pattern) => `${start}${pattern} => ${hole()}`);
+  const entries = found.map(
+    (pattern) => `${pattern === ANY_OTHER ? '' : start}${pattern} => ${hole()}`,
+  );
+  const added = found.map((pattern) => /^\w+/.exec(pattern)?.[0] ?? pattern);
   return [
     {
-      title: holesTitle('arm', missing),
+      title: holesTitle('arm', added),
       edits: addEntries(source, body, entries, ','),
       isPreferred: true,
     },
@@ -458,28 +469,69 @@ const missingOperations = async (
   ];
 };
 
+type Fields = {
+  readonly fields: readonly Field[];
+  /** Whether the code may build a value with these fields. */
+  readonly isOpen: boolean;
+};
+
+const NO_FIELDS: Fields = { fields: [], isOpen: true };
+
 /** The fields of a struct, or of a variant with named fields. */
 const declaredFields = async (
   path: string,
   namespace: string | undefined,
-  { table, open }: KnownNames,
-): Promise<Field[]> => {
+  { table, viewer, open }: KnownNames,
+): Promise<Fields> => {
   const target = resolvePath(path, namespace, table);
-  if (!target) return [];
+  if (!target) return NO_FIELDS;
   const isStruct = target._tag === 'Symbol';
-  const declared = await open(isStruct ? target.symbol : target.owner);
-  if (!declared) return [];
+  const symbol = isStruct ? target.symbol : target.owner;
+  const declared = await open(symbol);
+  if (!declared) return NO_FIELDS;
   const { source, declaration } = declared;
+  const isHome = isAtHome(declared, symbol.file, namespace, viewer);
   if (isStruct) {
     return declaration.kind === 'struct' && declaration.body
-      ? fieldsIn(source.code, declaration.body)
-      : [];
+      ? {
+          fields: fieldsIn(source.code, declaration.body),
+          isOpen: isHome || !isSealed(declared),
+        }
+      : NO_FIELDS;
   }
   const variant = variantsOf(declared).find(
     ({ name }) => name === target.member,
   );
   const payload = variant && payloadOf(source, variant);
-  return payload?.bracket === '{' ? fieldsIn(source.code, payload) : [];
+  return payload?.bracket === '{'
+    ? {
+        fields: fieldsIn(source.code, payload),
+        isOpen: isHome || !(variant?.isPrivate || isLinear(declared)),
+      }
+    : NO_FIELDS;
+};
+
+/**
+ * Whether `.Rect { .. }` can be built here. Only blood knows its enum, so all
+ * enums count that have such a variant with such a field.
+ */
+const canBuildVariant = async (
+  name: string,
+  field: string,
+  namespace: string | undefined,
+  names: KnownNames,
+): Promise<boolean> => {
+  const found = await Promise.all(
+    names.table
+      .ofKind('enum')
+      .map((symbol) =>
+        declaredFields(`${symbol.name}.${name}`, namespace, names),
+      ),
+  );
+  const fitting = found.filter(({ fields }) =>
+    fields.some((item) => item.name.replace('r#', '') === field),
+  );
+  return fitting.length === 0 || fitting.some(({ isOpen }) => isOpen);
 };
 
 const missingFields = async (
@@ -503,7 +555,13 @@ const missingFields = async (
         /^((?:r#)?\w+)\s*(?::|$)/.exec(code.slice(start, end))?.[1],
     ),
   );
-  const open = (await declaredFields(path, namespace, names)).filter(
+  const { fields, isOpen } = await declaredFields(path, namespace, names);
+  if (!isOpen) return [];
+  const isBuilt =
+    !path.startsWith('.') ||
+    (await canBuildVariant(path.slice(1), named, namespace, names));
+  if (!isBuilt) return [];
+  const open = fields.filter(
     ({ name, hasDefault }) => !hasDefault && !present.has(name),
   );
   // Blood names only the first one. For `.Rect { .. }` that is all we know.
@@ -808,6 +866,7 @@ export const knownNames = async (
   return (
     context && {
       table: context.table,
+      viewer: context.viewer,
       open: async (symbol) => {
         const known = opened.get(symbol);
         if (known) return known;

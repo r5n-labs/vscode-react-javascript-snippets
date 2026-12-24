@@ -10,6 +10,7 @@ import { namespaceAt } from '../src/typeText';
 const namesIn = (
   texts: readonly string[],
   matchedType?: string,
+  packages: readonly string[] = [],
 ): KnownNames => {
   const files = texts.map((text, index) => ({
     file: `${index}.blood`,
@@ -19,6 +20,11 @@ const namesIn = (
     table: createSymbolTable(
       files.flatMap(({ file, source }) => scanSymbols(source, file)),
     ),
+    viewer: {
+      file: '0.blood',
+      version: '0.0.22',
+      packageOf: (file) => packages[Number.parseInt(file, 10)] ?? '.',
+    },
     open: ({ name, file }) => {
       const source = files.find((item) => item.file === file)?.source;
       const declaration = source && findDeclaration(source, name);
@@ -36,6 +42,8 @@ type Problem = {
   readonly marked: string;
   readonly others?: readonly string[];
   readonly matchedType?: string;
+  /** The packages of the files; without them there is only one. */
+  readonly packages?: readonly string[];
 };
 
 const locate = ({ text, code, message, marked }: Problem) => {
@@ -58,9 +66,9 @@ const fix = async (
   problem: Problem,
 ): Promise<{ readonly title: string; readonly text: string }[]> => {
   const { source, error } = locate(problem);
-  const { text, others = [], matchedType } = problem;
+  const { text, others = [], matchedType, packages } = problem;
   const fixes = await generateFixes(source, error, () =>
-    Promise.resolve(namesIn([text, ...others], matchedType)),
+    Promise.resolve(namesIn([text, ...others], matchedType, packages)),
   );
   return fixes.map(({ title, edits }) => ({
     title,
@@ -139,6 +147,63 @@ enum Door { Open, Shut }
 fn f(d: Door) -> u64 { match { g { x => x } } { .Open => 1 } }
 `;
     expect(await fix(unmatched(text, '`Shut`'))).toEqual([]);
+  });
+});
+
+const SEALED = `namespace lib
+pub struct Conf { pub a: u64, priv b: u64 }
+pub enum Shape { Dot, priv Ring(u64), Rect { priv w: u64, h: u64 }, Line(u64) }
+pub linear enum Token { One, Two(u64) }
+`;
+
+describe('what is private in another namespace', () => {
+  test('gets one arm for all of it', async () => {
+    const problem = unmatched(
+      'namespace app\nfn f(s: lib.Shape) -> u64 { match s { .Dot => 1 } }\n',
+      '`Ring`, `Rect`, `Line`',
+      { others: [SEALED] },
+    );
+    const [found] = await fix(problem);
+    expect(found?.text).toContain(
+      'match s { .Dot => 1, .Line(value) => $todo1, _ => $todo2 }',
+    );
+    expect(found?.title).toBe('Add 2 arms with `$todo` holes to fill in');
+    // The same namespace can name all of them, but not in another package.
+    const inside = {
+      ...problem,
+      text: problem.text.replace('namespace app', 'namespace lib'),
+    };
+    expect(await fixedText(inside)).toContain('.Ring(value) => $todo1');
+    expect(await fixedText({ ...inside, packages: ['app', 'lib'] })).toContain(
+      '_ => $todo2',
+    );
+  });
+
+  test('gets no arm in a linear type, which takes none', async () => {
+    const problem = unmatched(
+      'namespace app\nfn f(move t: lib.Token) -> u64 { match move t { .One => 1 } }\n',
+      '`Two`',
+      { others: [SEALED] },
+    );
+    expect(await fix(problem)).toEqual([]);
+  });
+
+  test.each([
+    ['lib.Conf { a: 1 }', 'b'],
+    ['lib.Conf {}', 'a'],
+    ['lib.Shape.Rect { h: 1 }', 'w'],
+    ['.Rect { h: 1 }', 'w'],
+  ])('gets no fields: %s', async (value, name) => {
+    const problem = {
+      text: `namespace app\nfn f() { g(${value}) }\n`,
+      code: 'missing_struct_field',
+      message: `The field \`${name}\` is missing: write it, or give it a default.`,
+      marked: value,
+      others: [SEALED],
+    };
+    expect(await fix(problem)).toEqual([]);
+    const text = problem.text.replace('namespace app', 'namespace lib');
+    expect(await fixedText({ ...problem, text })).toContain(`${name}: $todo1`);
   });
 });
 

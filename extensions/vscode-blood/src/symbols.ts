@@ -395,6 +395,7 @@ export type Member = {
   readonly kind: 'field' | 'variant' | 'operation';
   readonly text: string;
   readonly doc: string;
+  /** For a variant also when only a field of it is private. */
   readonly isPrivate: boolean;
 };
 
@@ -453,16 +454,19 @@ export const findMembers = (
     if (!match) return [];
     const [whole, modifiers = '', operation, name = ''] = match;
     const isOperation = operation !== undefined;
+    const isVariant = !isOperation && kind === 'enum';
     if (!isOperation && !HAS_NAMED_PARTS.has(kind)) return [];
     const end = range.start + whole.length;
     return [
       {
         name,
         at: { start: end - name.length, end },
-        kind: isOperation ? 'operation' : kind === 'enum' ? 'variant' : 'field',
+        kind: isOperation ? 'operation' : isVariant ? 'variant' : 'field',
         text: text.slice(range.start, range.end).replace(/[;,\s]+$/, ''),
         doc: docAbove(text, range.start),
-        isPrivate: /\bpriv\b/.test(modifiers),
+        isPrivate: /\bpriv\b/.test(
+          isVariant ? code.slice(range.start, range.end) : modifiers,
+        ),
       },
     ];
   });

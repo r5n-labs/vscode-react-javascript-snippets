@@ -61,7 +61,7 @@ Everything in the second table comes from your installed compiler: from `blood l
 ## What does not exist yet
 
 - Go to definition for local variables and parameters.
-- Formatting. Blood 0.0.21 has no formatter.
+- Formatting. Blood 0.0.22 has no formatter.
 - Debugging of tests and of single files without a package.
 - VS Code for the Web.
 
@@ -117,7 +117,7 @@ Blood 0.0.21 is the first version with a release for Windows, and Blood calls it
 
 Set breakpoints and press F5. Without a `launch.json`, this starts the `main` function of the open file, then the `entry` of its package, or asks you. When the program traps, for example at an index out of range, the debugger stops at that line.
 
-You see the values of variables if Blood describes them to the debugger. Blood 0.0.20 describes none. Blood 0.0.21 describes numbers, truth values and structs, but not every variable: enums, for example, are missing. A list shows its length and address, and a text only its address.
+You see the values of variables if Blood describes them to the debugger. Blood 0.0.20 describes none. Blood 0.0.21 and 0.0.22 describe numbers, truth values and structs, but not every variable: enums, for example, are missing. A list shows its length and address, and a text only its address.
 
 Debugging needs `lldb-dap`. On macOS it comes with Xcode or its Command Line Tools (`xcode-select --install`), on Linux with LLDB 18 or newer, on Windows with LLVM. Without it, the extension uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) if that is installed.
 
@@ -350,7 +350,7 @@ To keep your own dark theme and use these colours in `.blood` files only, add th
 
 **The project pins another Blood version.** Blood 0.0.20 refuses a project whose manifest has a `toolchain` entry older than 0.0.20. The extension marks the entry and offers to change it; it never edits the manifest by itself. For a newer version, `blood` normally downloads the compiler, which is over 100 MB. The extension does that only when you accept its offer, but a task that you start works like `blood` in a terminal and downloads the version without asking.
 
-**There is no Run button above a `main`.** Blood starts only a public `main` without parameters that returns nothing or `u8`. If the package names an `entry`, Blood 0.0.20 refuses its other `main` functions that use a service.
+**There is no Run button above a `main`.** Blood starts only a public `main` without parameters that returns nothing or `u8`. If the package names an `entry`, Blood before 0.0.22 refuses its other `main` functions that use a service.
 
 **Rename is refused.** The message says why. The most common reason is an error somewhere in the project.
 

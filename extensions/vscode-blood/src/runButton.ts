@@ -18,6 +18,8 @@ import {
   type WorkspaceFolder,
 } from 'vscode';
 
+import { isOlderThan } from './binary';
+import { readToolchainPin } from './roots';
 import { findNamespaces } from './scan';
 import type { BloodSession } from './session';
 import { findDeclarations, parseSymbols } from './symbols';
@@ -32,6 +34,8 @@ const LISTING_TIMEOUT_MS = 120_000;
 const STOP_TIMEOUT_MS = 5000;
 /** What blood calls the `main` of a file without a namespace. */
 const BARE_MAIN = 'main';
+/** The first Blood that gives services to a `main` that is not the `entry`. */
+const SERVES_EVERY_MAIN = '0.0.22';
 
 /** A `main` that `blood run` accepts. */
 export type Program = {
@@ -58,6 +62,7 @@ type Origin =
       readonly root: string;
       readonly folder: string;
       readonly entry: string | undefined;
+      readonly version: string;
     }
   /** A file of a project outside its packages. */
   | { readonly _tag: 'Stray' };
@@ -175,12 +180,15 @@ const programsOf = (document: TextDocument, origin: Origin): Program[] => {
     return program ? [program] : [];
   }
   if (isTestFile(document.uri.fsPath)) return [];
-  const { entry } = origin;
-  // Once a package names an entry, blood 0.0.20 refuses every other `main`
+  const { entry, version } = origin;
+  const programs = findPrograms(source);
+  if (entry === undefined || !isOlderThan(version, SERVES_EVERY_MAIN)) {
+    return programs;
+  }
+  // Once a package names an entry, an older blood refuses every other `main`
   // that uses a service. A bare `main` is not affected, because it runs as a file.
-  return findPrograms(source).filter(
-    ({ name, hasNeeds }) =>
-      !hasNeeds || entry === undefined || name === entry || name === BARE_MAIN,
+  return programs.filter(
+    ({ name, hasNeeds }) => !hasNeeds || name === entry || name === BARE_MAIN,
   );
 };
 
@@ -202,9 +210,13 @@ export const registerRunButton = (
     const root = await session.rootFor(uri);
     if (root === undefined) return { _tag: 'Script' };
     const folder = await findPackageFolder(uri.fsPath, root);
-    return folder === undefined
-      ? { _tag: 'Stray' }
-      : { _tag: 'Package', root, folder, entry: await readEntry(folder) };
+    if (folder === undefined) return { _tag: 'Stray' };
+    const [entry, pin] = await Promise.all([
+      readEntry(folder),
+      readToolchainPin(root),
+    ]);
+    const version = pin ?? session.binary.version;
+    return { _tag: 'Package', root, folder, entry, version };
   };
 
   const isRunnable = async (document: TextDocument): Promise<boolean> => {

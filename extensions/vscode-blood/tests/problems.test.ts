@@ -79,6 +79,20 @@ describe('the text of an error', () => {
       '`a` uses a service that it does not hold.\nhint: add `needs { std.sys.Clock }`',
     );
     expect(
+      explain('sealed_field_read', 'rejected sealed_field_read: left').message,
+    ).toBe(
+      'The field `left` is private in another package: read it with a public function of its type.',
+    );
+    expect(
+      explain('privacy_violation', 'rejected privacy_violation: Ring').message,
+    ).toContain('can build or match `Ring`');
+    expect(
+      explain(
+        'privacy_violation',
+        'rejected privacy_violation: priv struct literal',
+      ).message,
+    ).toContain('has a private field');
+    expect(
       explain('invalid_operator', 'rejected invalid_operator: found `s.P`')
         .message,
     ).toContain('`@derive(Ord)`');

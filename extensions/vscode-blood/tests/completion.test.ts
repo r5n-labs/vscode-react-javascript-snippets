@@ -1,4 +1,12 @@
-import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  test,
+} from 'bun:test';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -234,12 +242,14 @@ beforeEach(() => {
   locals = () => Promise.resolve(COUNT);
   library = () => Promise.resolve(LIBRARY);
   questions = 0;
+  place = { root, version: LIBRARY.version };
 });
 const TYPES: Readonly<Record<string, string>> = {
   pair: '(u64, std.Map<str, u64>)',
   'pair.1': 'str',
   order: 'shop.model.Order',
   list: 'std.Map<str, u64>',
+  line: 'lib.Line',
 };
 const probe: Partial<TypeProbe> = {
   sourceOf: (document) => readSource(document.getText()),
@@ -254,9 +264,13 @@ const probe: Partial<TypeProbe> = {
   expectedType: () => Promise.resolve(undefined),
 };
 
+/** The project that the document belongs to, and the Blood it is for. */
+let place = { root, version: LIBRARY.version };
 const session: Partial<BloodSession> = {
-  binary: { path: 'blood', version: LIBRARY.version },
-  rootFor: () => Promise.resolve(root),
+  get binary() {
+    return { path: 'blood', version: place.version };
+  },
+  rootFor: () => Promise.resolve(place.root),
 };
 const lookup = createNameLookup(
   session as BloodSession,
@@ -269,7 +283,9 @@ registerSignatureHelp(lookup, () => false);
 const token = new FakeTokenSource().token;
 
 /** A file in the editor. `‸` in a new text is the cursor. */
-const openFile = (): {
+const openFile = (
+  path = join(root, 'app.blood'),
+): {
   readonly document: TextDocument;
   readonly write: (text: string) => void;
   readonly ask: (triggerKind?: number) => Promise<List>;
@@ -297,9 +313,7 @@ const openFile = (): {
         character: lines.at(-1)?.length ?? 0,
       } as ReturnType<TextDocument['positionAt']>;
     },
-    uri: FakeUri.file(
-      join(root, 'app.blood'),
-    ) as unknown as TextDocument['uri'],
+    uri: FakeUri.file(path) as unknown as TextDocument['uri'],
   };
   const document = file as TextDocument;
   openDocuments.splice(0, openDocuments.length, document);
@@ -405,6 +419,107 @@ describe('completion offers', () => {
     expect(await labelsIn(`${value} sku: "a", q‸`)).toContain('qty');
     expect(await labelsIn(`${value} sku: ‸ }`)).not.toContain('qty');
     expect(await labelsIn(`${value} sku: "\${‸}" }`)).not.toContain('qty');
+  });
+});
+
+describe('private names', () => {
+  const LIB = `namespace lib
+
+pub struct Line { priv left: u64, pub right: u64 }
+pub fn Line.sum(l: Line) -> u64 { l.left }
+priv fn Line.hidden(l: Line) -> u64 { l.left }
+priv fn aid() -> u64 { 2 }
+pub enum Shape { Dot, priv Ring(u64), Rect { priv w: u64, h: u64 } }
+pub linear enum Token { One, Two(u64) }
+`;
+  let shared = '';
+  beforeAll(async () => {
+    shared = await realpath(await mkdtemp(join(tmpdir(), 'blood-private-')));
+    const files = {
+      'workspace.blood': 'Workspace { members: ["app", "lib"] }\n',
+      'app/package.blood':
+        'Package { name: "app", deps: [Dep { name: "lib" }] }\n',
+      'lib/package.blood': 'Package { name: "lib" }\n',
+      'lib/lib.blood': LIB,
+    };
+    await Promise.all(
+      Object.entries(files).map(([file, text]) =>
+        Bun.write(join(shared, file), text),
+      ),
+    );
+  });
+
+  afterAll(() => rm(shared, { recursive: true, force: true }));
+
+  /** The labels in a new file, which starts with its namespace. */
+  const offeredIn = async (
+    [file, namespace, version]: readonly [string, string, string],
+    body: string,
+  ): Promise<string[]> => {
+    place = { root: shared, version };
+    const { write, ask } = openFile(join(shared, file));
+    write(`namespace ${namespace}\n\nfn f() {\n    ${body}\n}\n`);
+    return labelsOf(await ask());
+  };
+  const PRIVATE = ['left', 'hidden', 'aid', 'Ring', 'Rect', 'One', 'Two'];
+  const privateOnes = async (
+    ...from: Parameters<typeof offeredIn>
+  ): Promise<string[]> =>
+    (await offeredIn(from[0], from[1])).filter((label) =>
+      PRIVATE.includes(label),
+    );
+
+  const APP = ['app/app.blood', 'app'] as const;
+  const SAME = ['lib/more.blood', 'lib'] as const;
+  const INNER = ['lib/sub.blood', 'lib.sub'] as const;
+  const TWIN = ['app/twin.blood', 'lib'] as const;
+
+  // What the three compilers accept of these.
+  test.each([
+    ['another package', APP, '0.0.22', []],
+    ['another package', APP, '0.0.21', ['left']],
+    ['another package with the same namespace', TWIN, '0.0.22', []],
+    ['another namespace of the package', INNER, '0.0.22', ['left']],
+    ['another file of the namespace', SAME, '0.0.22', ['left', 'hidden']],
+    ['another file of the namespace', SAME, '0.0.20', ['left']],
+  ] as const)(
+    'after a value in %s: %#',
+    async (_, [file, namespace], version, expected) => {
+      const found = await privateOnes([file, namespace, version], 'line.‸');
+      expect(found).toEqual([...expected]);
+    },
+  );
+
+  test('are offered in their namespace alone', async () => {
+    const here = [...SAME, '0.0.22'] as const;
+    expect(await privateOnes(here, 'let x = a‸')).toEqual(['aid']);
+    expect(await privateOnes(here, 'let x = Shape.‸')).toEqual([
+      'Ring',
+      'Rect',
+    ]);
+    // Only the file that declares a private name can use the full one.
+    expect(await privateOnes(here, 'let x = lib.‸')).toEqual([]);
+    const { write, ask } = openFile(join(shared, 'lib/lib.blood'));
+    write(`${LIB}fn f() { lib.‸ }\n`);
+    expect(labelsOf(await ask())).toContain('aid');
+
+    for (const [file, namespace] of [APP, INNER, TWIN]) {
+      const there = [file, namespace, '0.0.22'] as const;
+      expect(await privateOnes(there, 'let x = a‸')).toEqual([]);
+      expect(await privateOnes(there, 'let x = lib.‸')).toEqual([]);
+      expect(await privateOnes(there, 'let x = lib.Shape.‸')).toEqual([]);
+      expect(await privateOnes(there, 'let x = lib.Token.‸')).toEqual([]);
+    }
+  });
+
+  test('keep others from building a type, so no field is offered', async () => {
+    const value = 'let x = lib.Line { ‸ }';
+    expect(await offeredIn([...SAME, '0.0.22'], value)).toContain('right');
+    for (const from of [APP, INNER]) {
+      expect(await offeredIn([...from, '0.0.21'], value)).not.toContain(
+        'right',
+      );
+    }
   });
 });
 

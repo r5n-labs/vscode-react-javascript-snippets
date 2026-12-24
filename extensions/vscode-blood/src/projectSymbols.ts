@@ -29,6 +29,8 @@ export type ProjectSymbols = {
    * private `tools.helper`, and Blood then takes the one of the same package.
    */
   readonly tableFor: (file: string) => SymbolTable;
+  /** The folder of the package that a file belongs to, or `.`. */
+  readonly packageOf: (file: string) => string;
   /** Paths from the project root, as blood writes them. */
   readonly files: readonly string[];
   readonly sourceOf: (file: string) => Source | undefined;
@@ -62,17 +64,21 @@ export const scanSymbols = (source: Source, file: string): BloodSymbol[] => {
   return [...declared, ...impls];
 };
 
-const createTables = (
-  symbols: readonly BloodSymbol[],
+const findPackages = (
   files: readonly string[],
-): ProjectSymbols['tableFor'] => {
+): ProjectSymbols['packageOf'] => {
   const packages = files
     .filter((file) => basename(file) === 'package.blood')
     .map(dirname)
     .toSorted((a, b) => b.length - a.length);
-  const packageOf = (file: string): string =>
+  return (file) =>
     packages.find((folder) => file.startsWith(`${folder}/`)) ?? '.';
+};
 
+const createTables = (
+  symbols: readonly BloodSymbol[],
+  packageOf: ProjectSymbols['packageOf'],
+): ProjectSymbols['tableFor'] => {
   const owners = new Map<string, Set<string>>();
   const byName = new Map<string, BloodSymbol>();
   for (const symbol of symbols) {
@@ -155,8 +161,10 @@ export const createProjectReader = (
     scanned = current;
     const files = [...current.keys()];
     const symbols = [...current.values()].flatMap((file) => file.symbols);
+    const packageOf = findPackages(files);
     return {
-      tableFor: createTables(symbols, files),
+      tableFor: createTables(symbols, packageOf),
+      packageOf,
       files,
       sourceOf: (file) => current.get(file)?.source,
     };

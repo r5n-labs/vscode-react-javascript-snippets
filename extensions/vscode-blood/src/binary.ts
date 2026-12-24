@@ -141,8 +141,11 @@ export const refusePath = (
 export const parseVersion = (output: string): string | undefined =>
   /^blood (\d+\.\d+\.\d+\S*)/m.exec(output)?.[1];
 
+export const isOlderThan = (version: string, other: string): boolean =>
+  version.localeCompare(other, 'en', { numeric: true }) < 0;
+
 const isOutdated = (version: string): boolean =>
-  version.localeCompare(MINIMUM_VERSION, 'en', { numeric: true }) < 0;
+  isOlderThan(version, MINIMUM_VERSION);
 
 const inspectBinary = async (
   path: string,

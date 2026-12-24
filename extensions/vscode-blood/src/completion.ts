@@ -33,6 +33,13 @@ import {
   type NameContext,
   type NameLookup,
 } from './nameLookup';
+import {
+  canName,
+  canReadFields,
+  isAtHome,
+  isLinear,
+  isSealed,
+} from './privacy';
 import type { ServerOffers } from './serverHooks';
 import { isManifest } from './serverMessages';
 import { expressionStart } from './statements';
@@ -106,16 +113,6 @@ const memberItem = ({ member }: Found, rank: Rank): CompletionItem[] =>
         ),
       ]
     : [];
-
-/** Private names can be used only in their own namespace. */
-const isVisible = (
-  { name, signature }: BloodSymbol,
-  namespace: string | undefined,
-): boolean =>
-  !/^priv\b/.test(signature) ||
-  (namespace === undefined
-    ? !name.includes('.')
-    : name.startsWith(`${namespace}.`));
 
 const labelOf = ({ label }: CompletionItem): string =>
   typeof label === 'string' ? label : label.label;
@@ -219,12 +216,14 @@ const isListStale = (word: OpenWord): boolean => {
 
 /** The names that a place can use, as far as no compiler is needed. */
 const namesAtHand = (
-  { source, table: whole, early: table = whole }: NameContext,
+  { source, table: whole, early: table = whole, viewer }: NameContext,
   start: number,
   place: Place,
 ): CompletionItem[] => {
   const namespace = namespaceAt(source.code, start);
-  const own = table.childrenOf(namespace ?? '');
+  const own = table
+    .childrenOf(namespace ?? '')
+    .filter((symbol) => canName(symbol, namespace, viewer, table, 'short'));
   const prelude = Object.values(PRELUDE).flatMap(
     (name) => table.get(name) ?? [],
   );
@@ -235,7 +234,7 @@ const namesAtHand = (
         const parent = name.slice(0, Math.max(0, name.lastIndexOf('.')));
         return !file.startsWith('std/') && parent !== (namespace ?? '');
       })
-      .filter((symbol) => isVisible(symbol, namespace)),
+      .filter((symbol) => canName(symbol, namespace, viewer, table, 'full')),
   );
   const namespaces = table
     .namespacesIn('')
@@ -282,7 +281,7 @@ export const registerCompletion = (
     type: string,
     namespace: string | undefined,
   ): Promise<CompletionItem[]> => {
-    const { table, early = table } = context;
+    const { table, early = table, viewer } = context;
     const items: CompletionItem[] = [];
     for (const owner of ownersOf(type)) {
       const symbol = table.get(owner);
@@ -290,7 +289,13 @@ export const registerCompletion = (
         const members = await lookup.membersOf(context, symbol);
         items.push(
           ...members
-            .filter(({ member }) => member?.kind === 'field')
+            .filter(
+              ({ member, uri }) =>
+                member?.kind === 'field' &&
+                (!member.isPrivate ||
+                  (uri.scheme === 'file' &&
+                    canReadFields(viewer, symbol.file))),
+            )
             .flatMap((found) => memberItem(found, 'near')),
         );
       }
@@ -301,7 +306,7 @@ export const registerCompletion = (
           // A dot finds only the methods from the package of the type.
           .filter(({ file }) => !isStandard || file.startsWith('std/'))
           .filter((child) => isMethodOf(child, owner))
-          .filter((child) => isVisible(child, namespace))
+          .filter((child) => canName(child, namespace, viewer, table, 'short'))
           .map((child) => {
             const item = symbolItem(child, 'usual');
             item.kind = CompletionItemKind.Method;
@@ -326,19 +331,26 @@ export const registerCompletion = (
     path: string,
     namespace: string | undefined,
   ): Promise<CompletionItem[]> => {
-    const { table } = context;
+    const { table, viewer } = context;
     for (const name of fullNames(path, namespace)) {
       const symbol = table.get(name);
       const children = table.childrenOf(name);
       const namespaces = table.namespacesIn(name);
       if (!symbol && children.length === 0 && namespaces.length === 0) continue;
       const members = symbol ? await lookup.membersOf(context, symbol) : [];
+      const isFull = namespace !== undefined && name === path;
+      const form = isFull ? 'full' : 'short';
       return [
         ...members
           .filter(({ member }) => member?.kind !== 'field')
+          .filter(
+            (found) =>
+              !(found.member?.isPrivate || isLinear(found)) ||
+              isAtHome(found, found.symbol.file, namespace, viewer),
+          )
           .flatMap((found) => memberItem(found, 'near')),
         ...children
-          .filter((child) => isVisible(child, namespace))
+          .filter((child) => canName(child, namespace, viewer, table, form))
           .map((child) =>
             symbolItem(child, isMethodOf(child, name) ? 'other' : 'usual'),
           ),
@@ -402,6 +414,15 @@ export const registerCompletion = (
       ? await lookup.labelOwner(context, start, token)
       : undefined;
     const fields = owner ? await lookup.membersOf(context, owner) : [];
+    const [type] = fields;
+    const namespace = namespaceAt(context.source.code, start);
+    if (
+      type &&
+      isSealed(type) &&
+      !isAtHome(type, type.symbol.file, namespace, context.viewer)
+    ) {
+      return [];
+    }
     return fields
       .filter(({ member }) => member?.kind === 'field')
       .flatMap((found) => memberItem(found, 'near'));
