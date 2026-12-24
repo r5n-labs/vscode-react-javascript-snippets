@@ -174,6 +174,17 @@ const debugProgram = async (): Promise<void | Skipped> => {
   const found = await findDebugger();
   if (found === undefined) return { skipped: 'there is no lldb-dap here' };
   console.log(`        lldb-dap is in ${found}`);
+  if (process.platform === 'win32') {
+    const reason = await promisify(execFile)(join(found, 'lldb-dap.exe'), [
+      '--help',
+    ]).then(
+      () => undefined,
+      ({ code }: { readonly code?: number | string }) => code,
+    );
+    if (reason !== undefined) {
+      return { skipped: `lldb-dap does not start here (${reason})` };
+    }
+  }
 
   const folder = file('steps').fsPath;
   await mkdir(folder);
