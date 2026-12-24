@@ -1,5 +1,12 @@
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -104,6 +111,7 @@ const scriptName = (text: string): string | undefined =>
   findScriptProgram(readSource(text))?.name;
 
 let base = '';
+let version = '0.0.21';
 /** The commands that the button gives to blood. */
 const asked: (readonly string[])[] = [];
 const run = async (file: string, ...rest: unknown[]): Promise<void> =>
@@ -115,6 +123,9 @@ const run = async (file: string, ...rest: unknown[]): Promise<void> =>
 const register = (): void => {
   registerRunButton(
     {
+      get binary() {
+        return { path: 'blood', version };
+      },
       rootFor: ({ fsPath }: FakeUri) => findProjectRoot(dirname(fsPath)),
       run: (_root: string, args: readonly string[]) =>
         Promise.resolve(asked.push(args)).then(() => ({
@@ -172,6 +183,7 @@ beforeEach(() => {
   picked = undefined;
   functions = [];
   workspaceFolder = join(base, 'ws');
+  version = '0.0.21';
 });
 
 afterAll(() => rm(base, { recursive: true, force: true }));
@@ -278,6 +290,23 @@ test('a main that blood refuses gives way to the entry of the package', async ()
     undefined,
     undefined,
     ['one.plain.main'],
+  ]);
+});
+
+test('since Blood 0.0.22 every main can use services', async () => {
+  const file = 'ws/apps/one/tool.blood';
+  version = '0.0.22';
+  await run(file);
+  // The version that the project asks for is the one that runs.
+  const manifest = join(base, 'ws/workspace.blood');
+  const text = await readFile(manifest, 'utf8');
+  await writeFile(manifest, text.replace(' }', ', toolchain: "0.0.21" }'));
+  await run(file);
+  await writeFile(manifest, text);
+
+  expect(started.map(({ definition }) => definition['args'])).toEqual([
+    ['one.tool.main'],
+    undefined,
   ]);
 });
 
