@@ -98,6 +98,12 @@ jobs:
           "$BINARY" --version
           dirname "$BINARY" >> "$GITHUB_PATH"
 
+      - name: Probe the debugger
+        if: ${{ !cancelled() && matrix.extension == 'vscode-blood' }}
+        shell: bash
+        timeout-minutes: 4
+        run: bash scripts/debugProbe.sh
+
       - name: Test in VS Code
         run: xvfb-run -a bun run test:vscode ${{ matrix.extension }} ${{ matrix.vscode }}
 
@@ -142,6 +148,12 @@ jobs:
           $bin = Join-Path $root 'bin'
           & (Join-Path $bin 'blood.exe') --version
           $bin | Out-File $env:GITHUB_PATH -Append
+
+      - name: Probe the debugger
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 4
+        run: bash scripts/debugProbe.sh
 
       - name: Unit tests
         run: bun test extensions/vscode-blood
