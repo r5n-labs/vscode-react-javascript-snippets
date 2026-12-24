@@ -18,6 +18,9 @@ type FakeTask = {
 const nothing = { dispose: () => undefined };
 const listen = () => nothing;
 const started: FakeTask[] = [];
+/** The tasks that still run. Each one ends as soon as it has to. */
+const executions: { readonly task: FakeTask; terminate: () => void }[] = [];
+let onEnd: (event: { readonly execution: unknown }) => void = () => undefined;
 const messages: string[] = [];
 const texts = new Map<string, string>();
 const registered = new Map<string, (...args: unknown[]) => Promise<void>>();
@@ -57,7 +60,22 @@ await mock.module('vscode', () => ({
   },
   languages: { registerCodeLensProvider: listen },
   tasks: {
-    executeTask: (task: FakeTask) => Promise.resolve(started.push(task)),
+    executeTask: (task: FakeTask) => {
+      const execution = {
+        task,
+        terminate: () => {
+          executions.splice(executions.indexOf(execution), 1);
+          onEnd({ execution });
+        },
+      };
+      executions.push(execution);
+      return Promise.resolve(started.push(task));
+    },
+    taskExecutions: executions,
+    onDidEndTask: (listener: typeof onEnd) => {
+      onEnd = listener;
+      return nothing;
+    },
   },
   window: {
     visibleTextEditors: visible,
@@ -326,4 +344,16 @@ test('the editor title shows the button only where something can run', async () 
     join(base, 'ws/apps/one/lib.blood'),
     join(base, 'ws/apps/two/src/deep.blood'),
   ]);
+});
+
+test('Run again ends the same program first, and no other one', async () => {
+  executions.length = 0;
+  await run('loose/hello.blood');
+  await run('ws/apps/one/plain.blood');
+  const [hello, plain] = [...executions];
+  await run('loose/hello.blood');
+
+  expect(executions).toHaveLength(2);
+  expect(executions).toContain(plain as (typeof executions)[number]);
+  expect(executions).not.toContain(hello as (typeof executions)[number]);
 });

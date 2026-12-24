@@ -12,6 +12,7 @@ import {
   TaskScope,
   window,
   workspace,
+  type TaskExecution,
   type TextDocument,
   type Uri,
   type WorkspaceFolder,
@@ -28,6 +29,7 @@ const RUNNABLE_FILES = 'bloodTools.runnableFiles';
 const TASK_TYPE = 'blood';
 const TYPING_DELAY_MS = 300;
 const LISTING_TIMEOUT_MS = 120_000;
+const STOP_TIMEOUT_MS = 5000;
 /** What blood calls the `main` of a file without a namespace. */
 const BARE_MAIN = 'main';
 
@@ -143,6 +145,27 @@ const createRunTask = (
     TASK_TYPE,
   );
 };
+
+const identityOf = ({ definition, scope }: Task): string => {
+  const { type, command, args, root } = definition;
+  const place = typeof scope === 'object' ? scope.uri.toString() : scope;
+  return JSON.stringify([type, command, args, root, place]);
+};
+
+const stopTask = (execution: TaskExecution): Promise<void> =>
+  new Promise((resolve) => {
+    const finish = (): void => {
+      clearTimeout(timer);
+      listener.dispose();
+      resolve();
+    };
+    const listener = tasks.onDidEndTask((event) => {
+      if (event.execution === execution) finish();
+    });
+    // After that VS Code asks which instance to end.
+    const timer = setTimeout(finish, STOP_TIMEOUT_MS);
+    execution.terminate();
+  });
 
 const programsOf = (document: TextDocument, origin: Origin): Program[] => {
   if (origin._tag === 'Stray') return [];
@@ -304,8 +327,16 @@ export const registerRunButton = (
     const resolved = await resolveTask(
       createRunTask(folder, directory, operand),
     );
-    // VS Code saves the open files first, as it does for every task.
     if (!resolved || lifetime.signal.aborted) return;
+    // VS Code can start a provided task again too, but it then says that the
+    // task no longer exists: it looks for it in tasks.json only.
+    const identity = identityOf(resolved);
+    await Promise.all(
+      tasks.taskExecutions
+        .filter(({ task }) => identityOf(task) === identity)
+        .map(stopTask),
+    );
+    // VS Code saves the open files first, as it does for every task.
     await tasks.executeTask(resolved);
   };
 
