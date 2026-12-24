@@ -31,6 +31,30 @@ const execute = async (cmd: readonly string[], cwd: string): Promise<void> => {
   }
 };
 
+const isWindows = process.platform === 'win32';
+
+/** Windows has no unzip, but its own tar reads zip archives too. */
+const unpack = async (archive: string, folder: string): Promise<void> => {
+  await mkdir(folder);
+  const system = join(process.env['SystemRoot'] ?? '', 'System32');
+  await execute(
+    isWindows
+      ? [join(system, 'tar.exe'), '-xf', archive, '-C', folder]
+      : ['unzip', '-q', archive, '-d', folder],
+    folder,
+  );
+};
+
+/** Windows keeps files that a program still uses, and that is no failure. */
+const cleanUp = async (folder: string): Promise<void> => {
+  try {
+    await rm(folder, { force: true, recursive: true });
+  } catch (error) {
+    if (!isWindows) throw error;
+    process.stderr.write(`${folder} stays behind: ${String(error)}\n`);
+  }
+};
+
 type Package = {
   readonly extensionRoot: string;
   readonly extensionPath: string;
@@ -88,10 +112,19 @@ const main = async (): Promise<void> => {
     const vsix = join(work, 'extension.vsix');
     const suitePath = join(work, 'suite.cjs');
     await execute(
-      ['bunx', 'vsce', 'package', '--no-dependencies', '--out', vsix],
+      // The same as bunx, which need not be a program of its own on Windows.
+      [
+        process.execPath,
+        'x',
+        'vsce',
+        'package',
+        '--no-dependencies',
+        '--out',
+        vsix,
+      ],
       extensionRoot,
     );
-    await execute(['unzip', '-q', vsix, '-d', join(work, 'vsix')], work);
+    await unpack(vsix, join(work, 'vsix'));
     await execute(
       [
         process.execPath,
@@ -123,7 +156,7 @@ const main = async (): Promise<void> => {
     }
     process.stdout.write(`${extension} passed in ${versions.join(', ')}\n`);
   } finally {
-    await rm(work, { force: true, recursive: true });
+    await cleanUp(work);
   }
 };
 
