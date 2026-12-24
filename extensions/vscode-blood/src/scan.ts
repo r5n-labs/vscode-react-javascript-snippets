@@ -28,6 +28,23 @@ export type Declaration = {
   readonly endColumn: number;
 };
 
+const NAMESPACE = /^[ \t]*namespace[ \t]+((?:r#)?\w+(?:\.(?:r#)?\w+)*)/gm;
+
+export type NamespaceLine = {
+  readonly index: number;
+  /** As the compiler says it. `r#` only lets a keyword stand in the source. */
+  readonly name: string;
+  readonly written: string;
+};
+
+/** The `namespace` lines of a source without its comments and strings. */
+export const findNamespaces = (code: string): NamespaceLine[] =>
+  Array.from(code.matchAll(NAMESPACE), ({ index, 1: written = '' }) => ({
+    index,
+    name: written.replaceAll('r#', ''),
+    written,
+  }));
+
 /** Comments and literals that end at a fixed closer. */
 const SKIPPED =
   /\/\/[^\n]*|"""[ \t]*\r?\n[\s\S]*?^[ \t]*"""|(?<![A-Za-z0-9_])r(#*)"[\s\S]*?"\1|(?<![A-Za-z0-9_])[bc]"(?:\\[\s\S]|[^"\\])*"|'(?:\\(?:x[0-9a-fA-F]{2}|u\{[^}\n]*\}|.)|[^\\'\n])'/my;

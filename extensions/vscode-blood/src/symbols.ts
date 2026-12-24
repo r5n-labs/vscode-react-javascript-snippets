@@ -1,3 +1,4 @@
+import { findNamespaces } from './scan';
 import {
   bodyAfter,
   closingBracket,
@@ -265,7 +266,6 @@ export type DeclarationSite = {
 
 const DECLARATION =
   /^([ \t]*(?:@[\w.]+(?:\([^()\n]*\))?[ \t]+)*(?:(?:pub|priv|linear|shareable|extern|default|suspend)[ \t]+)*)(fn|struct|enum|trait|type|const|service|layer|bundle)[ \t]+(?:r#)?([A-Za-z_][\w.#]*)/gm;
-const NAMESPACE = /^[ \t]*namespace[ \t]+([\w.]+)/gm;
 const TYPE_KINDS = new Set(['struct', 'enum', 'trait', 'type', 'service']);
 
 const inNamespace = (name: string, namespace: string | undefined): string =>
@@ -273,10 +273,7 @@ const inNamespace = (name: string, namespace: string | undefined): string =>
 
 /** All top-level declarations with their full names. */
 export const findDeclarations = ({ code }: Source): DeclarationSite[] => {
-  const namespaces = Array.from(code.matchAll(NAMESPACE), (match) => ({
-    offset: match.index,
-    name: match[1] ?? '',
-  }));
+  const namespaces = findNamespaces(code);
   const found: (Omit<DeclarationSite, 'fullName'> & {
     readonly namespace: string | undefined;
     readonly written: string;
@@ -293,8 +290,7 @@ export const findDeclarations = ({ code }: Source): DeclarationSite[] => {
       start: match.index,
       body: bodyAfter(code, end),
       kind,
-      namespace: namespaces.findLast(({ offset }) => offset < match.index)
-        ?.name,
+      namespace: namespaces.findLast(({ index }) => index < match.index)?.name,
       written: name.replaceAll('r#', ''),
     });
   }

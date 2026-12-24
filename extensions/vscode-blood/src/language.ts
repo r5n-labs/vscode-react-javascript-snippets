@@ -1,14 +1,9 @@
 import { dirname } from 'node:path';
 
-import { commands, Disposable, languages, type ExtensionContext } from 'vscode';
+import { Disposable, languages, type ExtensionContext } from 'vscode';
 
 import type { Settings } from './config';
 import { registerLocalTypes } from './localTypes';
-import {
-  createOfficialPackages,
-  registerManifestLanguage,
-} from './manifestCompletion';
-import { registerManifestFixes } from './manifestFixes';
 import { removeOldCopies } from './mirror';
 import { registerNames } from './names';
 import { registerPropagation } from './propagate';
@@ -23,15 +18,14 @@ const OWN_FILES = { language: 'blood', scheme: 'file' };
 export type LanguageHelp = {
   readonly hover: ServerHooks['hover'];
   readonly definition: ServerHooks['definition'];
-  readonly warning: ServerHooks['warning'];
   readonly dispose: () => Promise<void>;
 };
 
 const askNothing = (): Promise<undefined> => Promise.resolve(undefined);
 
 /**
- * Types, names, packages and quick fixes. They ask `blood check`, `show`, `map`
- * and `pkg`, so they work without `blood lsp`. Where a server runs, its answers
+ * Types, names and quick fixes. They ask `blood check`, `show` and `map`, so
+ * they work without `blood lsp`. Where a server runs, its answers
  * to a hover and to go to definition come first and these only add to them.
  */
 export const registerLanguageHelp = (
@@ -63,11 +57,6 @@ export const registerLanguageHelp = (
     probe,
     offers,
   );
-  const official = createOfficialPackages(session);
-  const packages = registerManifestFixes(session, official, () => {
-    // Ends this feature too, so nothing in it can wait for the restart.
-    void commands.executeCommand('bloodTools.restart');
-  });
   const propagation = registerPropagation(session, (root) =>
     databaseFolder(storage.fsPath, root, 'propagate'),
   );
@@ -79,8 +68,6 @@ export const registerLanguageHelp = (
 
   const subscriptions = Disposable.from(
     registerQuickFixes(offers, names.lookup),
-    packages,
-    registerManifestLanguage(session, official, offers),
     languages.registerHoverProvider(OWN_FILES, {
       provideHover: async (document, position, token) => {
         await placed(document);
@@ -102,7 +89,6 @@ export const registerLanguageHelp = (
   return {
     hover,
     definition: names.definition,
-    warning: packages.offerRepair,
     // The next start uses the same folders, so the copies must be gone first.
     dispose: async () => {
       subscriptions.dispose();

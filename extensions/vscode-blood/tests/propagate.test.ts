@@ -134,7 +134,6 @@ mock.module('vscode', () => {
 
 const {
   addInsert,
-  callEnd,
   clauseNamesAt,
   parseReport,
   passOn,
@@ -142,6 +141,7 @@ const {
   registerPropagation,
   summarise,
 } = await import('../src/propagate');
+const { callEnd } = await import('../src/calls');
 const { readSource } = await import('../src/typedHoles');
 type Report = NonNullable<ReturnType<typeof parseReport>>;
 type Fault = Extract<Report, { _tag: 'Checked' }>['faults'][number];
@@ -254,6 +254,32 @@ const signatureAfter = async (
 const afterCall = (code: string, callee: string): string | undefined => {
   const end = callEnd(code, 0, callee);
   return end === undefined ? undefined : code.slice(end);
+};
+
+/** Passes a name on in one function, whose error depends on its text. */
+const passOnInLine = async (
+  line: string,
+  name: string,
+  faultIn: (now: string) => Pick<Fault, 'code' | 'message'> | undefined,
+) => {
+  const text = `namespace app\n${line}`;
+  const result = await passOn([name], {
+    read: () => Promise.resolve(text),
+    check: (texts) => {
+      const now = (texts.get('a.blood') ?? text).split('\n')[1] ?? '';
+      const fault = faultIn(now);
+      const place = { file: 'a.blood', line: 1, column: now.indexOf('leaf') };
+      return Promise.resolve({
+        _tag: 'Checked',
+        isLoaded: true,
+        faults: fault ? [{ ...place, ...fault }] : [],
+      });
+    },
+  });
+  if (result._tag !== 'PassedOn') throw new Error(result._tag);
+  const { stops } = result;
+  const inserts = result.inserts.get('a.blood') ?? [];
+  return { stops, line: apply(text, inserts).split('\n')[1] };
 };
 
 describe('passOn', () => {
@@ -402,31 +428,6 @@ describe('passOn', () => {
     expect(result.stops).toEqual([]);
   });
 
-  /** Passes a name on in one function, whose error depends on its text. */
-  const passOnInLine = async (
-    line: string,
-    name: string,
-    faultIn: (now: string) => Pick<Fault, 'code' | 'message'> | undefined,
-  ) => {
-    const text = `namespace app\n${line}`;
-    const result = await passOn([name], {
-      read: () => Promise.resolve(text),
-      check: (texts) => {
-        const now = (texts.get('a.blood') ?? text).split('\n')[1] ?? '';
-        const fault = faultIn(now);
-        const place = { file: 'a.blood', line: 1, column: now.indexOf('leaf') };
-        return Promise.resolve({
-          _tag: 'Checked',
-          isLoaded: true,
-          faults: fault ? [{ ...place, ...fault }] : [],
-        });
-      },
-    });
-    if (result._tag !== 'PassedOn') throw new Error(result._tag);
-    const { stops } = result;
-    const inserts = result.inserts.get('a.blood') ?? [];
-    return { stops, line: apply(text, inserts).split('\n')[1] };
-  };
   const lacksMark = {
     code: 'unhandled_failure',
     message: '`app.leaf` raises `std.NotFound`, which is not handled here',

@@ -5,6 +5,7 @@
 
 import type { ProcessResult } from './process';
 import {
+  findNamespaces,
   matchesQualifiedName,
   scanDeclarations,
   type Declaration,
@@ -179,8 +180,8 @@ const scanTests = (
   );
   if (declarations.length === 0) return [];
   const namespaces = text.split('\n').flatMap((content, line) => {
-    const name = /^[ \t]*namespace[ \t]+([\w.#]+)/.exec(content)?.[1];
-    return name === undefined ? [] : [{ name, line }];
+    const [namespace] = findNamespaces(content);
+    return namespace ? [{ name: namespace.name, line }] : [];
   });
   let passed = 0;
   return declarations.map((declaration) => {

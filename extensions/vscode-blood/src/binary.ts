@@ -38,6 +38,11 @@ export type BinaryLookup =
   | { readonly _tag: 'NotFound'; readonly searched: readonly string[] }
   | RejectedBinary;
 
+export const describeBinary = (rejected: RejectedBinary): string =>
+  rejected._tag === 'Outdated'
+    ? `${rejected.path} is Blood ${rejected.version}, but Blood Lang Tools needs Blood ${MINIMUM_VERSION} or newer`
+    : `Blood Lang Tools cannot use ${rejected.path}: ${rejected.reason}`;
+
 const isExecutable = async (path: string): Promise<boolean> => {
   try {
     await access(path, constants.X_OK);

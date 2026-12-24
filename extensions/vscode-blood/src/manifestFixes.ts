@@ -35,7 +35,7 @@ import {
 } from './manifestCompletion';
 import type { ProjectError } from './problems';
 import { runProcess } from './process';
-import { maskLiterals } from './scan';
+import { findNamespaces, maskLiterals } from './scan';
 import { ERROR_SOURCE } from './serverDiagnostics';
 import { isManifest } from './serverMessages';
 import type { BloodSession } from './session';
@@ -204,9 +204,7 @@ export const findTakenNames = async (
   // One after another: a project can have more files than may be open at once.
   for (const file of await listBloodFiles(root, isReadByBlood)) {
     const text = (await readText(file)) ?? '';
-    const clashes = Array.from(
-      text.matchAll(/^[ \t]*namespace[ \t]+([\w.]+)/gm),
-    ).flatMap(({ index, 1: namespace = '' }) =>
+    const clashes = findNamespaces(text).flatMap(({ index, name: namespace }) =>
       [...names]
         .filter((name) => overlaps(name, namespace))
         .map((name) => ({ name, index })),

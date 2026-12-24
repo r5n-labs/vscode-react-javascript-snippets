@@ -310,3 +310,12 @@ test('the library is read from the lists of the compiler', () => {
     'std.Vec.len',
   ]);
 });
+
+test('a keyword in a namespace has its `r#` only in the source', () => {
+  const source = readSource(
+    'namespace raw.r#loop\n\npub fn r#test() -> u8 { 1 }\n',
+  );
+  expect(findDeclarations(source).map(({ fullName }) => fullName)).toEqual([
+    'raw.loop.test',
+  ]);
+});

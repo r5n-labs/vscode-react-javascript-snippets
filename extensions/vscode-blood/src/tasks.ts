@@ -17,7 +17,7 @@ import {
 
 import { readSettings } from './config';
 import { isSearchReliable } from './lintFindings';
-import { findProjectRoot } from './roots';
+import { findProjectRoot, parseEntry } from './roots';
 import { scanDeclarations } from './scan';
 import type { BloodSession } from './session';
 import { isReadByBlood, isSearchedByMatchers, listBloodFiles } from './sources';
@@ -226,12 +226,9 @@ export const readEntry = async (
   packageFolder: string,
 ): Promise<string | undefined> => {
   try {
-    const manifest = await readFile(
-      join(packageFolder, PACKAGE_MANIFEST),
-      'utf8',
+    return parseEntry(
+      await readFile(join(packageFolder, PACKAGE_MANIFEST), 'utf8'),
     );
-    const code = manifest.replaceAll(/^\s*\/\/.*$/gm, '');
-    return /\bentry\s*:\s*"([^"]+)"/.exec(code)?.[1];
   } catch {
     return undefined;
   }

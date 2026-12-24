@@ -21,7 +21,7 @@ import {
 
 import { CONFIGURATION_SECTION, readSettings } from './config';
 import { hasEditor } from './editors';
-import { codeOf } from './errorReference';
+import { codeOf, linkCodes, type ErrorReference } from './errorReference';
 import { allowRule, fixesForLint, type FixEdit } from './fixes';
 import {
   createRangeMover,
@@ -35,6 +35,7 @@ import {
   type TextRange,
 } from './lintFindings';
 import { findPackageProblem } from './manifestFixes';
+import { markedCode, wordAtError } from './markedCode';
 import {
   focusLint,
   LOCK_ERROR,
@@ -46,7 +47,12 @@ import {
 import type { ProcessResult } from './process';
 import { toAction, toEdit } from './quickFixes';
 import { findProjectRoot } from './roots';
-import { ERROR_SOURCE } from './serverDiagnostics';
+import {
+  ERROR_SOURCE,
+  improveDiagnostics,
+  keepRange,
+  placeNotes,
+} from './serverDiagnostics';
 import { databaseFolder, isProjectSource } from './serverMessages';
 import type { BloodSession } from './session';
 import { findDeclarations } from './symbols';
@@ -101,6 +107,9 @@ type PublishedFile = {
 
 type PlacedError = {
   readonly file: string;
+  /** The text for which the place is right. */
+  readonly fileText: string;
+  readonly error: ProjectError;
   readonly isInManifest: boolean;
   readonly diagnostic: Diagnostic;
 };
@@ -161,27 +170,70 @@ const findDocument = (file: string): TextDocument | undefined =>
     ({ uri }) => uri.scheme === 'file' && uri.fsPath === file,
   );
 
+/** Makes errors as good as those of the language server, for quick fixes. */
+const improveErrors = (
+  root: string,
+  document: TextDocument,
+  diagnostics: readonly Diagnostic[],
+): Diagnostic[] => {
+  const source = readSource(document.getText());
+  return improveDiagnostics(root, document.uri, diagnostics).map(
+    (improved, index) => {
+      const { message, range } = diagnostics[index] ?? improved;
+      const marked = markedCode(
+        source,
+        { code: codeOf(improved), message },
+        document.offsetAt(range.start),
+      );
+      if (!marked) return improved;
+      const [start, end] = [marked.start, marked.end].map((offset) =>
+        document.positionAt(offset),
+      );
+      if (start && end) keepRange(improved, document, new Range(start, end));
+      return improved;
+    },
+  );
+};
+
 const placeErrors = (
   root: string,
   errors: readonly ProjectError[],
+  reference: ErrorReference,
 ): PlacedError[] => {
   const byFile = groupBy(errors, ({ file }) => resolve(root, file));
   return [...byFile].flatMap(([file, inFile]) => {
-    const lines = (readNow(file) ?? '').split('\n');
-    return inFile.map(({ code, message, line, column }) => {
-      const text = lines[line] ?? '';
-      const start = toUtf16Column(text, column);
-      const word = /^(?:[\w.]+|"[^"]*"|\S)/.exec(text.slice(start))?.[0];
-      const diagnostic = new Diagnostic(
-        new Range(line, start, line, start + (word?.length ?? 1)),
-        message,
-        DiagnosticSeverity.Error,
-      );
-      diagnostic.source = ERROR_SOURCE;
-      diagnostic.code = code;
+    const fileText = readNow(file) ?? '';
+    const lines = fileText.split('\n');
+    const diagnostics = inFile.map(
+      ({ code, message, line, column, notes = [] }) => {
+        const text = lines[line] ?? '';
+        const start = toUtf16Column(text, column);
+        const length = wordAtError(text.slice(start)).length || 1;
+        const diagnostic = new Diagnostic(
+          new Range(line, start, line, start + length),
+          message,
+          DiagnosticSeverity.Error,
+        );
+        diagnostic.source = ERROR_SOURCE;
+        diagnostic.code = code;
+        diagnostic.relatedInformation = placeNotes(root, notes);
+        return diagnostic;
+      },
+    );
+    const document = findDocument(file);
+    const isExact =
+      document !== undefined &&
+      isBloodFile(document) &&
+      !isManifest(file) &&
+      document.getText() === fileText;
+    const improved = isExact
+      ? improveErrors(root, document, diagnostics)
+      : diagnostics;
+    return linkCodes(reference, improved).flatMap((diagnostic, index) => {
+      const error = inFile[index];
       // The server reports nothing for these files.
-      const isInManifest = MANIFEST_CODES.has(code);
-      return { file, isInManifest, diagnostic };
+      const isInManifest = MANIFEST_CODES.has(error?.code ?? '');
+      return error ? [{ file, fileText, error, isInManifest, diagnostic }] : [];
     });
   });
 };
@@ -329,6 +381,7 @@ const placeSpans = async (
 export const registerLint = (
   session: BloodSession,
   storage: Uri,
+  reference: ErrorReference,
 ): Disposable => {
   const { output } = session;
   const collection = languages.createDiagnosticCollection(COLLECTION);
@@ -510,9 +563,29 @@ export const registerLint = (
   };
 
   const setErrors = (root: string, found: readonly ProjectError[]): void => {
-    const placed = placeErrors(root, found);
+    const placed = placeErrors(root, found, reference);
     for (const { diagnostic } of placed) ownErrors.add(diagnostic);
     errors.set(root, placed);
+  };
+
+  /** Quick fixes need the document, which can open after the errors came. */
+  const improveOpened = (document: TextDocument): void => {
+    const { fsPath } = document.uri;
+    for (const [root, found] of errors) {
+      const isWaiting = found.some(
+        ({ file, fileText }) =>
+          file === fsPath && fileText === document.getText(),
+      );
+      if (!isWaiting) continue;
+      const isUnchanged = found.every(
+        ({ file, fileText }) => readNow(file) === fileText,
+      );
+      if (isUnchanged)
+        setErrors(
+          root,
+          found.map(({ error }) => error),
+        );
+    }
   };
 
   /** Without an answer the last findings stay: the next save tries again. */
@@ -765,6 +838,7 @@ export const registerLint = (
       if (isKnown) showErrors();
     }),
     workspace.onDidOpenTextDocument((document) => {
+      improveOpened(document);
       showErrors();
       void startProject(document);
     }),

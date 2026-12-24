@@ -11,16 +11,16 @@ import {
 } from 'vscode';
 
 import {
+  describeBinary,
   findBinary,
   installedFiles,
   isSupportedPlatform,
-  MINIMUM_VERSION,
   type BinaryLookup,
   type BloodBinary,
   type RejectedBinary,
 } from './binary';
 import { CONFIGURATION_SECTION, readSettings, type Settings } from './config';
-import { registerDebugging } from './debugging';
+import { registerDebugCheck, registerDebugging } from './debugging';
 import {
   linkCodes,
   loadErrorReference,
@@ -29,6 +29,11 @@ import {
 } from './errorReference';
 import { registerLanguageHelp, type LanguageHelp } from './language';
 import { registerLint } from './lint';
+import {
+  createOfficialPackages,
+  registerManifestLanguage,
+} from './manifestCompletion';
+import { registerManifestFixes, type ManifestFixes } from './manifestFixes';
 import { registerNewFiles } from './newFiles';
 import { registerNewProject } from './newProject';
 import { registerReachingTests } from './reachingTests';
@@ -36,12 +41,16 @@ import { registerRunButton } from './runButton';
 import { registerServers, type ServerRegistration } from './server';
 import { improveDiagnostics } from './serverDiagnostics';
 import type { ServerOffers, ServerPlaced } from './serverHooks';
-import { describeRejected, describeState } from './serverMessages';
+import {
+  databaseFolder,
+  describeRejected,
+  describeState,
+} from './serverMessages';
 import { createSession } from './session';
 import { createStatusItem, type StatusItem } from './statusItem';
 import { readEntry, registerTasks, resolveTask } from './tasks';
 import { runInTerminal } from './terminal';
-import { registerTesting } from './testing';
+import { createWatches, registerTesting, type Watches } from './testing';
 
 const INSTALL_GUIDE = 'https://github.com/anomalyco/blood#get-started';
 const MISSING_BINARY_MUTED = 'missingBinaryMuted';
@@ -66,6 +75,7 @@ type FeatureName =
   | 'run'
   | 'debugging'
   | 'help'
+  | 'packages'
   | 'servers'
   | 'testing'
   | 'lint';
@@ -75,6 +85,7 @@ const ALL_FEATURES: readonly FeatureName[] = [
   'run',
   'debugging',
   'help',
+  'packages',
   'servers',
   'testing',
   'lint',
@@ -106,11 +117,6 @@ const openSettings = (setting: string): Thenable<unknown> =>
 
 const openInstallGuide = (): Thenable<unknown> =>
   env.openExternal(Uri.parse(INSTALL_GUIDE));
-
-const describeBinary = (rejected: RejectedBinary): string =>
-  rejected._tag === 'Outdated'
-    ? `${rejected.path} is Blood ${rejected.version}, but Blood Lang Tools needs Blood ${MINIMUM_VERSION} or newer`
-    : `Blood Lang Tools cannot use ${rejected.path}: ${rejected.reason}`;
 
 const reportMissing = async (
   { globalState }: ExtensionContext,
@@ -193,12 +199,14 @@ const createFeatures = (
   context: ExtensionContext,
   output: LogOutputChannel,
   status: StatusItem,
+  watches: Watches,
 ): FeatureSet => {
   const session = createSession(binary, output);
   const storage = context.storageUri ?? context.globalStorageUri;
   const running = new Map<FeatureName, Feature>();
   let servers: ServerRegistration | undefined;
   let help: LanguageHelp | undefined;
+  let packages: ManifestFixes | undefined;
   const offers: ServerOffers = (document, capability) =>
     servers?.offers(document, capability) ?? false;
 
@@ -210,11 +218,22 @@ const createFeatures = (
       definition: async (...request) => help?.definition(...request),
       diagnostics: (...report) =>
         linkCodes(reference, improveDiagnostics(...report)),
-      warning: (...problem) => help?.warning(...problem),
+      warning: (...problem) => packages?.offerRepair(...problem),
     });
 
+  const startPackages = (): Feature => {
+    const official = createOfficialPackages(session);
+    packages = registerManifestFixes(session, official, () => {
+      void commands.executeCommand('bloodTools.restart');
+    });
+    return Disposable.from(
+      packages,
+      registerManifestLanguage(session, official, offers),
+    );
+  };
+
   const startTesting = (): Feature => {
-    const testing = registerTesting(session);
+    const testing = registerTesting(session, watches);
     return Disposable.from(
       testing,
       registerReachingTests(session, testing.runByName),
@@ -230,6 +249,7 @@ const createFeatures = (
         return registerTasks(session);
       case 'run':
         return registerRunButton(session, {
+          databaseFor: (root) => databaseFolder(storage.fsPath, root, 'run'),
           readEntry,
           resolveTask: (task) => resolveTask(session, task),
         });
@@ -241,6 +261,9 @@ const createFeatures = (
           placed,
         });
         return help;
+      // Not a part of `help`, whose settings must not end a download.
+      case 'packages':
+        return startPackages();
       case 'servers':
         if (settings.serverEnabled) {
           status.hide();
@@ -252,13 +275,16 @@ const createFeatures = (
       case 'testing':
         return settings.testingEnabled ? startTesting() : undefined;
       case 'lint':
-        return settings.lintOnSave ? registerLint(session, storage) : undefined;
+        return settings.lintOnSave
+          ? registerLint(session, storage, reference)
+          : undefined;
     }
   };
 
   const stop = async (names: readonly FeatureName[]): Promise<void> => {
     if (names.includes('servers')) servers = undefined;
     if (names.includes('help')) help = undefined;
+    if (names.includes('packages')) packages = undefined;
     const stopping = names.map((name) => running.get(name));
     for (const name of names) running.delete(name);
     await Promise.all(stopping.map((feature) => feature?.dispose()));
@@ -286,6 +312,7 @@ let stopFeatures: () => Promise<void> = () => Promise.resolve();
 export const activate = async (context: ExtensionContext): Promise<void> => {
   const output = window.createOutputChannel('Blood Lang Tools', { log: true });
   const status = createStatusItem('bloodTools.compiler');
+  const watches = createWatches();
   let features: FeatureSet | undefined;
   /** What was installed at the last start. */
   let installed: string | undefined;
@@ -322,7 +349,14 @@ export const activate = async (context: ExtensionContext): Promise<void> => {
     const { binary } = lookup;
     output.info(`Using blood ${binary.version} at ${binary.path}`);
     const reference = await loadErrorReference(binary);
-    features = createFeatures(binary, reference, context, output, status);
+    features = createFeatures(
+      binary,
+      reference,
+      context,
+      output,
+      status,
+      watches,
+    );
     await features.restart(ALL_FEATURES);
   };
 
@@ -380,6 +414,7 @@ export const activate = async (context: ExtensionContext): Promise<void> => {
     // These are there without a compiler too, and say what is missing.
     registerNewProject({ findCompiler, memory: context.globalState, output }),
     registerDocs(findCompiler),
+    registerDebugCheck(() => features !== undefined, findCompiler),
     registerNewFiles(),
     workspace.onDidGrantWorkspaceTrust(() => enqueue(() => restartAll(false))),
     // Blood is installed and updated outside of the editor or in its terminal.

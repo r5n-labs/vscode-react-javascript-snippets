@@ -1,3 +1,5 @@
+import { findNamespaces } from './scan';
+
 /**
  * Writes a type as people write it: `Vec<Line>` instead of
  * `std.Vec<shop.model.Line>` in the namespace `shop.model`.
@@ -14,9 +16,7 @@ export const shortType = (
 
 /** The namespace that a file declares before an offset. */
 export const namespaceAt = (code: string, offset: number): string | undefined =>
-  [...code.slice(0, offset).matchAll(/^[ \t]*namespace[ \t]+([\w.]+)/gm)].at(
-    -1,
-  )?.[1];
+  findNamespaces(code.slice(0, offset)).at(-1)?.name;
 
 /** Words that are never the name of a variable. */
 const RESERVED: ReadonlySet<string> = new Set(

@@ -1,4 +1,8 @@
 import { beforeAll, expect, mock, test } from 'bun:test';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import type { Diagnostic, TextDocument, Uri } from 'vscode';
 
 import type { BloodSession } from '../src/session';
@@ -15,6 +19,22 @@ class FakeRange {
     readonly end: FakePosition,
   ) {}
 }
+/** The real one also takes four numbers. */
+const rangeOf = function range(
+  ...[from, to, line, character]: [
+    FakePosition | number,
+    FakePosition | number,
+    number?,
+    number?,
+  ]
+): FakeRange {
+  return typeof from === 'number' || typeof to === 'number'
+    ? new FakeRange(
+        new FakePosition(Number(from), Number(to)),
+        new FakePosition(line ?? 0, character ?? 0),
+      )
+    : new FakeRange(from, to);
+};
 class FakeDiagnostic {
   constructor(
     readonly range: FakeRange,
@@ -42,6 +62,8 @@ const documentOf = (fsPath: string, version: number): TextDocument =>
   }) as unknown as TextDocument;
 
 const openDocuments: TextDocument[] = [];
+/** The errors that the editor shows, by file. */
+const shown = new Map<string, readonly Diagnostic[]>();
 let onOpen: (document: TextDocument) => void = ignore;
 
 beforeAll(async () => {
@@ -59,20 +81,25 @@ beforeAll(async () => {
     },
     EventEmitter: Object,
     languages: {
-      createDiagnosticCollection: ignore,
+      createDiagnosticCollection: () => ({
+        ...disposable,
+        set: ({ fsPath }: Uri, found: readonly Diagnostic[]) =>
+          shown.set(fsPath, found),
+      }),
+      getDiagnostics: () => [],
       onDidChangeDiagnostics: ignore,
       registerCodeActionsProvider: ignore,
     },
     Location: Object,
     Position: FakePosition,
     ProcessExecution: Object,
-    Range: FakeRange,
+    Range: rangeOf,
     ShellExecution: Object,
     Task: Object,
     TaskGroup: {},
     tasks: { onDidEndTaskProcess: ignore },
     TaskScope: {},
-    Uri: { file: fileUri },
+    Uri: { file: fileUri, parse: String },
     TabInputText: Boolean,
     TabInputTextDiff: Boolean,
     window: {
@@ -129,9 +156,63 @@ test('a file of a fetched package does not start a lint run', async () => {
     },
   } as unknown as BloodSession;
   openDocuments.length = 0;
-  registerLint(session, fileUri('/storage'));
+  registerLint(session, fileUri('/storage'), new Map());
 
   onOpen(documentOf('/app/.blood/pkgs/greet-1/greet.blood', 1));
   onOpen(documentOf(FILE, 1));
   expect(asked).toEqual([FILE]);
+});
+
+test('an error of a lint has a link and a place for quick fixes', async () => {
+  const { registerLint } = await import('../src/lint');
+  const { originalRange } = await import('../src/serverDiagnostics');
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'blood-lint-')));
+  const file = join(root, 'main.blood');
+  await writeFile(file, TEXT);
+  const message =
+    '`app.g` raises `app.Oops`, which is not handled here (app.f) at main.blood:1:17 (expr 0)';
+  const answer = {
+    ok: false,
+    stage: 'check',
+    diagnostics: [
+      `[check] rejected unhandled_failure: ${message}\n  --> main.blood:1:17`,
+    ],
+  };
+  const session = {
+    output: { info: ignore, warn: ignore, error: ignore },
+    rootFor: () => Promise.resolve(root),
+    run: () =>
+      Promise.resolve({
+        _tag: 'Exited',
+        code: 1,
+        stdout: JSON.stringify(answer),
+        stderr: '',
+      }),
+  } as unknown as BloodSession;
+  openDocuments.length = 0;
+  const other = documentOf(join(root, 'other.blood'), 1);
+  const feature = registerLint(
+    session,
+    fileUri('/storage'),
+    new Map([['unhandled_failure', { raisedWhen: 'a', fix: 'b' }]]),
+  );
+  // Another file of the project starts the run, so this one is still closed.
+  onOpen(other);
+  while (!shown.get(file)?.length) {
+    // oxlint-disable-next-line no-await-in-loop
+    await Bun.sleep(20);
+  }
+  const document = documentOf(file, 3);
+  const [closed] = shown.get(file) ?? [];
+  expect(closed?.code).toMatchObject({ value: 'unhandled_failure' });
+  expect(closed && originalRange(closed, document)).toBeUndefined();
+
+  openDocuments.push(document);
+  onOpen(document);
+  const [error] = shown.get(file) ?? [];
+  expect(error?.code).toMatchObject({ value: 'unhandled_failure' });
+  const range = error && originalRange(error, document);
+  expect([range?.start.character, range?.end.character]).toEqual([16, 19]);
+  feature.dispose();
+  await rm(root, { recursive: true, force: true });
 });

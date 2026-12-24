@@ -7,6 +7,7 @@ import {
   findProjectRoot,
   findToolchainPin,
   isWorkspaceMember,
+  parseEntry,
   parseWorkspaceMembers,
 } from '../src/roots';
 
@@ -106,4 +107,16 @@ test('finds the pinned compiler version and its place', () => {
       'Package {\n  homepage: "https://x.y" // toolchain: "0.0.20"\n}',
     ),
   ).toBeUndefined();
+});
+
+test('reads the entry of a manifest, but not one in a comment', () => {
+  expect(
+    parseEntry(`Package {
+      // entry: "app.old"
+      name: "app" // entry: "app.older"
+      home: "https://example.org"
+      entry: "app.main"
+    }`),
+  ).toBe('app.main');
+  expect(parseEntry('Package { name: "lib" }')).toBeUndefined();
 });

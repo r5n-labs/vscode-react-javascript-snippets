@@ -19,6 +19,10 @@ const withoutComments = (manifest: string): string =>
     (match, text?: string) => text ?? ' '.repeat(match.length),
   );
 
+/** Reads `entry: "app.main"`, the program that a package starts. */
+export const parseEntry = (manifest: string): string | undefined =>
+  /\bentry\s*:\s*"([^"\\]+)"/.exec(withoutComments(manifest))?.[1];
+
 export type ToolchainPin = {
   readonly version: string;
   /** Where the quoted version is in the manifest. */

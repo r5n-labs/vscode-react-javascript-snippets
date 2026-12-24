@@ -1,4 +1,4 @@
-import { maskLiterals } from './scan';
+import { findNamespaces, maskLiterals } from './scan';
 import {
   bracketAround,
   closingBracket,
@@ -385,7 +385,6 @@ const cutUnit = (
 const NEXT_ITEM = /\n(?=(?:\/\/\/|@|[a-z]))/g;
 const UNIT_START =
   /^(?:@[\w.]+(?:\([^()\n]*\))?\s+)*(?:(?:pub|priv|suspend)[ \t]+)*(?:fn[ \t]+(?:r#)?([A-Za-z_][\w.]*)|test\b|prop\b|impl\b|layer\b)/gm;
-const NAMESPACE = /^[ \t]*namespace[ \t]+([\w.]+)/gm;
 
 /** Like `findUnits`, for code with brackets that do not match. */
 const findUnitStart = (
@@ -721,9 +720,9 @@ export type NamedType = {
 export const findTypes = ({ code }: Source): NamedType[] =>
   Array.from(code.matchAll(TYPE_DECLARATION)).flatMap((match) => {
     const [, modifiers = '', name = '', generics = ''] = match;
-    const namespace = [...code.slice(0, match.index).matchAll(NAMESPACE)].at(
+    const namespace = findNamespaces(code.slice(0, match.index)).at(
       -1,
-    )?.[1];
+    )?.written;
     // A bound can exclude the placeholder `u8`.
     if (namespace === undefined || generics.includes(':')) return [];
     const count = generics === '' ? 0 : generics.split(',').length;
@@ -745,9 +744,7 @@ export const typeNamesFor = (
   { code }: Source,
   types: readonly NamedType[],
 ): string[] => {
-  const own = new Set(
-    Array.from(code.matchAll(NAMESPACE), (match) => match[1]),
-  );
+  const own = new Set(findNamespaces(code).map(({ written }) => written));
   // With several namespaces in a file a short name can mean another type.
   const [single] = own.size === 1 ? own : [];
   return types.flatMap(({ namespace, name, isPublic }) => {

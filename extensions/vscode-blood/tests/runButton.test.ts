@@ -86,6 +86,8 @@ const scriptName = (text: string): string | undefined =>
   findScriptProgram(readSource(text))?.name;
 
 let base = '';
+/** The commands that the button gives to blood. */
+const asked: (readonly string[])[] = [];
 const run = async (file: string, ...rest: unknown[]): Promise<void> =>
   registered.get('bloodTools.run')?.(
     { scheme: 'file', fsPath: join(base, file) },
@@ -96,17 +98,18 @@ const register = (): void => {
   registerRunButton(
     {
       rootFor: ({ fsPath }: FakeUri) => findProjectRoot(dirname(fsPath)),
-      run: () =>
-        Promise.resolve({
+      run: (_root: string, args: readonly string[]) =>
+        Promise.resolve(asked.push(args)).then(() => ({
           _tag: 'Exited',
           code: 0,
           stdout: JSON.stringify(
             functions.map((row) => ({ ...row, kind: 'fn' })),
           ),
           stderr: '',
-        }),
+        })),
     } as unknown as BloodSession,
     {
+      databaseFor: (root) => `${root}/own`,
       readEntry: (folder) =>
         Promise.resolve(folder.endsWith('/one') ? 'one.main' : undefined),
       resolveTask: (task: Task) => Promise.resolve(task),
@@ -170,6 +173,8 @@ fn domain() {}
 // fn main() {}
 `),
   ).toEqual(['a.main']);
+  expect(names('namespace a.r#loop\nfn main() {}\n')).toEqual(['a.loop.main']);
+  expect(scriptName('namespace r#test.b\nfn main() {}\n')).toBe('test.b.main');
 });
 
 test('a main of a type or with another result is no program', () => {
@@ -271,6 +276,19 @@ test('a main without a namespace runs as a file if its name is not enough', asyn
     { args: ['main'], root: 'apps/two' },
     { args: ['scripts/hello.blood'], root: 'apps/two' },
     { args: ['script.blood'], root: 'apps/one' },
+  ]);
+});
+
+test('a second click does not start a program twice', async () => {
+  const hello = 'ws/apps/two/scripts/hello.blood';
+  functions = [{ name: 'main', file: 'apps/two/scripts/hello.blood' }];
+  asked.length = 0;
+  await Promise.all([run(hello), run(hello)]);
+
+  expect(started).toHaveLength(1);
+  // In the store of the project it would wait for a running test.
+  expect(asked.map((args) => args.slice(-2))).toEqual([
+    ['--db', join(base, 'ws/own')],
   ]);
 });
 

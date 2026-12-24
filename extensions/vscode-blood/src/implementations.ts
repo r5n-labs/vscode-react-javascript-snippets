@@ -36,6 +36,7 @@ import {
 } from './symbols';
 import { readSource, type Source } from './typedHoles';
 import type { TypeProbe } from './typeProbe';
+import { namespaceAt } from './typeText';
 
 /** An `impl`, a `layer` or a `@derive`. */
 type Implementation = {
@@ -71,12 +72,6 @@ const IMPL = new RegExp(
 );
 const DERIVE = /@derive\(([^()]*)\)/g;
 const SERVICES = new RegExp(String.raw`^\s*:\s*(${PATH}(?:\s*,\s*${PATH})*)`);
-
-/** The library also has names such as `namespace r#bind`. */
-const namespaceBefore = (code: string, offset: number): string | undefined =>
-  [...code.slice(0, offset).matchAll(/^[ \t]*namespace[ \t]+([\w.#]+)/gm)]
-    .at(-1)?.[1]
-    ?.replaceAll('r#', '');
 
 const pathsIn = (list: string): string[] =>
   list
@@ -163,7 +158,7 @@ export const implementationsIn = (
   const found = findImplementations(source)
     .map((item) => ({
       ...item,
-      namespace: namespaceBefore(source.code, item.at.start),
+      namespace: namespaceAt(source.code, item.at.start),
     }))
     .filter(({ of, namespace }) =>
       of.some((path) => {
@@ -236,7 +231,7 @@ const findAt = async (
   const target =
     isInUnit || start === word.start || canBeVariable(source, start, head)
       ? undefined
-      : resolvePath(path, namespaceBefore(code, start), table);
+      : resolvePath(path, namespaceAt(code, start), table);
   return target
     ? lookup.open(context, target)
     : lookup.find(context, word.start, token);
@@ -382,7 +377,7 @@ export const registerImplementations = (
     const type = declaredType(
       member?.text ?? signatureText(source, declaration),
     );
-    const namespace = namespaceBefore(source.code, declaration.start);
+    const namespace = namespaceAt(source.code, declaration.start);
     // The `<Line>` in `const LAST: Option<Line>` is no parameter.
     const parameters =
       declaration.kind === 'const' ? [] : typeParameters(symbol.signature);

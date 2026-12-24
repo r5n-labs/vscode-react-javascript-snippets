@@ -39,9 +39,10 @@ import {
   type WorkspaceFolder,
 } from 'vscode';
 
+import { requireCompiler, type FindCompiler } from './newProject';
 import { runProcess } from './process';
-import { findProjectRoot } from './roots';
-import { maskSkipped, scanDeclarations } from './scan';
+import { findProjectRoot, parseEntry } from './roots';
+import { findNamespaces, maskSkipped, scanDeclarations } from './scan';
 import type { BloodSession } from './session';
 import { isOwnSource, listBloodFiles } from './sources';
 
@@ -49,6 +50,8 @@ export const DEBUG_TYPE = 'blood';
 
 const CODELLDB = { extension: 'vadimcn.vscode-lldb', type: 'lldb' } as const;
 const PACKAGE_MANIFEST = 'package.blood';
+/** What blood calls the `main` of a file without a namespace. */
+const BARE_MAIN = 'main';
 const VARIABLES_EXPLAINED = 'debugVariablesExplained';
 const NO_VARIABLES =
   'Blood does not describe variables to debuggers yet (0.0.20), so their values cannot be shown. Breakpoints, stepping and the call stack work.';
@@ -89,16 +92,9 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 const isText = (value: unknown): value is string => typeof value === 'string';
 
-/** Reads `entry: "app.main"` of a package manifest. */
-export const readEntry = (manifest: string): string | undefined =>
-  /\bentry\s*:\s*"([^"\\]+)"/.exec(
-    // A comment can hold an old entry, and a string can hold `//`.
-    manifest.replaceAll(/("(?:[^"\\\n]|\\.)*")|\/\/.*/g, '$1'),
-  )?.[1];
-
 /**
- * The full name of the `main` that a source declares. A file can have several
- * namespaces, and each one runs to the next.
+ * The full name of the `main` that a source declares: `main` alone without a
+ * namespace. A file can have several namespaces, and each one runs to the next.
  */
 export const mainOf = (text: string): string | undefined => {
   const main = scanDeclarations(text).find(
@@ -106,10 +102,8 @@ export const mainOf = (text: string): string | undefined => {
   );
   if (!main) return undefined;
   const above = maskSkipped(text).split('\n').slice(0, main.line).join('\n');
-  const namespace = [...above.matchAll(/^[ \t]*namespace[ \t]+([\w.#]+)/gm)].at(
-    -1,
-  )?.[1];
-  return namespace === undefined ? undefined : `${namespace}.main`;
+  const namespace = findNamespaces(above).at(-1)?.name;
+  return namespace === undefined ? BARE_MAIN : `${namespace}.main`;
 };
 
 /**
@@ -273,7 +267,7 @@ export const correctMessage = (
 
 const readProgram = async (directory: string): Promise<Program[]> => {
   const entry = await readFile(join(directory, PACKAGE_MANIFEST), 'utf8').then(
-    readEntry,
+    parseEntry,
     () => undefined,
   );
   return entry === undefined ? [] : [{ directory, entry }];
@@ -392,6 +386,24 @@ const mapSources = async (
   return real === root ? [] : [[real, root]];
 };
 
+/**
+ * Says why nothing can be debugged while there is no compiler. VS Code asks
+ * every provider in turn, and without one it shows an error of its own.
+ */
+export const registerDebugCheck = (
+  isReady: () => boolean,
+  findCompiler: FindCompiler,
+): Disposable =>
+  debug.registerDebugConfigurationProvider(DEBUG_TYPE, {
+    resolveDebugConfiguration: async (_folder, configuration) => {
+      if (isReady()) return configuration;
+      if (!(await requireCompiler(findCompiler))) return undefined;
+      // Blood was installed since the last look.
+      await commands.executeCommand('bloodTools.restart');
+      return configuration;
+    },
+  });
+
 /** Debugging in lldb with what `blood build --symbols` writes: line tables. */
 export const registerDebugging = (
   session: BloodSession,
@@ -484,6 +496,13 @@ export const registerDebugging = (
       return { _tag: 'Built' };
     }
     output.error(`blood build ${entry} failed in ${directory}:\n${text}`);
+    if (entry === BARE_MAIN && text.includes('exactly one build entry')) {
+      return {
+        _tag: 'Failed',
+        reason:
+          'The package has several main functions, and this one needs a name of its own. Write a `namespace` line at the top of its file',
+      };
+    }
     return {
       _tag: 'Failed',
       reason: text.split('\n', 1)[0] || `exit status ${result.code}`,

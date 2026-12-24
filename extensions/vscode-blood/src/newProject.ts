@@ -13,7 +13,7 @@ import {
   type Memento,
 } from 'vscode';
 
-import type { BinaryLookup, BloodBinary } from './binary';
+import { describeBinary, type BinaryLookup, type BloodBinary } from './binary';
 import { runProcess } from './process';
 import { findProjectRoot } from './roots';
 
@@ -79,7 +79,7 @@ export const requireCompiler = async (
 
   if (lookup._tag === 'Unusable') {
     const action = await window.showErrorMessage(
-      `Blood Lang Tools cannot use ${lookup.path}: ${lookup.reason}.`,
+      `${describeBinary(lookup)}.`,
       'Open Settings',
     );
     if (action) {
@@ -91,7 +91,9 @@ export const requireCompiler = async (
     return undefined;
   }
   const action = await window.showErrorMessage(
-    'Blood is not installed or could not be found.',
+    lookup._tag === 'Outdated'
+      ? `${describeBinary(lookup)}. Update it with "blood update".`
+      : 'Blood is not installed or could not be found.',
     'Get Started',
   );
   if (action) {

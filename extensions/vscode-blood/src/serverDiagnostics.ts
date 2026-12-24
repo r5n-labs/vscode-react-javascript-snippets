@@ -13,7 +13,7 @@ import {
 } from 'vscode';
 
 import { explainNumber } from './generate';
-import { explain, narrow, UNNECESSARY } from './problems';
+import { explain, narrow, UNNECESSARY, type Note } from './problems';
 import { toUtf16Column } from './testResults';
 import { readSource, type Source } from './typedHoles';
 
@@ -35,10 +35,34 @@ export const originalRange = (
   return original?.version === version ? original.range : undefined;
 };
 
+/** Records what an error is about in the present text of a document. */
+export const keepRange = (
+  diagnostic: Diagnostic,
+  { version }: TextDocument,
+  range: Range,
+): void => {
+  originals.set(diagnostic, { range, version });
+};
+
 const openDocument = (uri: Uri): TextDocument | undefined =>
   workspace.textDocuments.find(
     (document) => document.uri.toString() === uri.toString(),
   );
+
+/** Notes with a place, such as where a value was moved. */
+export const placeNotes = (
+  root: string,
+  notes: readonly Note[],
+): DiagnosticRelatedInformation[] =>
+  notes.map(({ text, file, line, column }) => {
+    const uri = Uri.file(join(root, file));
+    const lineText = openDocument(uri)?.getText().split('\n')[line];
+    const start = new Position(
+      line,
+      lineText === undefined ? column : toUtf16Column(lineText, column),
+    );
+    return new DiagnosticRelatedInformation(new Location(uri, start), text);
+  });
 
 const improve = (
   root: string,
@@ -83,15 +107,7 @@ const improve = (
   ];
   improved.relatedInformation = [
     ...(diagnostic.relatedInformation ?? []),
-    ...notes.map(({ text, file, line, column }) => {
-      const uri = Uri.file(join(root, file));
-      const lineText = openDocument(uri)?.getText().split('\n')[line];
-      const start = new Position(
-        line,
-        lineText === undefined ? column : toUtf16Column(lineText, column),
-      );
-      return new DiagnosticRelatedInformation(new Location(uri, start), text);
-    }),
+    ...placeNotes(root, notes),
   ];
   if (version !== undefined) {
     originals.set(improved, { range: diagnostic.range, version });

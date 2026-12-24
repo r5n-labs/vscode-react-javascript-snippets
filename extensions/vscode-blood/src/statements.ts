@@ -6,7 +6,7 @@
  * All offsets belong to text from `maskLiterals`.
  */
 
-import { unescapeName } from './scan';
+import { findNamespaces, unescapeName } from './scan';
 
 export type Range = { readonly start: number; readonly end: number };
 
@@ -68,7 +68,6 @@ export const openingBracket = (
 
 const UNIT =
   /^[ \t]*(?:@[\w.]+(?:\([^()\n]*\))?[ \t]+)*(?:(?:pub|priv|suspend|default)[ \t]+)*(fn[ \t]+(?:r#)?([A-Za-z_][\w.]*)|test\b|prop\b)/gm;
-const NAMESPACE = /^[ \t]*namespace[ \t]+([\w.]+)/gm;
 const TYPE = /\b(?:struct|enum|trait|service|type)[ \t]+(\w+)(?![\w.])/g;
 const TEST_NAME = /[ \t]+"((?:\\.|[^"\\\n])*)"/y;
 /**
@@ -89,10 +88,10 @@ export const symbolsIn = (
   code: string,
   text: string,
 ): ((name: string | undefined, end: number) => string | undefined) => {
-  const namespaces = Array.from(code.matchAll(NAMESPACE));
+  const namespaces = findNamespaces(code);
   const types = new Set(Array.from(code.matchAll(TYPE), ([, name]) => name));
   return (name, end) => {
-    const namespace = namespaces.findLast(({ index }) => index < end)?.[1];
+    const namespace = namespaces.findLast(({ index }) => index < end)?.name;
     if (namespace === undefined) return undefined;
     if (name === undefined) {
       TEST_NAME.lastIndex = end;

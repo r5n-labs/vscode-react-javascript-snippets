@@ -139,7 +139,7 @@ void mock.module('vscode', () => ({
   },
 }));
 
-const { registerTesting } = await import('../src/testing');
+const { createWatches, registerTesting } = await import('../src/testing');
 
 /** blood reads the files at the start and answers when `answer` resolves. */
 let answer = Promise.resolve();
@@ -148,6 +148,8 @@ let listings = 0;
 let cones: Record<string, string> = {};
 const commands: (readonly string[])[] = [];
 let stop: { dispose: () => void } = disposable;
+let watches = createWatches();
+let restart = (): void => undefined;
 
 const list = async (): Promise<ProcessResult> => {
   listings += 1;
@@ -223,12 +225,19 @@ beforeEach(async () => {
       return Promise.resolve({ _tag: 'Exited', code: 0, stdout, stderr: '' });
     },
   };
-  stop = registerTesting(session as unknown as BloodSession);
+  watches = createWatches();
+  restart = () => {
+    stop.dispose();
+    tree = createItems();
+    stop = registerTesting(session as unknown as BloodSession, watches);
+  };
+  restart();
   await waitFor(() => namesInTree().length > 0);
 });
 
 afterEach(async () => {
   stop.dispose();
+  stop = disposable;
   documents.length = 0;
   await rm(base, { recursive: true });
 });
@@ -374,4 +383,32 @@ test('a test that gets another name stays chosen', async () => {
   await save();
   expect(started).toMatchObject([{ include: [{ id: 'p.uno' }] }]);
   end();
+});
+
+test('tests on save go on after a restart, until they are stopped', async () => {
+  await open('n.blood', 'two');
+  await runAll();
+  started.length = 0;
+  cones = { 'p.one': 'a', 'p.two': 'b' };
+  const end = await watch(
+    [...tree].filter(([id]) => id === 'n.blood').map(([, item]) => item),
+  );
+  restart();
+  // A second restart comes while the first one still lists the tests.
+  restart();
+  await waitFor(() => namesInTree().length === 2);
+  await Bun.sleep(50);
+
+  cones = { 'p.one': 'c', 'p.two': 'd' };
+  await save(1);
+  expect(started).toMatchObject([{ include: [{ id: 'p.two' }] }]);
+
+  end();
+  await Bun.sleep(5);
+  restart();
+  await waitFor(() => namesInTree().length === 2);
+  cones['p.two'] = 'e';
+  await save(1);
+  expect(started).toHaveLength(1);
+  expect(watches.size).toBe(0);
 });

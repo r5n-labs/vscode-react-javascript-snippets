@@ -20,6 +20,7 @@ import {
   type CancellationToken,
   type TestItem,
   type TestRun,
+  type TestRunProfile,
   type TextDocument,
 } from 'vscode';
 
@@ -71,6 +72,27 @@ export type TestingRegistration = {
   readonly runByName: RunTestsByName;
   readonly dispose: () => void;
 };
+
+/** Where a test, a file or a project is in the tree. */
+type TestPlace = {
+  readonly root: string;
+  readonly file?: string;
+  readonly test?: string;
+};
+
+type WatchedTests = {
+  /** Undefined for all. */
+  readonly include: readonly TestPlace[] | undefined;
+  readonly exclude: readonly TestPlace[];
+};
+
+/**
+ * Tests on save that a restart has interrupted, by the token of their request.
+ * VS Code shows them as on until the user stops them, and does not ask again.
+ */
+export type Watches = Map<CancellationToken, WatchedTests>;
+
+export const createWatches = (): Watches => new Map();
 
 type Coalesced = {
   /** Runs the action after this call, even if it is running now. */
@@ -303,7 +325,10 @@ const actionsFor = ({
  * Shows the tests of every Blood project in the Test Explorer. The tree is
  * project > file > test; a single project is left out of it.
  */
-export const registerTesting = (session: BloodSession): TestingRegistration => {
+export const registerTesting = (
+  session: BloodSession,
+  watches: Watches,
+): TestingRegistration => {
   const { output } = session;
   const controller = tests.createTestController('bloodTools', 'Blood Tests');
   const lifetime = new AbortController();
@@ -1000,14 +1025,42 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
     return new Map(names.map((name) => [name, cones.get(name)]));
   };
 
+  const placeOf = (item: TestItem): TestPlace[] => {
+    const file = owners.has(item) ? item : item.parent;
+    const project = file && owners.get(file);
+    if (!project) return [];
+    const { root } = project;
+    if (project.item === item) return [{ root }];
+    return file === item
+      ? [{ root, file: item.id }]
+      : [{ root, file: file.id, test: item.id }];
+  };
+
+  const itemAt = ({ root, file, test }: TestPlace): TestItem | undefined => {
+    const project = projects.get(root);
+    if (file === undefined) return project?.item;
+    const fileItem = project?.files.get(file);
+    return test === undefined ? fileItem : fileItem?.children.get(test);
+  };
+
   /** Runs the chosen tests after each save that can change their results. */
   const runOnSave = async (
     { include, exclude, profile }: TestRunRequest,
     token: CancellationToken,
   ): Promise<void> => {
+    let choices = include?.map(choiceOf);
+    const keep = (): void => {
+      if (token.isCancellationRequested) return;
+      watches.set(token, {
+        include: choices?.flatMap((choice) =>
+          placeOf(currentItem(choice) ?? choice.item),
+        ),
+        exclude: (exclude ?? []).flatMap(placeOf),
+      });
+    };
+    lifetime.signal.addEventListener('abort', keep, { once: true });
     if (projects.size === 0) await findProjects.join();
     if (token.isCancellationRequested || lifetime.signal.aborted) return;
-    let choices = include?.map(choiceOf);
     const selected = new Map<string, Selection>();
 
     const selectIn = async (
@@ -1103,6 +1156,49 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
     lifetime.signal.addEventListener('abort', stop, { once: true });
   };
 
+  /** Goes on with tests on save after the extension has started again. */
+  const resume = async (
+    token: CancellationToken,
+    { include, exclude }: WatchedTests,
+    profile: TestRunProfile,
+  ): Promise<void> => {
+    await findProjects.join();
+    const places = [...(include ?? []), ...exclude];
+    await Promise.all(
+      [...projects.values()]
+        .filter(
+          ({ root, state }) =>
+            state === 'Unlisted' && places.some((place) => place.root === root),
+        )
+        .map(({ listing }) => listing.join()),
+    );
+    // The next start tries again.
+    if (lifetime.signal.aborted) return;
+    watches.delete(token);
+    if (token.isCancellationRequested) return;
+    const items = include?.flatMap((place) => {
+      const project = projects.get(place.root);
+      // Without a listing nobody knows whether the item still exists.
+      const item =
+        itemAt(place) ??
+        (project?.state === 'Listed' ? undefined : project?.item);
+      return item ?? [];
+    });
+    if (items?.length === 0) {
+      output.info('Tests on save have ended: the chosen tests are gone.');
+      return;
+    }
+    await runOnSave(
+      new TestRunRequest(
+        items,
+        exclude.flatMap((place) => itemAt(place) ?? []),
+        profile,
+        true,
+      ),
+      token,
+    );
+  };
+
   const runByName: RunTestsByName = async (root, names) => {
     if (lifetime.signal.aborted) return [];
     const project = addProject(root);
@@ -1124,7 +1220,7 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
   };
 
   for (const { label, needs } of testModes(readSettings())) {
-    controller.createRunProfile(
+    const profile = controller.createRunProfile(
       label,
       TestRunProfileKind.Run,
       (request, token) => {
@@ -1139,6 +1235,10 @@ export const registerTesting = (session: BloodSession): TestingRegistration => {
       needs && MODE_TAGS[needs],
       label === PLAIN_RUN.label,
     );
+    if (label !== PLAIN_RUN.label) continue;
+    for (const [token, watched] of watches) {
+      background(resume(token, watched, profile));
+    }
   }
 
   /** Runs one test with other arguments and shows the result as usual. */

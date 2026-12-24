@@ -17,6 +17,7 @@ import {
   type WorkspaceFolder,
 } from 'vscode';
 
+import { findNamespaces } from './scan';
 import type { BloodSession } from './session';
 import { findDeclarations, parseSymbols } from './symbols';
 import { readSource, type Source } from './typedHoles';
@@ -39,8 +40,9 @@ export type Program = {
   readonly hasNeeds: boolean;
 };
 
-/** What the button needs from `tasks.ts`. */
-export type RunTasks = {
+export type RunParts = {
+  /** A folder of the extension's own for a compiler database of a project. */
+  readonly databaseFor: (root: string) => string;
   /** The `entry` in the manifest of a package folder. */
   readonly readEntry: (packageFolder: string) => Promise<string | undefined>;
   /** Adds the process and the problem matchers to a `blood` task. */
@@ -65,7 +67,6 @@ const isBloodFile = ({ languageId, uri }: TextDocument): boolean =>
 const isTestFile = (path: string): boolean =>
   /^(?:.*_tests|.*_spec|tests)\.blood$/.test(basename(path));
 
-const NAMESPACE = /^[ \t]*namespace[ \t]+([\w.]+)/gm;
 /** No parameters, and no result except `()` and `u8`. */
 const PROGRAM_SIGNATURE =
   /^\s*\(\s*\)(?:\s*->\s*(?:u8\b|\(\s*\))(?!\s*[.<?]))?(?!\s*->)/;
@@ -76,10 +77,10 @@ const PROGRAM_SIGNATURE =
  */
 export const findPrograms = (source: Source): Program[] => {
   const { code } = source;
-  const namespaces = [...code.matchAll(NAMESPACE)];
+  const namespaces = findNamespaces(code);
   return findDeclarations(source).flatMap((declaration): Program[] => {
     const { kind, fullName, name, start, body } = declaration;
-    const namespace = namespaces.findLast(({ index }) => index < start)?.[1];
+    const namespace = namespaces.findLast(({ index }) => index < start)?.name;
     const main = namespace === undefined ? BARE_MAIN : `${namespace}.main`;
     if (kind !== 'fn' || fullName !== main) return [];
     if (/\bpriv\b/.test(code.slice(start, name.start))) return [];
@@ -95,10 +96,10 @@ const startsEntry = (origin: Origin): boolean =>
 
 /** `blood run FILE` starts the `main` of the first namespace of the file. */
 export const findScriptProgram = (source: Source): Program | undefined => {
-  const namespace = /^\s*(?:#!.*\s+)?namespace\s+([\w.]+)/.exec(
-    source.code,
-  )?.[1];
-  const entry = namespace === undefined ? BARE_MAIN : `${namespace}.main`;
+  const { code } = source;
+  const [first] = findNamespaces(code);
+  const isAtTop = /^\s*(?:#!.*\s*)?$/.test(code.slice(0, first?.index));
+  const entry = first && isAtTop ? `${first.name}.main` : BARE_MAIN;
   return findPrograms(source).find(({ name }) => name === entry);
 };
 
@@ -166,11 +167,13 @@ const programsOf = (document: TextDocument, origin: Origin): Program[] => {
  */
 export const registerRunButton = (
   session: BloodSession,
-  { readEntry, resolveTask }: RunTasks,
+  { databaseFor, readEntry, resolveTask }: RunParts,
 ): Disposable => {
   let timer: NodeJS.Timeout | undefined;
   let latest = 0;
   const lifetime = new AbortController();
+  /** The files whose program is about to start. */
+  const starting = new Set<string>();
 
   const originOf = async (uri: Uri): Promise<Origin> => {
     const root = await session.rootFor(uri);
@@ -194,7 +197,17 @@ export const registerRunButton = (
   const isBareMainUnique = async (root: string): Promise<boolean> => {
     const result = await session.run(
       root,
-      ['map', '--kind', 'fn', '--all', '--json', '*.main'],
+      // With the store of the project it would wait for a running test.
+      [
+        'map',
+        '--kind',
+        'fn',
+        '--all',
+        '--json',
+        '*.main',
+        '--db',
+        databaseFor(root),
+      ],
       { signal: lifetime.signal, timeoutMs: LISTING_TIMEOUT_MS },
     );
     const symbols =
@@ -248,6 +261,21 @@ export const registerRunButton = (
       void window.showInformationMessage('Open a Blood file to run it.');
       return;
     }
+    const path = document.uri.fsPath;
+    // A second click while blood still answers must not start it twice.
+    if (starting.has(path)) return;
+    starting.add(path);
+    try {
+      await runDocument(document, chosen);
+    } finally {
+      starting.delete(path);
+    }
+  };
+
+  const runDocument = async (
+    document: TextDocument,
+    chosen: unknown,
+  ): Promise<void> => {
     const origin = await originOf(document.uri);
     const names = programsOf(document, origin).map(({ name }) => name);
     if (names.length === 0 && !startsEntry(origin)) {

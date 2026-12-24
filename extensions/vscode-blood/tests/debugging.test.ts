@@ -13,6 +13,10 @@ type DebugSession = {
   readonly configuration: DebugConfiguration;
 };
 type Provider = {
+  readonly resolveDebugConfiguration?: (
+    folder: unknown,
+    configuration: DebugConfiguration,
+  ) => Promise<DebugConfiguration | undefined>;
   readonly resolveDebugConfigurationWithSubstitutedVariables?: (
     folder: unknown,
     configuration: DebugConfiguration,
@@ -27,6 +31,7 @@ type Factory = {
 /** What the module under test registers in VS Code. */
 const editor: {
   resolve?: Provider['resolveDebugConfigurationWithSubstitutedVariables'];
+  resolveFirst?: Provider['resolveDebugConfiguration'];
   factory?: Factory;
   end?: (session: DebugSession) => void;
   /** Presses Cancel in the last notification. */
@@ -41,6 +46,7 @@ await mock.module('vscode', () => ({
   commands: { executeCommand: () => Promise.resolve() },
   debug: {
     registerDebugConfigurationProvider: (_type: string, provider: Provider) => {
+      editor.resolveFirst ??= provider.resolveDebugConfiguration;
       editor.resolve ??=
         provider.resolveDebugConfigurationWithSubstitutedVariables;
       return nothing;
@@ -89,6 +95,7 @@ await mock.module('vscode', () => ({
   },
   workspace: {
     getWorkspaceFolder: () => undefined,
+    isTrusted: true,
     workspaceFolders: undefined,
   },
 }));
@@ -98,22 +105,10 @@ const {
   correctMessage,
   mainOf,
   pickLldbDap,
-  readEntry,
   readLaunch,
+  registerDebugCheck,
   registerDebugging,
 } = await import('../src/debugging');
-
-test('reads the entry of a manifest, but not one in a comment', () => {
-  expect(
-    readEntry(`Package {
-      // entry: "app.old"
-      name: "app" // entry: "app.older"
-      home: "https://example.org"
-      entry: "app.main"
-    }`),
-  ).toBe('app.main');
-  expect(readEntry('Package { name: "lib" }')).toBeUndefined();
-});
 
 test('names the main function of a file by its namespace', () => {
   expect(mainOf('// namespace old\nnamespace app.tool;\nfn main() {}')).toBe(
@@ -125,6 +120,30 @@ test('names the main function of a file by its namespace', () => {
       'namespace app.util\nfn one() {}\nnamespace app\nfn main() {}\nnamespace app.more\n',
     ),
   ).toBe('app.main');
+  expect(mainOf('namespace app.r#loop\nfn main() {}')).toBe('app.loop.main');
+  // Never the entry of the package, which is another program.
+  expect(mainOf('pub fn main() -> u8 {\n  7\n}\n')).toBe('main');
+});
+
+test('says why nothing can be debugged without a compiler', async () => {
+  editor.resolveFirst = undefined;
+  let isReady = false;
+  registerDebugCheck(
+    () => isReady,
+    () =>
+      Promise.resolve({
+        _tag: 'Outdated',
+        path: '/bin/blood',
+        version: '0.0.19',
+      }),
+  );
+  const configuration = { type: 'blood', name: 'x', request: 'launch' };
+  const resolve = () => editor.resolveFirst?.(undefined, configuration);
+
+  expect(await resolve()).toBeUndefined();
+  expect(editor.errors.at(-1)).toContain('/bin/blood is Blood 0.0.19');
+  isReady = true;
+  expect(await resolve()).toBe(configuration);
 });
 
 test('refuses values of the wrong type', () => {
@@ -215,6 +234,7 @@ mkdir -p "$(dirname "$6")" "$8"
 case "$2" in
   app.main) : > "$6" ;;
   app.slow) exec sleep 60 ;;
+  main) echo 'error: expected exactly one build entry: main' >&2; exit 1 ;;
   *) printf '[load] rejected unbound_name: x (main.blood)\\n --> main.blood\\n' >&2
     exit 1 ;;
 esac
@@ -314,6 +334,15 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
     expect(String(failure)).toBe(
       'Error: Blood cannot build app.broken: [load] rejected unbound_name: x (main.blood)',
     );
+  });
+
+  test('a main without a namespace needs one if there are others', async () => {
+    const failure = await failureOf('bare', {
+      ...(await launch()),
+      entry: 'main',
+    });
+
+    expect(String(failure)).toContain('Write a `namespace` line');
   });
 
   test('Cancel stops a build, and another project does not wait for it', async () => {
