@@ -10,6 +10,9 @@ on:
   pull_request:
     branches:
       - develop
+  # A new release of Blood can break its extension without a change here.
+  schedule:
+    - cron: '23 5 * * *'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -45,7 +48,7 @@ jobs:
         run: bun run generate:check
 
   # Runs the packaged extensions in real editors: the oldest version each one
-  # supports and the current release.
+  # supports and the current release. The same goes for Blood.
   vscode:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -59,10 +62,10 @@ jobs:
             vscode: stable
           - extension: vscode-blood
             vscode: 1.100.0
+            blood: 0.0.20
           - extension: vscode-blood
             vscode: stable
-    env:
-      BLOOD_VERSION: 0.0.20
+            blood: latest
     steps:
       - uses: actions/checkout@v7
 
@@ -78,8 +81,13 @@ jobs:
         if: matrix.extension == 'vscode-blood'
         env:
           GH_TOKEN: ${{ github.token }}
+          BLOOD_VERSION: ${{ matrix.blood }}
         run: |
           set -euo pipefail
+          if [ "$BLOOD_VERSION" = latest ]; then
+            TAG=$(gh release view --repo anomalyco/blood --json tagName --jq .tagName)
+            BLOOD_VERSION="${TAG#v}"
+          fi
           ARCHIVE="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
           mkdir -p "$RUNNER_TEMP/blood"
           cd "$RUNNER_TEMP/blood"
