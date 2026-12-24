@@ -61,17 +61,17 @@ Everything in the second table comes from your installed compiler: from `blood l
 ## What does not exist yet
 
 - Go to definition for local variables and parameters.
-- Formatting. Blood 0.0.20 has no formatter.
+- Formatting. Blood 0.0.21 has no formatter.
 - Values of variables in the debugger, because Blood 0.0.20 does not describe them. Tests and single files without a package cannot be debugged.
 - VS Code for the Web.
 
 ## Requirements
 
 - VS Code 1.100 or newer.
-- Blood 0.0.20 or newer. With an older version you get highlighting and snippets only, and a message that says how to update.
+- Blood 0.0.20 or newer. There is no upper limit: the extension is tested every day with 0.0.20 and with the latest release. With an older version you get highlighting and snippets only, and a message that says how to update.
 - macOS on Apple silicon, or Linux on x86-64 or arm64.
 
-Blood has no ready-made release for Windows or Intel Macs. On those computers you get highlighting and snippets only.
+Blood has no ready-made release for Intel Macs, so there you get highlighting and snippets only. Its release for Windows is experimental, and this extension has not been tested with it.
 
 ## Settings
 
