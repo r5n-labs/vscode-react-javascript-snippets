@@ -22,11 +22,23 @@ export type DebuggedTest = {
   readonly seed: string;
 };
 
+/**
+ * Where a program has the test, with lines from 1. The names of its functions
+ * cannot tell: a linker can get only the first letters of them.
+ */
+export type TestLines = {
+  readonly first: number;
+  readonly last: number;
+  /** What starts the test stands below the last line of the real file. */
+  readonly end: number;
+};
+
 export type TestProgram = {
   readonly _tag: 'TestProgram';
   /** The full name of the function to build. */
   readonly entry: string;
   readonly text: string;
+  readonly lines: TestLines;
 };
 
 export type NoTestProgram = {
@@ -142,6 +154,11 @@ export const writeTestProgram = (
   return {
     _tag: 'TestProgram',
     entry: [namespace?.name, START_FUNCTION].filter(Boolean).join('.'),
+    lines: {
+      first: test.line + 1,
+      last: text.slice(0, body.end).split('\n').length,
+      end: text.split('\n').length,
+    },
     text: [
       text.slice(0, start),
       blank(text.slice(start, keyword)),
@@ -169,11 +186,3 @@ export const missingFailures = (output: string): string[] => [
     ),
   ),
 ];
-
-/** Whether a function in the debugger stands for the test. */
-export const isTestFunction = (name: string): boolean =>
-  name.split('.').at(-1) === TEST_FUNCTION;
-
-/** Whether a function is only there to start the test. */
-export const isTestStart = (name: string): boolean =>
-  name.split('.').at(-1) === START_FUNCTION;

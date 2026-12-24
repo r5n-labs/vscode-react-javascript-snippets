@@ -36,12 +36,18 @@ type Factory = {
     session: DebugSession,
   ) => Promise<unknown>;
 };
+type TrackerFactory = {
+  readonly createDebugAdapterTracker: (
+    session: DebugSession,
+  ) => { readonly onDidSendMessage?: (message: unknown) => void } | undefined;
+};
 
 /** What the module under test registers in VS Code. */
 const editor: {
   resolve?: Provider['resolveDebugConfigurationWithSubstitutedVariables'];
   resolveFirst?: Provider['resolveDebugConfiguration'];
   factory?: Factory;
+  tracker?: TrackerFactory;
   end?: (session: DebugSession) => void;
   /** Presses Cancel in the last notification. */
   cancel?: () => void;
@@ -67,7 +73,13 @@ await mock.module('vscode', () => ({
       editor.factory = factory;
       return nothing;
     },
-    registerDebugAdapterTrackerFactory: () => nothing,
+    registerDebugAdapterTrackerFactory: (
+      _type: string,
+      tracker: TrackerFactory,
+    ) => {
+      editor.tracker ??= tracker;
+      return nothing;
+    },
     onDidTerminateDebugSession: (listener: typeof editor.end) => {
       editor.end = listener;
       return nothing;
@@ -276,6 +288,12 @@ test('names functions as their source does, not as the linker does', () => {
     [`blood$my_app_my_app.Pair.first$${hash}`, 'my_app.Pair.first'],
     [`blood$my_app_my_app.main_${instance}$${hash}`, 'my_app.main'],
     [`blood$my_app_main$${hash}`, 'main'],
+    // No more than 64 letters fit before the last hash.
+    [
+      `blood$my_app_my_app.math_tests.blood_tools_test_297623b38109d1de3cbb06$${hash}`,
+      'my_app.math_tests.blood_tools_test',
+    ],
+    [`blood$my_app_my_app.add_deadbeef$${hash}`, 'my_app.add_deadbeef'],
     [`blood$std.Vec.push$${hash}`, 'std.Vec.push'],
     [`blood$other_other.run$${hash}`, 'other_other.run'],
     ['my_app.main', 'my_app.main'],
@@ -489,17 +507,26 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
     const message = {
       command: 'stackTrace',
       body: {
-        stackFrames: ['blood_tools_test', 'blood_tools_start'].map((name) => ({
-          name: `app.cart_tests.${name}`,
+        // blood shortens the names of functions in a long namespace.
+        stackFrames: [3, 8].map((line) => ({
+          name: 'app.cart_tests.blood_too',
+          line,
           source: { path: join(root, 'cart_tests.blood') },
         })),
       },
     };
-    correctMessage(message, '0.0.22', undefined, undefined, 'app.adds');
+    editor.tracker
+      ?.createDebugAdapterTracker({ id: 'test', configuration })
+      ?.onDidSendMessage?.(message);
     expect(message.body.stackFrames as unknown[]).toEqual([
-      { name: 'app.adds', source: { path: join(root, 'cart_tests.blood') } },
       {
-        name: 'app.cart_tests.blood_tools_start',
+        name: 'app.cart_tests.adds ${x}',
+        line: 3,
+        source: { path: join(root, 'cart_tests.blood') },
+      },
+      {
+        name: 'app.cart_tests.blood_too',
+        line: 8,
         presentationHint: 'subtle',
       },
     ]);

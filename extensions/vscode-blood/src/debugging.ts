@@ -60,11 +60,11 @@ import type { Range as TextRange } from './statements';
 import {
   copiedTestFile,
   decodeTest,
-  isTestFunction,
-  isTestStart,
+  encodeTest,
   missingFailures,
   writeTestProgram,
   type DebuggedTest,
+  type TestLines,
 } from './testProgram';
 import { readSource, type Source } from './typedHoles';
 
@@ -331,23 +331,33 @@ const readPackageName = (file: string): string | undefined => {
   }
 };
 
+/** Blood gives a linker no more of a name, before a hash of its own. */
+const LINKED_LENGTH = 64;
+
 /**
  * The name of a function as its source has it. LLDB 21 on Linux does not know
  * the language that newer versions of Blood name, and then it shows the names
  * for the linker, such as `blood$app_app.main$` and a hash. A closure or the
- * copy of a generic function has one more hash.
+ * copy of a generic function has one more hash, or as much of it as fits.
  */
 export const functionName = (
   name: string,
   packageName: string | undefined,
 ): string =>
-  name.replace(
-    /^blood\$(\S+?)(?:_[\da-f]{40,})?\$[\da-f]{32}/,
-    (_, linked: string) => {
-      const prefix = `${packageName}_`;
-      return linked.startsWith(prefix) ? linked.slice(prefix.length) : linked;
-    },
-  );
+  name.replace(/^blood\$(\S+?)\$[\da-f]{32}/, (_, linked: string) => {
+    const own =
+      linked.length < LINKED_LENGTH
+        ? linked
+        : linked.replace(/_[\da-f]{8,}$/, '');
+    const prefix = `${packageName}_`;
+    return own.startsWith(prefix) ? own.slice(prefix.length) : own;
+  });
+
+/** A test in the debugger, with the path of its real file. */
+export type ShownTest = TestLines & {
+  readonly name: string;
+  readonly path: string;
+};
 
 /** What lldb says once about a program without any variables. */
 const saysNoVariables = (message: unknown): boolean =>
@@ -367,7 +377,7 @@ export const correctMessage = (
   version: string,
   fileExists: (path: string) => boolean = existsSync,
   packageNameOf: (file: string) => string | undefined = readPackageName,
-  test?: string,
+  test?: ShownTest,
 ): void => {
   if (!isObject(message) || !isObject(message['body'])) return;
   const { body } = message;
@@ -399,10 +409,11 @@ export const correctMessage = (
         isText(path) ? packageNameOf(path) : undefined,
       );
     }
-    const shown: unknown = frame['name'];
-    const isStart = test !== undefined && isText(shown) && isTestStart(shown);
-    if (test !== undefined && isText(shown) && isTestFunction(shown)) {
-      frame['name'] = test;
+    const line = Number(frame['line']);
+    const isInTest = test !== undefined && path === test.path;
+    const isStart = isInTest && line > test.end;
+    if (isInTest && line >= test.first && line <= test.last) {
+      frame['name'] = test.name;
     }
     if (!isObject(source) || !isText(source['path'])) continue;
     if (!isStart && (source['sourceReference'] || fileExists(source['path']))) {
@@ -654,6 +665,16 @@ export const registerDebugging = (
     return join(buildFolder({ directory, test }), name, name + PROGRAM_SUFFIX);
   };
 
+  /** The lines of each test that was built, by its launch configuration. */
+  const testLines = new Map<string, TestLines>();
+  const shownTest = (encoded: unknown): ShownTest | undefined => {
+    const test = decodeTest(encoded);
+    const lines = test && testLines.get(encodeTest(test));
+    return (
+      lines && { ...lines, name: test.name, path: join(test.root, test.file) }
+    );
+  };
+
   const mirrors = new Map<string, Mirror>();
   const mirrorOf = (root: string): Mirror => {
     const mirror =
@@ -699,6 +720,7 @@ export const registerDebugging = (
     for (;;) {
       const written = writeTestProgram(text, test, failures);
       if (written._tag === 'NoTestProgram') return written.reason;
+      testLines.set(encodeTest(test), written.lines);
       const copied = await mirror.update(
         // Without this, a renamed copy would stand beside its original.
         new Map([
@@ -1018,7 +1040,7 @@ export const registerDebugging = (
                 session.binary.version,
                 existsSync,
                 readPackageName,
-                decodeTest(configuration['test'])?.name,
+                shownTest(configuration['test']),
               );
             },
           }
