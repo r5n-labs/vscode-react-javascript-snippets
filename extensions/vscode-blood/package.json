@@ -251,7 +251,7 @@
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "markdownDescription": "Run `blood lsp`, which shows errors while you type, hovers, definitions, symbols and folding. Turn this off if another extension already runs it. Types, completion, signature help, references and quick fixes keep working, and errors then appear when you save if `#bloodTools.lint.onSave#` is on."
+          "markdownDescription": "Run `blood lsp`, which shows errors while you type, hovers, definitions, symbols and folding. Turn this off if another extension already runs it. Types, completion, signature help, references and quick fixes keep working, and errors then appear when you save if `#bloodTools.lint.onSave#` is on, except for syntax errors."
         },
         "bloodTools.types.enabled": {
           "type": "boolean",
@@ -639,8 +639,7 @@
     "onDebugResolve:blood",
     "onLanguage:blood",
     "onTaskType:blood",
-    "workspaceContains:**/package.blood",
-    "workspaceContains:**/workspace.blood"
+    "workspaceContains:**/*.blood"
   ],
   "extensionKind": [
     "workspace"

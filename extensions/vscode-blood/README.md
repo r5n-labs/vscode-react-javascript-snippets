@@ -36,7 +36,7 @@ Editor support for the [Blood](https://blood-lang.org) programming language: err
 | Errors             | Updated while you type for the files you have open and the code they depend on. Closed files are checked when you open a project, after a save and after changes on disk.     |
 | Lint               | The findings of `blood lint`, at the same moments as the errors of closed files. Unused code is faded.                                                                        |
 | Quick fixes        | For common compiler errors and lint findings. They also write missing `match` arms, operations and fields, replace old syntax, and turn off a lint rule in `blood-lint.json`. |
-| Error codes        | The code of an error in an open file is a link to the compiler's explanation.                                                                                                 |
+| Error codes        | The code of an error is a link to the compiler's explanation.                                                                                                                 |
 | Pass on to callers | Adds a missing `needs` or `fails` to all callers. See [Changes in the whole project](#changes-in-the-whole-project).                                                          |
 | Types              | Hover shows the type of a local variable. Inlay hints show types that the code does not name.                                                                                 |
 | Hover              | Signatures and documentation of functions, types, fields and services, also from the standard library.                                                                        |
@@ -75,17 +75,17 @@ Blood has no ready-made release for Windows or Intel Macs. On those computers yo
 
 ## Settings
 
-| Setting                          | Default | Meaning                                                                                                                                          |
-| -------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `bloodTools.path`                | empty   | Absolute path of the `blood` binary. When empty, the extension looks on `PATH`, then in `~/.blood/bin`.                                          |
-| `bloodTools.server.enabled`      | `true`  | Run `blood lsp` for errors while you type, symbols and folding. Types, completion, find references, rename and quick fixes work without it.      |
-| `bloodTools.types.enabled`       | `true`  | Ask the compiler for the types of variables and expressions. Hover, inlay hints, go to type and completion after a dot need this.                |
-| `bloodTools.inlayHints.enabled`  | `true`  | Show the types of variables as inlay hints.                                                                                                      |
-| `bloodTools.lint.onSave`         | `true`  | Run `blood lint` for a project when you open it, when you save a Blood file and after changes on disk. It also finds the errors of closed files. |
-| `bloodTools.testing.enabled`     | `true`  | Show Blood tests in the Test Explorer.                                                                                                           |
-| `bloodTools.testing.seeds`       | `200`   | Seeds for each test in the profile **Run with More Seeds**.                                                                                      |
-| `bloodTools.testing.fuzzSeconds` | `10`    | Seconds for each test in the profile **Fuzz**.                                                                                                   |
-| `bloodTools.trace.server`        | `off`   | Log the messages exchanged with the language server: `off`, `messages` or `verbose`.                                                             |
+| Setting                          | Default | Meaning                                                                                                                                                                                                                                  |
+| -------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bloodTools.path`                | empty   | Absolute path of the `blood` binary. When empty, the extension looks on `PATH`, then in `~/.blood/bin`.                                                                                                                                  |
+| `bloodTools.server.enabled`      | `true`  | Run `blood lsp` for errors while you type, symbols and folding. Types, completion, find references, rename and quick fixes work without it. Errors then appear after a save if `bloodTools.lint.onSave` is on, except for syntax errors. |
+| `bloodTools.types.enabled`       | `true`  | Ask the compiler for the types of variables and expressions. Hover, inlay hints, go to type and completion after a dot need this.                                                                                                        |
+| `bloodTools.inlayHints.enabled`  | `true`  | Show the types of variables as inlay hints.                                                                                                                                                                                              |
+| `bloodTools.lint.onSave`         | `true`  | Run `blood lint` for a project when you open it, when you save a Blood file and after changes on disk. It also finds the errors of closed files.                                                                                         |
+| `bloodTools.testing.enabled`     | `true`  | Show Blood tests in the Test Explorer.                                                                                                                                                                                                   |
+| `bloodTools.testing.seeds`       | `200`   | Seeds for each test in the profile **Run with More Seeds**.                                                                                                                                                                              |
+| `bloodTools.testing.fuzzSeconds` | `10`    | Seconds for each test in the profile **Fuzz**.                                                                                                                                                                                           |
+| `bloodTools.trace.server`        | `off`   | Log the messages exchanged with the language server: `off`, `messages` or `verbose`.                                                                                                                                                     |
 
 `bloodTools.path` from a workspace has no effect until you trust that workspace.
 
@@ -145,7 +145,7 @@ The Test Explorer has a profile for each way in which Blood can run a test. Open
 
 A run saves your open Blood files first, unless you turned off `testing.saveBeforeTest`.
 
-**Tests on save:** click the eye in the Test Explorer, or beside a test, file or project, to turn on continuous run for the profile Run. Each save then runs those of the chosen tests whose result it can change. Blood decides that: it compares everything that a test reaches, so a new comment runs nothing. If it cannot tell, for example because of a syntax error, all of the chosen tests of the project run. A new save stops the run of the one before. Nothing runs while another Blood file of the project is unsaved. A test that reads other files does not notice when only those change.
+**Tests on save:** click the eye in the Test Explorer, or beside a test, file or project, to turn on continuous run for the profile Run. Each save then runs those of the chosen tests whose result it can change. Blood decides that: it compares everything that a test reaches, and its time limit, so a new comment runs nothing. If it cannot tell, for example because of a syntax error, all of the chosen tests of the project run. A new save stops the run of the one before. Nothing runs while another Blood file of the project is unsaved. A test that reads other files does not notice when only those change.
 
 **Run Tests That Reach This**, in the menu of the editor, runs every test that uses the function, type, constant or `impl` at the cursor, also through other functions.
 
@@ -347,7 +347,7 @@ To keep your own dark theme and use these colours in `.blood` files only, add th
 
 **The extension takes up disk space.** Lint and types keep their own compiler caches, so that they do not interrupt your tests and checks. They can reach tens of megabytes for each project and are in the storage folder that VS Code has for the workspace. Types, find references, rename and passing on to callers also need copies of the Blood files, the lock file and the fetched packages there. Other files of your project are never copied, and the copies are removed when the extension stops. Debug builds go there too. The index of the standard library takes about 13 MB for each Blood version.
 
-**The language server is slow or uses a lot of memory.** In large projects a check can take several seconds. The server always gets the newest text only, so errors do not fall further behind while you type. **Blood Lang Tools: Restart Language Servers** frees its memory. You can also turn off `bloodTools.server.enabled`; errors then appear after a save.
+**The language server is slow or uses a lot of memory.** In large projects a check can take several seconds. The server always gets the newest text only, so errors do not fall further behind while you type. **Blood Lang Tools: Restart Language Servers** frees its memory. You can also turn off `bloodTools.server.enabled`; errors then appear after a save, except for syntax errors.
 
 For anything else, run **Blood Lang Tools: Show Output** and open an [issue](https://github.com/r5n-labs/vscode-snippets/issues). Report compiler problems to the [Blood project](https://github.com/anomalyco/blood/issues).
 

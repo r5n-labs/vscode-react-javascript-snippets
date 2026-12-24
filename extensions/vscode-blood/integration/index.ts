@@ -10,6 +10,7 @@ import { basename, join } from 'node:path';
 
 import {
   commands,
+  ConfigurationTarget,
   DiagnosticSeverity,
   extensions,
   languages,
@@ -234,6 +235,11 @@ const resultsAfter = async (
 /** Runs tests with a command of VS Code. */
 const runTests = (command: string): Promise<Record<string, number>> =>
   resultsAfter(() => commands.executeCommand(command));
+
+const change = (setting: string, value: boolean): Thenable<void> =>
+  workspace
+    .getConfiguration('bloodTools')
+    .update(setting, value, ConfigurationTarget.Global);
 
 const replaceAndSave = async (
   document: TextDocument,
@@ -701,6 +707,97 @@ export const run = (): Promise<void> =>
       },
     },
     {
+      name: 'fixes compiler errors without the language server',
+      run: async () => {
+        await change('server.enabled', false);
+        try {
+          const uri = file('second/alone.blood');
+          await writeFile(
+            uri.fsPath,
+            `namespace second.alone
+
+pub struct Bust {}
+
+pub struct Point { left: u64, right: u64 }
+
+pub fn risky(n: u64) -> u64 fails { Bust } { if n > 3 { fail Bust {} } else { n } }
+
+pub fn calm() -> u64 { 1 + risky(1) }
+
+pub fn half() -> Point { Point { left: 1 } }
+
+pub fn side(point: Point) -> u64 { point.lefft }
+
+pub fn open() -> bool {
+    let x = 1
+    true
+}
+`,
+          );
+          const document = await open('second/alone.blood');
+          await replaceAndSave(
+            document,
+            'pub struct Bust {}',
+            'pub struct Bust {} ',
+          );
+          const errors = await eventually('the errors of the lint', () => {
+            const found = diagnosticsFrom(uri, 'blood');
+            return found.length === 4 ? found : undefined;
+          });
+          const titles = await Promise.all(
+            errors.map(
+              async (error) =>
+                [
+                  codeOf(error),
+                  typeof error.code,
+                  (await quickFixesFor(uri, error))
+                    .map(({ title }) => title)
+                    // VS Code adds these for its own assistant.
+                    .filter((title) => !/^(?:Fix|Explain)$/.test(title)),
+                ] as const,
+            ),
+          );
+          assertEqual(
+            titles.toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+            [
+              [
+                'missing_struct_field',
+                'object',
+                ['Add the field `right` with a `$todo` hole to fill in'],
+              ],
+              [
+                'unhandled_failure',
+                'object',
+                [
+                  'Pass `second.alone.Bust` on with `?`',
+                  'Pass `second.alone.Bust` on to all callers',
+                ],
+              ],
+              ['unknown_field', 'object', ['Change to `left`']],
+              [
+                'untyped_literal',
+                'object',
+                ['Change to `1u64`', 'Change to `1i64`'],
+              ],
+            ],
+          );
+          const failure = errors.find(
+            (error) => codeOf(error) === 'unhandled_failure',
+          );
+          const [fix] = failure ? await quickFixesFor(uri, failure) : [];
+          if (fix?.edit) await workspace.applyEdit(fix.edit);
+          assertEqual(
+            document.lineAt(8).text,
+            'pub fn calm() -> u64 fails { Bust } { 1 + risky(1)? }',
+          );
+          await document.save();
+          await rm(uri.fsPath);
+        } finally {
+          await change('server.enabled', true);
+        }
+      },
+    },
+    {
       name: 'shows the errors of closed files after a save',
       run: async () => {
         const closed = file('second/closed.blood');
@@ -721,7 +818,8 @@ export const run = (): Promise<void> =>
         const [error] = await eventually('the error of a closed file', () =>
           nonEmpty(diagnosticsFrom(closed, 'blood')),
         );
-        assertEqual(error?.code, 'type_mismatch');
+        assertEqual(codeOf(error), 'type_mismatch');
+        assertEqual(typeof error?.code, 'object');
         assertEqual(error?.range.start.line, 2);
 
         await eventually('the error of another file', () =>
@@ -734,6 +832,10 @@ export const run = (): Promise<void> =>
 
         // The language server takes over when the file opens.
         await open('second/closed.blood');
+        await eventually('the error of the server', () =>
+          nonEmpty(diagnosticsFrom(closed, 'blood')),
+        );
+        // And nothing shows it a second time.
         await new Promise((resolve) => setTimeout(resolve, 3000));
         assertEqual(diagnosticsFrom(closed, 'blood').length, 1);
         await rm(closed.fsPath);
@@ -965,6 +1067,16 @@ export const run = (): Promise<void> =>
             ),
             { 'adds wrong': PASSED },
           );
+
+          // The mode stays on in the editor, so it has to work after a restart.
+          await change('testing.enabled', false);
+          await change('testing.enabled', true);
+          await testsIn(document.uri, 2);
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          const later = await resultsAfter(() =>
+            replaceAndSave(document, 'sum == 3', 'sum == 5'),
+          );
+          assertEqual(later['adds wrong'], FAILED);
         } finally {
           await commands.executeCommand('testing.stopContinuousRun');
           await replaceAndSave(document, document.getText(), original);

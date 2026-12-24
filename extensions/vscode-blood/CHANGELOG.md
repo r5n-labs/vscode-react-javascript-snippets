@@ -23,8 +23,9 @@ All notable changes to Blood Lang Tools are listed here. The format follows [Kee
 
 ### Changed
 
-- The code of an error in an open file is a link to the compiler's explanation.
+- The code of an error is a link to the compiler's explanation.
 - A number without a type has a clearer message.
+- Without the language server, the errors that appear after a save have all quick fixes.
 - The quick fix for `package.lock` runs in a notification that can cancel it, instead of a task, and asks before a package gets more rights.
 
 ## [0.2.1] - 2026-12-24
