@@ -144,6 +144,8 @@ const { createWatches, registerTesting } = await import('../src/testing');
 /** blood reads the files at the start and answers when `answer` resolves. */
 let answer = Promise.resolve();
 let listings = 0;
+/** How often blood was asked which tests a change can reach. */
+let looks = 0;
 /** What blood says about the tests, and the commands that ran them. */
 let cones: Record<string, string> = {};
 const commands: (readonly string[])[] = [];
@@ -210,6 +212,7 @@ beforeEach(async () => {
   tree = createItems();
   answer = Promise.resolve();
   listings = 0;
+  looks = 0;
   isBroken = false;
   cones = {};
   for (const log of [commands, continuous, started]) log.length = 0;
@@ -223,6 +226,7 @@ beforeEach(async () => {
         commands.push(args);
         return Promise.resolve({ _tag: 'Cancelled' } as const);
       }
+      looks += 1;
       const choices = Object.entries(cones).map(([name, cone]) => ({
         name,
         cone,
@@ -305,6 +309,7 @@ test('files that are moved here during a listing are found', async () => {
 /** Turns on tests on save for some tests, or for all. */
 const watch = async (include?: readonly Item[]) => {
   const ending = Promise.withResolvers<void>();
+  const before = looks;
   await run?.(
     { include, continuous: true },
     {
@@ -316,13 +321,27 @@ const watch = async (include?: readonly Item[]) => {
     },
   );
   // Blood looks at the tests once before the first save.
-  await Bun.sleep(50);
+  await waitFor(() => looks > before);
+  await Bun.sleep(20);
   return ending.resolve;
 };
 
 const save = async (index = 0): Promise<void> => {
   events.get('save')?.(documents[index]);
   await Bun.sleep(350);
+};
+
+/** After a restart, tests on save wait until blood has listed the tests. */
+const untilResumed = async (): Promise<void> => {
+  await waitFor(() => watches.size === 0);
+  await Bun.sleep(50);
+};
+
+/** Saves a file and waits for the run, which comes late on a busy computer. */
+const saveAndRun = async (index = 0): Promise<void> => {
+  const before = commands.length;
+  await save(index);
+  await waitFor(() => started.length > 0 && commands.length > before);
 };
 
 test('only a plain run can go on after each save', () => {
@@ -336,7 +355,7 @@ test('a save runs the tests that it can change, and stopping ends that', async (
   expect(started).toEqual([]);
 
   cones['p.two'] = 'c';
-  await save();
+  await saveAndRun();
   expect(started).toMatchObject([
     { include: [{ id: 'p.two' }], continuous: true },
   ]);
@@ -355,7 +374,7 @@ test('a save runs all of the chosen tests when blood cannot tell', async () => {
   started.length = 0;
   const file = [...tree].find(([id]) => id === 'n.blood')?.[1];
   const end = await watch(file && [file]);
-  await save();
+  await saveAndRun();
   expect(started).toMatchObject([{ include: [{ id: 'p.two' }] }]);
   end();
 });
@@ -375,7 +394,7 @@ test('a save neither runs nor saves while another file is unsaved', async () => 
   expect(saves).toBe(0);
 
   other.isDirty = false;
-  await save(1);
+  await saveAndRun(1);
   expect(started).toMatchObject([{ include: [{ id: 'p.one' }] }]);
   end();
 });
@@ -386,7 +405,7 @@ test('a test that gets another name stays chosen', async () => {
   const end = await watch(chosen && [chosen]);
   documents.length = 0;
   await open('m.blood', 'uno');
-  await save();
+  await saveAndRun();
   expect(started).toMatchObject([{ include: [{ id: 'p.uno' }] }]);
   end();
 });
@@ -399,14 +418,15 @@ test('tests on save go on after a restart, until they are stopped', async () => 
   const end = await watch(
     [...tree].filter(([id]) => id === 'n.blood').map(([, item]) => item),
   );
+  const before = looks;
   restart();
   // A second restart comes while the first one still lists the tests.
   restart();
-  await waitFor(() => namesInTree().length === 2);
-  await Bun.sleep(50);
+  await waitFor(() => namesInTree().length === 2 && looks > before);
+  await untilResumed();
 
   cones = { 'p.one': 'c', 'p.two': 'd' };
-  await save(1);
+  await saveAndRun(1);
   expect(started).toMatchObject([{ include: [{ id: 'p.two' }] }]);
 
   end();
@@ -431,15 +451,15 @@ test('a restart during a syntax error keeps the choice of tests', async () => {
 
   isBroken = true;
   restart();
-  await Bun.sleep(50);
+  await untilResumed();
   await save(1);
   expect(started).toEqual([]);
   // Another restart must not make the project the choice.
   restart();
-  await Bun.sleep(50);
+  await untilResumed();
 
   isBroken = false;
-  await save(1);
+  await saveAndRun(1);
   expect(started).toMatchObject([{ include: [{ id: 'p.two' }] }]);
   end();
 });
