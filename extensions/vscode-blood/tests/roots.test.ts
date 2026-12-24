@@ -8,6 +8,7 @@ import {
   findToolchainPin,
   isWorkspaceMember,
   parseEntry,
+  parsePackageName,
   parseWorkspaceMembers,
 } from '../src/roots';
 
@@ -119,4 +120,11 @@ test('reads the entry of a manifest, but not one in a comment', () => {
     }`),
   ).toBe('app.main');
   expect(parseEntry('Package { name: "lib" }')).toBeUndefined();
+  expect(
+    parsePackageName(`Package {
+  // name: "old"
+  deps: [Dep { name: "csv", source: .Blood }]
+  name: "app"
+}`),
+  ).toBe('app');
 });

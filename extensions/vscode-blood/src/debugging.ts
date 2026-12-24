@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import {
   access,
   constants,
@@ -16,6 +16,7 @@ import {
   dirname,
   isAbsolute,
   join,
+  parse,
   relative,
   resolve,
   sep,
@@ -43,12 +44,13 @@ import {
   type WorkspaceFolder,
 } from 'vscode';
 
+import { MINIMUM_VERSION } from './binary';
 import { WHOLE_FOLDER } from './files';
 import { findVariable } from './localVariables';
 import { pathStart, wordAt } from './nameText';
 import { requireCompiler, type FindCompiler } from './newProject';
 import { runProcess } from './process';
-import { findProjectRoot, parseEntry } from './roots';
+import { findProjectRoot, parseEntry, parsePackageName } from './roots';
 import { findNamespaces, maskSkipped, scanDeclarations } from './scan';
 import type { BloodSession } from './session';
 import { isOwnSource, listBloodFiles } from './sources';
@@ -62,11 +64,17 @@ const PACKAGE_MANIFEST = 'package.blood';
 /** What blood calls the `main` of a file without a namespace. */
 const BARE_MAIN = 'main';
 const VARIABLES_EXPLAINED = 'debugVariablesExplained';
-const NO_VARIABLES =
-  'Blood 0.0.20 does not describe variables to the debugger, so their values cannot be shown. Breakpoints, stepping and the call stack work. A newer Blood shows the values too.';
+/** Only the first supported version of Blood describes no variables at all. */
+const explainNoVariables = (version: string): string =>
+  version === MINIMUM_VERSION
+    ? `Blood ${version} does not describe variables to the debugger, so their values cannot be shown. Breakpoints, stepping and the call stack work.`
+    : 'This version of LLDB does not know the language Blood, so it can leave out the values of variables. Breakpoints, stepping and the call stack work.';
 /** blood writes the program under exactly the name that it gets. */
 const PROGRAM_SUFFIX = process.platform === 'win32' ? '.exe' : '';
 const XCODE_SELECT_TIMEOUT_MS = 10_000;
+const ADAPTER_START_TIMEOUT_MS = 10_000;
+/** The lowest exit code of a Windows program that a system error ended. */
+const WINDOWS_FAILURE = 0xc0_00_00_00;
 
 /** One `main` function, and the package folder in which it is built. */
 export type Program = {
@@ -167,6 +175,20 @@ export const pickLldbDap = (
     .toSorted((a, b) => b.version - a.version)[0]?.name;
 };
 
+/**
+ * LLVM for Windows needs the DLL of one version of Python. Without it,
+ * lldb-dap ends at once and VS Code only says `read error`.
+ */
+const canStart = async (path: string): Promise<boolean> => {
+  if (process.platform !== 'win32') return true;
+  const result = await runProcess(path, ['--help'], {
+    cwd: dirname(path),
+    timeoutMs: ADAPTER_START_TIMEOUT_MS,
+  });
+  if (result._tag === 'SpawnFailed') return false;
+  return result._tag !== 'Exited' || result.code < WINDOWS_FAILURE;
+};
+
 const findLldbDap = async (): Promise<string | undefined> => {
   const folders = (process.env['PATH'] ?? '')
     .split(delimiter)
@@ -191,7 +213,7 @@ const findLldbDap = async (): Promise<string | undefined> => {
       () => true,
       () => false,
     );
-    if (isUsable) return path;
+    if (isUsable && (await canStart(path))) return path;
   }
   return undefined;
 };
@@ -209,7 +231,7 @@ const missingAdapter = (platform: string): string => {
     case 'darwin':
       return 'Debugging Blood needs lldb-dap, which comes with Xcode and its Command Line Tools. Run `xcode-select --install` in a terminal, or install the extension CodeLLDB.';
     case 'win32':
-      return 'Debugging Blood needs lldb-dap.exe 18 or newer on PATH. It comes with LLVM for Windows. The extension CodeLLDB can work too. Nobody has tested either with Blood on Windows yet.';
+      return 'Debugging Blood needs an lldb-dap.exe on PATH that starts. It comes with LLVM for Windows, and it needs the version of Python that LLVM was built with: python310.dll for LLVM 20. Breakpoints do not work on Windows yet, because Blood 0.0.22 does not tell the debugger about lines.';
     default:
       return 'Debugging Blood needs lldb-dap 18 or newer on PATH. It comes with the package `lldb` of most Linux distributions. The extension CodeLLDB works too.';
   }
@@ -245,7 +267,7 @@ export const lldbCommands = (program: string): string[] => [
   // machine code for the very line that failed, although lldb knows it.
   'settings set stop-disassembly-display never',
   // The compiler contains the standard library, but not as files to show.
-  String.raw`settings set target.process.thread.step-avoid-regexp ^std\.`,
+  String.raw`settings set target.process.thread.step-avoid-regexp ^(blood\$)?std\.`,
 ];
 
 /**
@@ -257,6 +279,36 @@ export const correctRequest = (message: unknown): void => {
   const { arguments: options } = message;
   if (isObject(options)) options['supportsProgressReporting'] = false;
 };
+
+/** The name of the package that a source belongs to. */
+const readPackageName = (file: string): string | undefined => {
+  const folder = packageFolder(file, parse(file).root);
+  try {
+    return parsePackageName(
+      readFileSync(join(folder, PACKAGE_MANIFEST), 'utf8'),
+    );
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The name of a function as its source has it. LLDB 21 on Linux does not know
+ * the language that newer versions of Blood name, and then it shows the names
+ * for the linker, such as `blood$app_app.main$` and a hash. A closure or the
+ * copy of a generic function has one more hash.
+ */
+export const functionName = (
+  name: string,
+  packageName: string | undefined,
+): string =>
+  name.replace(
+    /^blood\$(\S+?)(?:_[\da-f]{40,})?\$[\da-f]{32}/,
+    (_, linked: string) => {
+      const prefix = `${packageName}_`;
+      return linked.startsWith(prefix) ? linked.slice(prefix.length) : linked;
+    },
+  );
 
 /** What lldb says once about a program without any variables. */
 const saysNoVariables = (message: unknown): boolean =>
@@ -273,7 +325,9 @@ const saysNoVariables = (message: unknown): boolean =>
  */
 export const correctMessage = (
   message: unknown,
+  version: string,
   fileExists: (path: string) => boolean = existsSync,
+  packageNameOf: (file: string) => string | undefined = readPackageName,
 ): void => {
   if (!isObject(message) || !isObject(message['body'])) return;
   const { body } = message;
@@ -290,14 +344,21 @@ export const correctMessage = (
   if (saysNoVariables(message)) {
     // lldb names another language here, and VS Code can show it as a message.
     body['category'] = 'console';
-    body['output'] = `${NO_VARIABLES}\n`;
+    body['output'] = `${explainNoVariables(version)}\n`;
   }
 
   if (message['command'] !== 'stackTrace' || !Array.isArray(stackFrames)) {
     return;
   }
   for (const frame of stackFrames.filter(isObject)) {
-    const { source } = frame;
+    const { name, source } = frame;
+    const path = isObject(source) ? source['path'] : undefined;
+    if (isText(name) && name.startsWith('blood$')) {
+      frame['name'] = functionName(
+        name,
+        isText(path) ? packageNameOf(path) : undefined,
+      );
+    }
     if (!isObject(source) || !isText(source['path'])) continue;
     if (source['sourceReference'] || fileExists(source['path'])) continue;
     // Functions of the standard library name a file in the project that does
@@ -758,7 +819,9 @@ export const registerDebugging = (
   const explainVariables = async (): Promise<void> => {
     if (state.get<boolean>(VARIABLES_EXPLAINED)) return;
     await state.update(VARIABLES_EXPLAINED, true);
-    await window.showInformationMessage(NO_VARIABLES);
+    await window.showInformationMessage(
+      explainNoVariables(session.binary.version),
+    );
   };
 
   const trackerFactory = {
@@ -776,7 +839,7 @@ export const registerDebugging = (
                 withoutVariables.add(id);
                 void explainVariables();
               }
-              correctMessage(message);
+              correctMessage(message, session.binary.version);
             },
           }
         : undefined,
