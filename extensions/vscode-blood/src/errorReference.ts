@@ -18,7 +18,7 @@ import { runProcess } from './process';
 /** Pages that the extension builds from what the compiler ships. */
 const SCHEME = 'blood-docs';
 const EXPLAIN_COMMAND = 'bloodTools.explainError';
-const REFERENCE = ['share', 'skill', 'references', 'errors.md'] as const;
+const REFERENCE = join('skill', 'references', 'errors.md');
 const TABLE_HEADER = '| Code | Raised when | Fix |';
 const TIMEOUT_MS = 30_000;
 
@@ -58,9 +58,11 @@ export const loadErrorReference = async ({
   try {
     // `~/.blood/bin/blood` is a link into the folder of the toolchain.
     const folder = dirname(await realpath(path));
-    return parseErrorReference(
-      await readFile(join(folder, ...REFERENCE), 'utf8'),
+    const text = await readFile(join(folder, 'share', REFERENCE), 'utf8').catch(
+      // The archive for Windows has the program in a `bin` folder.
+      () => readFile(join(folder, '..', 'share', 'blood', REFERENCE), 'utf8'),
     );
+    return parseErrorReference(text);
   } catch {
     return new Map();
   }

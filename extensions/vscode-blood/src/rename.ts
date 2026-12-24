@@ -4,7 +4,7 @@
  * the copy and every definition in it still means the same.
  */
 
-import { basename, join, relative, sep } from 'node:path';
+import { basename, join } from 'node:path';
 
 import {
   languages,
@@ -18,7 +18,7 @@ import {
   type TextDocument,
 } from 'vscode';
 
-import { createMirror, type Mirror } from './mirror';
+import { createMirror, projectPath, type Mirror } from './mirror';
 import type { Found, NameContext, NameLookup } from './nameLookup';
 import {
   findVariable,
@@ -135,7 +135,7 @@ const RESERVED = new Set([
   'Self',
 ]);
 
-const isInPackage = (file: string): boolean => file.startsWith(`.blood${sep}`);
+const isInPackage = (file: string): boolean => file.startsWith('.blood/');
 
 const isManifest = (file: string): boolean =>
   ['package.blood', 'workspace.blood'].includes(basename(file));
@@ -848,7 +848,7 @@ export const registerRename = ({
     const sources = await readSources(root);
     const word = document.getWordRangeAtPosition(position, WORD);
     if (!sources || !word || token.isCancellationRequested) return undefined;
-    const file = relative(root, document.uri.fsPath);
+    const file = projectPath(root, document.uri.fsPath);
     const source = sources.get(file);
     const start = offsetIn(source?.text ?? '', word.start);
     const project = { root, table, sources, selected: { file, start } };
@@ -991,7 +991,7 @@ const asTarget = (
   symbol,
   member,
   declared: {
-    file: relative(root, uri.fsPath),
+    file: projectPath(root, uri.fsPath),
     start:
       (member?.at.end ?? declaration.name.end) - nameLength(symbol, member),
   },

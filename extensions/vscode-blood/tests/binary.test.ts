@@ -14,9 +14,12 @@ import {
   binaryCandidates,
   findBinary,
   installedFiles,
-  isSupportedPlatform,
+  installGuide,
   MINIMUM_VERSION,
   parseVersion,
+  platformSupport,
+  refusePath,
+  type SearchPlaces,
 } from '../src/binary';
 
 const inFolder = async (
@@ -43,17 +46,49 @@ const install = async (folder: string, line: string): Promise<string> => {
 const prints = (version: string): string =>
   `echo "blood ${version} (#9858feae, store vintage #c0ae8ad1)"`;
 
+const UNIX: SearchPlaces = {
+  platform: 'linux',
+  path: '/usr/bin:.:bin',
+  home: '/home/me',
+  localAppData: '',
+};
+const WINDOWS: SearchPlaces = {
+  platform: 'win32',
+  path: String.raw`C:\Tools;.;bin;"D:\My Tools"`,
+  home: String.raw`C:\Users\me`,
+  localAppData: String.raw`C:\Users\me\AppData\Local`,
+};
+
 test('a configured path is the only candidate', () => {
-  expect(binaryCandidates('/opt/blood', '/usr/bin', '/home/me')).toEqual([
-    '/opt/blood',
-  ]);
+  expect(binaryCandidates('/opt/blood', UNIX)).toEqual(['/opt/blood']);
 });
 
 test('PATH comes before the installer folder and relative entries are skipped', () => {
-  expect(binaryCandidates('', '/usr/bin:.:bin', '/home/me')).toEqual([
+  expect(binaryCandidates('', UNIX)).toEqual([
     '/usr/bin/blood',
     '/home/me/.blood/bin/blood',
   ]);
+});
+
+test('on Windows, blood.exe is searched where its installer puts it', () => {
+  expect(binaryCandidates('', WINDOWS)).toEqual([
+    String.raw`C:\Tools\blood.exe`,
+    String.raw`D:\My Tools\blood.exe`,
+    String.raw`C:\Users\me\AppData\Local\Programs\Blood\bin\blood.exe`,
+  ]);
+  expect(binaryCandidates('', { ...WINDOWS, localAppData: '' })).toHaveLength(
+    2,
+  );
+});
+
+test('a configured path must be absolute, and on Windows a program', () => {
+  expect(refusePath('/opt/blood', 'linux')).toBeUndefined();
+  expect(refusePath('bin/blood', 'linux')).toContain('absolute');
+  expect(refusePath(String.raw`C:\b\Blood.EXE`, 'win32')).toBeUndefined();
+  expect(refusePath(String.raw`b\blood.exe`, 'win32')).toContain('absolute');
+  expect(refusePath(String.raw`C:\b\blood.cmd`, 'win32')).toContain(
+    'blood.exe',
+  );
 });
 
 test('a configured path without a program is reported with the path', () =>
@@ -129,8 +164,11 @@ test('reads the version that blood prints', () => {
 });
 
 test('knows the platforms with release archives', () => {
-  expect(isSupportedPlatform('darwin', 'arm64')).toBe(true);
-  expect(isSupportedPlatform('darwin', 'x64')).toBe(false);
-  expect(isSupportedPlatform('linux', 'x64')).toBe(true);
-  expect(isSupportedPlatform('win32', 'x64')).toBe(false);
+  expect(platformSupport('darwin', 'arm64')).toBe('Supported');
+  expect(platformSupport('darwin', 'x64')).toBe('None');
+  expect(platformSupport('linux', 'x64')).toBe('Supported');
+  expect(platformSupport('win32', 'x64')).toBe('Experimental');
+  expect(platformSupport('win32', 'arm64')).toBe('None');
+  expect(installGuide('win32')).toContain('windows');
+  expect(installGuide('linux')).toContain('#get-started');
 });

@@ -28,7 +28,7 @@ bun run compile         # build every extension into its lib folder
 
 Press `F5` in VS Code and pick an extension to try a local build.
 
-`bun run test:vscode vscode-blood` packages an extension, unpacks the VSIX outside the repository and runs its integration tests in a real VS Code. Add a version such as `1.100.0` to test an older editor. The Blood tests need the [`blood` compiler](https://github.com/anomalyco/blood#get-started).
+`bun run test:vscode vscode-blood` packages an extension, unpacks the VSIX outside the repository and runs its integration tests in a real VS Code. Add a version such as `1.100.0` to test an older editor. The Blood tests need the [`blood` compiler](https://github.com/anomalyco/blood#get-started). On GitHub they also run on Windows, where a failure informs but does not block.
 
 ### Adding a snippet
 

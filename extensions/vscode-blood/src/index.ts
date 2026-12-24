@@ -14,9 +14,11 @@ import {
   describeBinary,
   findBinary,
   installedFiles,
-  isSupportedPlatform,
+  installGuide,
+  platformSupport,
   type BinaryLookup,
   type BloodBinary,
+  type PlatformSupport,
   type RejectedBinary,
 } from './binary';
 import { CONFIGURATION_SECTION, readSettings, type Settings } from './config';
@@ -52,7 +54,6 @@ import { readEntry, registerTasks, resolveTask } from './tasks';
 import { runInTerminal } from './terminal';
 import { createWatches, registerTesting, type Watches } from './testing';
 
-const INSTALL_GUIDE = 'https://github.com/anomalyco/blood#get-started';
 const MISSING_BINARY_MUTED = 'missingBinaryMuted';
 const REPORTED_CONFLICTS = 'reportedConflicts';
 /** A path that is being typed names no file until it is complete. */
@@ -116,7 +117,15 @@ const openSettings = (setting: string): Thenable<unknown> =>
   commands.executeCommand('workbench.action.openSettings', setting);
 
 const openInstallGuide = (): Thenable<unknown> =>
-  env.openExternal(Uri.parse(INSTALL_GUIDE));
+  env.openExternal(Uri.parse(installGuide()));
+
+const MISSING: Readonly<Record<PlatformSupport, string>> = {
+  Supported:
+    'Blood is not installed or could not be found. Highlighting and snippets work without it; diagnostics, tests and tasks do not.',
+  Experimental:
+    'Blood is not installed or could not be found. Highlighting and snippets work without it. The release of Blood for Windows is experimental, and Blood Lang Tools is not tested with it yet.',
+  None: 'Blood has no ready-made release for this computer, so only highlighting and snippets are available.',
+};
 
 const reportMissing = async (
   { globalState }: ExtensionContext,
@@ -125,9 +134,7 @@ const reportMissing = async (
   if (!isAsked && globalState.get<boolean>(MISSING_BINARY_MUTED)) return;
 
   const action = await window.showWarningMessage(
-    isSupportedPlatform()
-      ? 'Blood is not installed or could not be found. Highlighting and snippets work without it; diagnostics, tests and tasks do not.'
-      : 'Blood has no ready-made release for this computer, so only highlighting and snippets are available.',
+    MISSING[platformSupport()],
     'Installation Guide',
     'Set Path',
     "Don't Show Again",
@@ -348,6 +355,11 @@ export const activate = async (context: ExtensionContext): Promise<void> => {
     }
     const { binary } = lookup;
     output.info(`Using blood ${binary.version} at ${binary.path}`);
+    if (platformSupport() === 'Experimental') {
+      output.warn(
+        'Blood for Windows is experimental, and Blood Lang Tools is not tested with it yet.',
+      );
+    }
     const reference = await loadErrorReference(binary);
     features = createFeatures(
       binary,

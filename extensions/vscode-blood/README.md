@@ -8,8 +8,8 @@ Editor support for the [Blood](https://blood-lang.org) programming language: err
 
 ## Install
 
-1. Install the Blood compiler, version 0.0.20 or newer, with the [official instructions](https://github.com/anomalyco/blood#get-started). They also list the C toolchain that Blood needs on your system. The extension does not contain or download the compiler.
-2. Open Quick Open (`⌘P` on macOS, `Ctrl+P` on Linux) and run:
+1. Install the Blood compiler, version 0.0.20 or newer, with the [official instructions](https://github.com/anomalyco/blood#get-started). They also list the C toolchain that Blood needs on your system. For Windows, see [Windows](#windows). The extension does not contain or download the compiler.
+2. Open Quick Open (`⌘P` on macOS, `Ctrl+P` elsewhere) and run:
 
    ```text
    ext install r5n.blood-tools
@@ -69,15 +69,24 @@ Everything in the second table comes from your installed compiler: from `blood l
 
 - VS Code 1.100 or newer.
 - Blood 0.0.20 or newer. There is no upper limit: the extension is tested every day with 0.0.20 and with the latest release. With an older version you get highlighting and snippets only, and a message that says how to update.
-- macOS on Apple silicon, or Linux on x86-64 or arm64.
+- macOS on Apple silicon, or Linux on x86-64 or arm64. Windows on x86-64 is experimental.
 
-Blood has no ready-made release for Intel Macs, so there you get highlighting and snippets only. Its release for Windows is experimental, and this extension has not been tested with it.
+Blood has no ready-made release for Intel Macs and for Windows on arm64, so there you get highlighting and snippets only.
+
+### Windows
+
+Blood 0.0.21 is the first version with a release for Windows, and Blood calls it experimental. The extension is written to work with it, but it has not been tested on Windows yet: not every feature may work. A daily job runs its tests there, and a failure of that job does not stop a release of the extension.
+
+- Install Blood with its [guide for Windows](https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#install-it). It also needs LLVM and the Visual Studio Build Tools.
+- The extension looks for `blood.exe` on `PATH`, then in `%LOCALAPPDATA%\Programs\Blood\bin`. `bloodTools.path` must name a program, not a script such as `blood.cmd`.
+- Blood cannot update itself on Windows, nor install the version that a project pins. Run its installer again.
+- Windows does not rename or delete the folder of a project while its language server runs. Close the Blood files of the project first.
 
 ## Settings
 
 | Setting                          | Default | Meaning                                                                                                                                                                                                                                  |
 | -------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bloodTools.path`                | empty   | Absolute path of the `blood` binary. When empty, the extension looks on `PATH`, then in `~/.blood/bin`.                                                                                                                                  |
+| `bloodTools.path`                | empty   | Absolute path of the `blood` binary. When empty, the extension looks on `PATH`, then in the installer's folder.                                                                                                                          |
 | `bloodTools.server.enabled`      | `true`  | Run `blood lsp` for errors while you type, symbols and folding. Types, completion, find references, rename and quick fixes work without it. Errors then appear after a save if `bloodTools.lint.onSave` is on, except for syntax errors. |
 | `bloodTools.types.enabled`       | `true`  | Ask the compiler for the types of variables and expressions. Hover, inlay hints, go to type and completion after a dot need this.                                                                                                        |
 | `bloodTools.inlayHints.enabled`  | `true`  | Show the types of variables as inlay hints.                                                                                                                                                                                              |
@@ -106,7 +115,7 @@ Blood has no ready-made release for Intel Macs, so there you get highlighting an
 
 Set breakpoints and press F5. Without a `launch.json`, this starts the `main` function of the open file, then the `entry` of its package, or asks you. When the program traps, for example at an index out of range, the debugger stops at that line.
 
-Debugging needs `lldb-dap`. On macOS it comes with Xcode or its Command Line Tools (`xcode-select --install`), on Linux with LLDB 18 or newer. Without it, the extension uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) if that is installed.
+Debugging needs `lldb-dap`. On macOS it comes with Xcode or its Command Line Tools (`xcode-select --install`), on Linux with LLDB 18 or newer, on Windows with LLVM. Without it, the extension uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) if that is installed.
 
 A configuration in `launch.json` can name the program and its input:
 

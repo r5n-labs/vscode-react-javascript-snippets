@@ -100,3 +100,52 @@ jobs:
 
       - name: Test in VS Code
         run: xvfb-run -a bun run test:vscode ${{ matrix.extension }} ${{ matrix.vscode }}
+
+  # Blood for Windows is experimental, and so is its extension there. This job
+  # shows what works. It never blocks: a failure does not fail the workflow.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      # Git for Windows would give the fixtures other line ends.
+      - name: Keep line ends
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # The same version as in release.yml, because bundler output differs.
+          bun-version: 1.5.0
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      # The installer of the same release checks the archive against the sums
+      # and restores file times that blood needs, which unpacking would lose.
+      - name: Install Blood
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tag = gh release view --repo anomalyco/blood --json tagName --jq .tagName
+          $archive = "blood-$($tag.Substring(1))-windows-x86_64.zip"
+          $folder = Join-Path $env:RUNNER_TEMP 'blood'
+          New-Item -ItemType Directory $folder | Out-Null
+          gh release download $tag --repo anomalyco/blood --dir $folder --pattern $archive --pattern SHA256SUMS.txt
+          $installer = Join-Path $folder 'install.ps1'
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/$tag/tools/install/install.ps1" -OutFile $installer
+          $root = Join-Path $folder 'installed'
+          pwsh -NoProfile -File $installer -ArchivePath (Join-Path $folder $archive) -ChecksumsPath (Join-Path $folder 'SHA256SUMS.txt') -InstallRoot $root -NoPathUpdate
+          $bin = Join-Path $root 'bin'
+          & (Join-Path $bin 'blood.exe') --version
+          $bin | Out-File $env:GITHUB_PATH -Append
+
+      - name: Unit tests
+        run: bun test extensions/vscode-blood
+
+      - name: Test in VS Code
+        if: ${{ !cancelled() }}
+        run: bun run test:vscode vscode-blood stable

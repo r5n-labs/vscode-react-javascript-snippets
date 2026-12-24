@@ -1,5 +1,13 @@
 import { readFile } from 'node:fs/promises';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from 'node:path';
 
 import {
   ProcessExecution,
@@ -402,7 +410,7 @@ export const resolveTask = async (
   const base = folder?.uri.fsPath;
   // VS Code expands variables in `cwd`, but not in a custom property.
   const root = expandFolders(request.root ?? '.', base);
-  if (base === undefined && !root.startsWith(sep)) return undefined;
+  if (base === undefined && !isAbsolute(root)) return undefined;
 
   const directory = resolve(base ?? sep, root);
   const suffix = await findMatcherSuffix(

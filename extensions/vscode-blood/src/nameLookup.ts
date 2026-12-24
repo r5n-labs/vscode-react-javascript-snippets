@@ -1,4 +1,4 @@
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 
 import {
   Disposable,
@@ -11,6 +11,7 @@ import {
   type TextDocument,
 } from 'vscode';
 
+import { projectPath } from './mirror';
 import {
   canBeLocal,
   isBoundInLine,
@@ -296,7 +297,7 @@ export const createNameLookup = (
     const table =
       project && root !== undefined
         ? joinTables(
-            project.tableFor(relative(root, document.uri.fsPath)),
+            project.tableFor(projectPath(root, document.uri.fsPath)),
             library.symbols,
           )
         : library.symbols;

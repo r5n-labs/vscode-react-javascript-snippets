@@ -623,6 +623,18 @@ test('errors in a manifest and in the lint settings get a place', () => {
   expect(parseManifestError('manifest missing', () => '')).toBeUndefined();
 });
 
+test.each(['C:/w w/', 'C:\\w w\\'])('%s is a full path too', (folder) => {
+  expect(
+    parseManifestError(`${folder}package.blood: 1:28: no field`, () => ''),
+  ).toMatchObject({ file: `${folder}package.blood`, line: 0, column: 27 });
+  expect(
+    parseManifestError(
+      `unknown lint rule nope in ${folder}blood-lint.json`,
+      () => '"nope"',
+    ),
+  ).toMatchObject({ file: `${folder}blood-lint.json`, line: 0, column: 0 });
+});
+
 const MANIFEST =
   '// greet\nPackage {\n    name: "app"\n    deps: [\n        Dep { name: "greet" }\n    ]\n}\n';
 

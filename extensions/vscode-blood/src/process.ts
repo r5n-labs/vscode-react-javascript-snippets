@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { join } from 'node:path';
 
 export type ProcessResult =
   | {
@@ -29,6 +30,37 @@ export const bloodEnvironment = (): NodeJS.ProcessEnv => ({
 });
 
 const canSignalGroup = process.platform !== 'win32';
+
+/**
+ * Ends a program and all that it started. Windows has no process groups, and
+ * ending only blood would leave its children running with our pipes open.
+ */
+const stopTree = (child: ChildProcess): void => {
+  const { pid } = child;
+  if (pid === undefined) {
+    child.kill();
+    return;
+  }
+  if (canSignalGroup) {
+    try {
+      process.kill(-pid, 'SIGTERM');
+    } catch {
+      child.kill();
+    }
+    return;
+  }
+  const system = process.env['SystemRoot'] ?? String.raw`C:\Windows`;
+  spawn(
+    // The full path, so that no program of a project can take its place.
+    join(system, 'System32', 'taskkill.exe'),
+    ['/pid', String(pid), '/t', '/f'],
+    { stdio: 'ignore', windowsHide: true },
+  )
+    .once('error', () => child.kill())
+    .once('exit', (code) => {
+      if (code !== 0) child.kill();
+    });
+};
 
 /** Node throws for some arguments, such as text with a NUL character. */
 const startProcess = (
@@ -74,15 +106,7 @@ export const runProcess = (
     const stop = (reason: ProcessResult): void => {
       if (stopped) return;
       stopped = reason;
-      if (!canSignalGroup || child.pid === undefined) {
-        child.kill();
-        return;
-      }
-      try {
-        process.kill(-child.pid, 'SIGTERM');
-      } catch {
-        child.kill();
-      }
+      stopTree(child);
     };
     const onAbort = (): void => stop({ _tag: 'Cancelled' });
     const finish = (result: ProcessResult): void => {

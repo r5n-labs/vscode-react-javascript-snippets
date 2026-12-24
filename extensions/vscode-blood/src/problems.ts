@@ -386,9 +386,10 @@ export const parseManifestError = (
   message: string,
   readText: (file: string) => string | undefined,
 ): ProjectError | undefined => {
-  const placed = /^(\/.+?\.blood|package\.lock): (\d+):(\d+): (.+)$/s.exec(
-    message,
-  );
+  const placed =
+    /^((?:[A-Za-z]:[\\/]|\/).+?\.blood|package\.lock): (\d+):(\d+): (.+)$/s.exec(
+      message,
+    );
   if (placed) {
     return {
       code: 'manifest',
@@ -398,7 +399,9 @@ export const parseManifestError = (
       column: Math.max(0, Number(placed[3]) - 1),
     };
   }
-  const settings = /(\/.+\/blood-lint\.json)/.exec(message)?.[1];
+  const settings = /((?:\b[A-Za-z]:[\\/]|\/).+[\\/]blood-lint\.json)/.exec(
+    message,
+  )?.[1];
   if (settings === undefined) return parseDependencyError(message, readText);
   const rule = /unknown lint rule (\w+)/.exec(message)?.[1];
   const lines = (readText(settings) ?? '').split('\n');

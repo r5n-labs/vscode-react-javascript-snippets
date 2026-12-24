@@ -9,6 +9,7 @@ import {
 } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 
+import { WHOLE_FOLDER } from './files';
 import { isReadByBlood, listBloodFiles } from './sources';
 
 /** Above these, copying takes longer than an answer is worth. */
@@ -23,6 +24,12 @@ const LOCK_FILE = 'package.lock';
 const PACKAGES = '.blood/pkgs';
 /** Where a copy was that also had files which blood does not read. */
 const OLD_COPY_FOLDER = 'project';
+
+/** The part of `node:path` that differs between systems. */
+type PathRules = {
+  readonly relative: (from: string, to: string) => string;
+  readonly sep: string;
+};
 
 type FileState = { readonly size: number; readonly mtimeMs: number };
 /** Text that replaces a file, or the state in which the file was copied. */
@@ -45,9 +52,36 @@ export type Mirror = {
   readonly remove: () => Promise<void>;
 };
 
-/** The path of a file in its project, as blood writes it. */
-export const projectPath = (root: string, file: string): string =>
-  relative(root, file).split(sep).join('/');
+/**
+ * The path of a file in its project, as blood writes it: with `/`, on Windows
+ * too. Everything that names a file of a project uses this form.
+ */
+export const projectPath = (
+  root: string,
+  file: string,
+  rules: PathRules = { relative, sep },
+): string => rules.relative(root, file).split(rules.sep).join('/');
+
+/**
+ * Removes the folder of a copy from the output of blood, because the user does
+ * not know the copy. Windows allows both separators and ignores capitals, and
+ * JSON writes a backslash twice.
+ */
+export const withoutFolder = (
+  output: string,
+  folder: string,
+  separator: string = sep,
+): string => {
+  if (separator === '/') return output.replaceAll(`${folder}/`, '');
+  const names = folder
+    .split(separator)
+    .map((name) => name.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`));
+  const between = String.raw`(?:\\{1,2}|/)`;
+  return output.replaceAll(
+    new RegExp(`${names.join(between)}${between}`, 'gi'),
+    '',
+  );
+};
 
 /** Whether blood reads a path as a source or a manifest of the project. */
 export const isSourcePath = (path: string): boolean =>
@@ -102,8 +136,7 @@ export const createMirror = (
       await placeFor(path),
       constants.COPYFILE_FICLONE,
     );
-  const remove = (): Promise<void> =>
-    rm(folder, { recursive: true, force: true });
+  const remove = (): Promise<void> => rm(folder, WHOLE_FOLDER);
 
   /** Copies what changed in the project. Tells whether it is small enough. */
   const refresh = async (): Promise<boolean> => {
@@ -195,10 +228,7 @@ export const removeOldCopies = async (storage: string): Promise<void> => {
         (entry) => entry.isDirectory() && /^[\da-f]{16}$/.test(entry.name),
       )
       .map(({ name }) =>
-        rm(join(storage, name, OLD_COPY_FOLDER), {
-          recursive: true,
-          force: true,
-        }),
+        rm(join(storage, name, OLD_COPY_FOLDER), WHOLE_FOLDER),
       ),
   );
 };

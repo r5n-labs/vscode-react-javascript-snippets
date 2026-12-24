@@ -200,7 +200,11 @@ const placeErrors = (
   errors: readonly ProjectError[],
   reference: ErrorReference,
 ): PlacedError[] => {
-  const byFile = groupBy(errors, ({ file }) => resolve(root, file));
+  // blood can write the drive of a full path in another case than VS Code.
+  const byFile = groupBy(
+    errors,
+    ({ file }) => Uri.file(resolve(root, file)).fsPath,
+  );
   return [...byFile].flatMap(([file, inFile]) => {
     const fileText = readNow(file) ?? '';
     const lines = fileText.split('\n');

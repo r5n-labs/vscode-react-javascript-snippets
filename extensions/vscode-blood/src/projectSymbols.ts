@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
+import { projectPath } from './mirror';
 import { isReadByBlood, listBloodFiles } from './sources';
 import {
   createSymbolTable,
@@ -28,7 +29,7 @@ export type ProjectSymbols = {
    * private `tools.helper`, and Blood then takes the one of the same package.
    */
   readonly tableFor: (file: string) => SymbolTable;
-  /** Paths from the project root. */
+  /** Paths from the project root, as blood writes them. */
   readonly files: readonly string[];
   readonly sourceOf: (file: string) => Source | undefined;
 };
@@ -70,7 +71,7 @@ const createTables = (
     .map(dirname)
     .toSorted((a, b) => b.length - a.length);
   const packageOf = (file: string): string =>
-    packages.find((folder) => file.startsWith(`${folder}${sep}`)) ?? '.';
+    packages.find((folder) => file.startsWith(`${folder}/`)) ?? '.';
 
   const owners = new Map<string, Set<string>>();
   const byName = new Map<string, BloodSymbol>();
@@ -122,7 +123,7 @@ export const createProjectReader = (
   let scanned = new Map<string, ScannedFile>();
 
   const scan = async (path: string): Promise<ScannedFile | undefined> => {
-    const file = relative(root, path);
+    const file = projectPath(root, path);
     const known = scanned.get(file);
     const unsaved = unsavedText(path);
     if (unsaved !== undefined && known?.source.text === unsaved) return known;
@@ -149,7 +150,7 @@ export const createProjectReader = (
     // One after another, so that a first look at a project does not block.
     for (const path of paths) {
       const file = await scan(path);
-      if (file) current.set(relative(root, path), file);
+      if (file) current.set(projectPath(root, path), file);
     }
     scanned = current;
     const files = [...current.keys()];

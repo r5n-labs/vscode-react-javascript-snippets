@@ -25,6 +25,7 @@ import {
 } from 'vscode';
 
 import { readSettings } from './config';
+import { projectPath } from './mirror';
 import type { RunTestsByName } from './reachingTests';
 import type { BloodSession } from './session';
 import { isOwnSource, listBloodFiles } from './sources';
@@ -156,9 +157,6 @@ const changedAt = async (path: string): Promise<number> => {
   }
 };
 
-const pathInProject = (root: string, path: string): string =>
-  relative(root, path).split(sep).join('/');
-
 /** The test signatures of the saved files that are open below a folder. */
 const readOpenSignatures = async (
   root: string,
@@ -171,7 +169,7 @@ const readOpenSignatures = async (
     await Promise.all(
       paths.map(async (path) => {
         const text = (await readText(path)) ?? '';
-        return [pathInProject(root, path), testSignature(text)] as const;
+        return [projectPath(root, path), testSignature(text)] as const;
       }),
     ),
   );
@@ -204,7 +202,7 @@ const unsavedText = (path: string): string | undefined =>
 const projectLabel = (root: string): string => {
   const folder = workspace.getWorkspaceFolder(Uri.file(root));
   if (!folder) return basename(root);
-  const path = relative(folder.uri.fsPath, root);
+  const path = projectPath(folder.uri.fsPath, root);
   if (path === '') return folder.name;
   return (workspace.workspaceFolders?.length ?? 0) > 1
     ? `${folder.name}/${path}`
@@ -574,7 +572,7 @@ export const registerTesting = (
     const project = root === undefined ? undefined : projects.get(root);
     if (!project || lifetime.signal.aborted) return;
 
-    const file = pathInProject(project.root, uri.fsPath);
+    const file = projectPath(project.root, uri.fsPath);
     const item = project.files.get(file);
     if (item) updatePositions(item, unsavedText(uri.fsPath) ?? text ?? '');
     const isSeen =
@@ -624,7 +622,7 @@ export const registerTesting = (
   ): string[] =>
     sources
       .filter(({ isDirty }) => isDirty)
-      .map(({ uri }) => relative(root, uri.fsPath));
+      .map(({ uri }) => projectPath(root, uri.fsPath));
 
   const warnAboutUnsaved = (
     run: TestRun,
@@ -649,7 +647,7 @@ export const registerTesting = (
     // blood reads the files, and an open one can be unsaved or deleted.
     const saved = await Promise.all(
       sources.map(async ({ uri: { fsPath } }) => ({
-        file: pathInProject(project.root, fsPath),
+        file: projectPath(project.root, fsPath),
         signature: testSignature((await readText(fsPath)) ?? ''),
       })),
     );
@@ -728,7 +726,7 @@ export const registerTesting = (
     if (!isBloodFile(document)) return;
     const path = document.uri.fsPath;
     for (const { root, files } of projects.values()) {
-      const item = files.get(pathInProject(root, path));
+      const item = files.get(projectPath(root, path));
       if (!item) continue;
       later(`type ${path}`, TYPING_DELAY_MS, () =>
         updatePositions(item, document.getText()),

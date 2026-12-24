@@ -39,6 +39,7 @@ import {
   type WorkspaceFolder,
 } from 'vscode';
 
+import { WHOLE_FOLDER } from './files';
 import { requireCompiler, type FindCompiler } from './newProject';
 import { runProcess } from './process';
 import { findProjectRoot, parseEntry } from './roots';
@@ -55,6 +56,8 @@ const BARE_MAIN = 'main';
 const VARIABLES_EXPLAINED = 'debugVariablesExplained';
 const NO_VARIABLES =
   'Blood does not describe variables to debuggers yet (0.0.20), so their values cannot be shown. Breakpoints, stepping and the call stack work.';
+/** blood writes the program under exactly the name that it gets. */
+const PROGRAM_SUFFIX = process.platform === 'win32' ? '.exe' : '';
 const XCODE_SELECT_TIMEOUT_MS = 10_000;
 
 /** One `main` function, and the package folder in which it is built. */
@@ -138,7 +141,13 @@ export const readLaunch = (
  * Selects lldb-dap in a folder. Debian and Ubuntu add the version of LLVM to
  * the name.
  */
-export const pickLldbDap = (names: readonly string[]): string | undefined => {
+export const pickLldbDap = (
+  names: readonly string[],
+  platform: string = process.platform,
+): string | undefined => {
+  if (platform === 'win32') {
+    return names.find((name) => name.toLowerCase() === 'lldb-dap.exe');
+  }
   if (names.includes('lldb-dap')) return 'lldb-dap';
   return names
     .flatMap((name) => {
@@ -185,14 +194,20 @@ const findAdapter = async (): Promise<Adapter> => {
     : { _tag: 'Missing' };
 };
 
-const MISSING_ADAPTER =
-  process.platform === 'darwin'
-    ? 'Debugging Blood needs lldb-dap, which comes with Xcode and its Command Line Tools. Run `xcode-select --install` in a terminal, or install the extension CodeLLDB.'
-    : 'Debugging Blood needs lldb-dap 18 or newer on PATH. It comes with the package `lldb` of most Linux distributions. The extension CodeLLDB works too.';
+const missingAdapter = (platform: string): string => {
+  switch (platform) {
+    case 'darwin':
+      return 'Debugging Blood needs lldb-dap, which comes with Xcode and its Command Line Tools. Run `xcode-select --install` in a terminal, or install the extension CodeLLDB.';
+    case 'win32':
+      return 'Debugging Blood needs lldb-dap.exe 18 or newer on PATH. It comes with LLVM for Windows. The extension CodeLLDB can work too. Nobody has tested either with Blood on Windows yet.';
+    default:
+      return 'Debugging Blood needs lldb-dap 18 or newer on PATH. It comes with the package `lldb` of most Linux distributions. The extension CodeLLDB works too.';
+  }
+};
 
 const reportMissingAdapter = async (): Promise<void> => {
   const action = await window.showErrorMessage(
-    MISSING_ADAPTER,
+    missingAdapter(process.platform),
     'Show CodeLLDB',
   );
   if (!action) return;
@@ -441,7 +456,7 @@ export const registerDebugging = (
       createHash('sha256').update(directory).digest('hex').slice(0, 16),
     );
   const programPath = ({ directory, entry }: Program): string =>
-    join(folderOf(directory), entry, entry);
+    join(folderOf(directory), entry, `${entry}${PROGRAM_SUFFIX}`);
 
   const compile = (program: Program, cancel: AbortSignal) => {
     const { directory, entry } = program;
@@ -519,7 +534,7 @@ export const registerDebugging = (
       const isUsed = [...running.values()].some(
         (other) => programPath(other) === path,
       );
-      if (!isUsed) await rm(dirname(path), { recursive: true, force: true });
+      if (!isUsed) await rm(dirname(path), WHOLE_FOLDER);
     });
   };
 
@@ -653,7 +668,7 @@ export const registerDebugging = (
     throw new Error(
       built._tag === 'Failed'
         ? `Blood cannot build ${entry}: ${built.reason}`
-        : MISSING_ADAPTER,
+        : missingAdapter(process.platform),
     );
   };
 
@@ -722,7 +737,7 @@ export const registerDebugging = (
       lifetime.abort();
       await Promise.all(
         [...queues.keys()].map((folder) =>
-          enqueue(folder, () => rm(folder, { recursive: true, force: true })),
+          enqueue(folder, () => rm(folder, WHOLE_FOLDER)),
         ),
       );
     },

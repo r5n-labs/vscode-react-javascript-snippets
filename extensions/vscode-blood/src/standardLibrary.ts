@@ -2,7 +2,6 @@ import {
   mkdir,
   readdir,
   readFile,
-  rename,
   rm,
   stat,
   utimes,
@@ -10,6 +9,7 @@ import {
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
+import { moveFolder, WHOLE_FOLDER } from './files';
 import type { BloodSession } from './session';
 import {
   createSymbolTable,
@@ -135,7 +135,7 @@ export const createLibraries = (
     folder: string,
   ): Promise<BloodSymbol[] | undefined> => {
     const work = `${folder}-${process.pid}`;
-    await rm(work, { recursive: true, force: true });
+    await rm(work, WHOLE_FOLDER);
     await mkdir(join(work, 'project'), { recursive: true });
     const isDefault = version === session.binary.version;
     const pin = isDefault ? '' : `, toolchain: "${version}"`;
@@ -178,16 +178,16 @@ export const createLibraries = (
         await writeFile(join(work, file), text);
       }
       await writeFile(join(work, INDEX), JSON.stringify(symbols));
-      await rm(join(work, 'project'), { recursive: true, force: true });
-      await rm(join(work, 'store'), { recursive: true, force: true });
+      await rm(join(work, 'project'), WHOLE_FOLDER);
+      await rm(join(work, 'store'), WHOLE_FOLDER);
       // Another window can have finished the same index in the meantime.
       const finished = await readIndex(folder);
       if (finished) return finished;
-      await rm(folder, { recursive: true, force: true });
-      await rename(work, folder);
+      await rm(folder, WHOLE_FOLDER);
+      await moveFolder(work, folder);
       return symbols;
     } finally {
-      await rm(work, { recursive: true, force: true });
+      await rm(work, WHOLE_FOLDER);
     }
   };
 
@@ -199,7 +199,7 @@ export const createLibraries = (
         const path = join(parent, name);
         const used = (await stat(path).catch(() => undefined))?.mtimeMs;
         if (used === undefined || Date.now() - used < UNUSED_MS) return;
-        await rm(path, { recursive: true, force: true });
+        await rm(path, WHOLE_FOLDER);
       }),
     );
   };
