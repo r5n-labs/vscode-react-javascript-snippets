@@ -1080,10 +1080,7 @@ export const registerTesting = (
       if (project.state !== 'Listed') return false;
       const itemsAt = (places: readonly TestPlace[]): TestItem[] =>
         places.filter(isHere).flatMap((place) => itemAt(place) ?? []);
-      choices = choices && [
-        ...choices,
-        ...itemsAt(openChoices).map(choiceOf),
-      ];
+      choices = choices && [...choices, ...itemsAt(openChoices).map(choiceOf)];
       excluded = [...excluded, ...itemsAt(openExcluded)];
       openChoices = openChoices.filter(isOther);
       openExcluded = openExcluded.filter(isOther);
@@ -1176,7 +1173,7 @@ export const registerTesting = (
         const isChosen =
           !choices ||
           choices.some((choice) => ownerOf(choice) === project) ||
-          openChoices.some(({ root }) => root === project?.root);
+          openChoices.some((place) => place.root === root);
         if (project && isChosen) onSave.saved(project.root);
       };
       background(save());

@@ -622,6 +622,16 @@ test('does not compare a project of which it knows only a part', () => {
   expect(parseDefinitions(JSON.stringify(partly))).toEqual([row]);
 });
 
+/** The reason in an answer about a copy with a changed `src/kit.blood`. */
+const messageOf = (...diagnostics: string[]): string | undefined => {
+  const checked = parseCheck(
+    JSON.stringify({ ok: false, diagnostics }),
+    '',
+    new Set(['src/kit.blood']),
+  );
+  return 'message' in checked ? checked.message : undefined;
+};
+
 test('names the error that the other errors follow from', () => {
   // The order of blood 0.0.21. `kit` is not loaded because of its error.
   const [unbound, duplicate, other] = [
@@ -629,15 +639,6 @@ test('names the error that the other errors follow from', () => {
     '[load] rejected syntax_error: duplicate parameter `count` (src/kit.blood) at src/kit.blood:3:26',
     '[load] rejected unbound_name: count (src/kit.blood) at src/kit.blood:4:2',
   ];
-  const messageOf = (...diagnostics: string[]): string | undefined => {
-    const checked = parseCheck(
-      JSON.stringify({ ok: false, diagnostics }),
-      '',
-      new Set(['src/kit.blood']),
-    );
-    return 'message' in checked ? checked.message : undefined;
-  };
-
   expect(messageOf(unbound, other, duplicate)).toBe(
     'syntax_error: duplicate parameter `count` at src/kit.blood:3:26',
   );

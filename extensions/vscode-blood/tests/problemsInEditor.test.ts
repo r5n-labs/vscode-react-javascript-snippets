@@ -99,7 +99,7 @@ beforeAll(async () => {
     TaskGroup: {},
     tasks: { onDidEndTaskProcess: ignore },
     TaskScope: {},
-    Uri: { file: fileUri, parse: String },
+    Uri: { file: fileUri, from: ({ path }: { path: string }) => path },
     TabInputText: Boolean,
     TabInputTextDiff: Boolean,
     window: {

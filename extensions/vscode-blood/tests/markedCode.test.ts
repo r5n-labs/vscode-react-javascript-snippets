@@ -56,7 +56,9 @@ test('only a whole value can be cloned or passed with `mut`', () => {
   expect(markedIn('grow(s[0].v)', 's', 'convention_mismatch')).toBe('s[0].v');
   expect(markedIn('[q]', 'q', 'moved_read_param')).toBe('q');
   // `q.clone()` would copy the whole value for one field.
-  expect(markedIn('{ q\n  .name }', 'q', 'moved_read_param')).toBe('q\n  .name');
+  expect(markedIn('{ q\n  .name }', 'q', 'moved_read_param')).toBe(
+    'q\n  .name',
+  );
 });
 
 test('a number keeps its sign and its fraction', () => {

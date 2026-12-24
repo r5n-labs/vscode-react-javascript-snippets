@@ -422,9 +422,10 @@ test('a restart during a syntax error keeps the choice of tests', async () => {
   await open('o.blood', 'three');
   await runAll();
   started.length = 0;
-  const itemsOf = (file: string): Item[] =>
-    [...tree].filter(([id]) => id === file).map(([, item]) => item);
-  const end = await watch(itemsOf('n.blood'));
+  const chosen = [...tree]
+    .filter(([id]) => id === 'n.blood')
+    .map(([, item]) => item);
+  const end = await watch(chosen);
 
   isBroken = true;
   restart();

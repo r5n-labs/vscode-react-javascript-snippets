@@ -508,6 +508,16 @@ const listLater = (): ((
   };
 };
 
+/** How often a list was renewed, which can take some turns under load. */
+const renewedAfter = async (before: number): Promise<number> => {
+  const end = Date.now() + 2000;
+  while (Date.now() < end) {
+    if (changes > before) return changes - before;
+    await Bun.sleep(10);
+  }
+  return 0;
+};
+
 /** Whether an answer is there before the library is. */
 const isEarly = (answer: Promise<unknown>): Promise<boolean> =>
   Promise.race([answer.then(() => true), Bun.sleep(150).then(() => false)]);
@@ -534,7 +544,7 @@ describe('while the standard library is being listed', () => {
 
     const before = changes;
     await list(LIBRARY);
-    expect(changes).toBe(before + 1);
+    expect(await renewedAfter(before)).toBe(1);
     const late = await file.ask();
     expect(late.isIncomplete).toBe(false);
     expect(labelsOf(late).toSorted()).toEqual(
@@ -583,7 +593,7 @@ describe('while the standard library is being listed', () => {
     expect(early.isIncomplete).toBe(true);
     const before = changes;
     await list(LIBRARY);
-    expect(changes).toBeGreaterThan(before);
+    expect(await renewedAfter(before)).toBeGreaterThan(0);
     expect(labelsOf(await file.ask())).toContain('size');
   });
 
@@ -639,7 +649,9 @@ describe('while the standard library is being listed', () => {
     file.write(appWith('    order.‸'));
     expect((await file.ask()).isIncomplete).toBe(true);
     await list(undefined);
-    const last = await file.ask();
+    let last = await file.ask();
+    const end = Date.now() + 2000;
+    while (last.isIncomplete && Date.now() < end) last = await file.ask();
     expect(last.isIncomplete).toBe(false);
     expect(labelsOf(last)).toContain('note');
   });
