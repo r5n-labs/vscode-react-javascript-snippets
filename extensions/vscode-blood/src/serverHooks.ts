@@ -60,7 +60,8 @@ export type ServerCapability =
   | 'codeActionProvider'
   | 'typeDefinitionProvider'
   | 'implementationProvider'
-  | 'renameProvider';
+  | 'renameProvider'
+  | 'documentHighlightProvider';
 
 /**
  * Whether the server of a document has a feature itself. The extension then

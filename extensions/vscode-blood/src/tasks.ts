@@ -32,7 +32,7 @@ import { isReadByBlood, isSearchedByMatchers, listBloodFiles } from './sources';
 
 export const TASK_TYPE = 'blood';
 
-const COMMANDS = ['check', 'build', 'run', 'test', 'lint'] as const;
+const COMMANDS = ['check', 'build', 'run', 'test', 'lint', 'bench'] as const;
 const PACKAGE_MANIFEST = 'package.blood';
 const MANIFESTS = '**/{package,workspace}.blood';
 const NOT_PROJECTS = '{**/.*/**,**/target/**,**/node_modules/**}';
@@ -315,18 +315,24 @@ const projectTasks = async (
   listFolder: ListFolder,
 ): Promise<Task[]> => {
   const suffix = await findMatcherSuffix(root, folder, listFolder);
-  const create = (command: BloodCommand, directory: string): Task => {
+  const create = (
+    command: BloodCommand,
+    directory: string,
+    args: readonly string[] = [],
+  ): Task => {
     const location = locate(directory, folder);
-    const request = { command, args: [], root: location };
+    const request = { command, args, root: location };
+    const name = [command, ...args].join(' ');
     const task = createTask(
       session,
       {
         type: TASK_TYPE,
         command,
+        ...(args.length === 0 ? {} : { args }),
         ...(location === undefined ? {} : { root: location }),
       },
       folder ?? TaskScope.Workspace,
-      location === undefined ? command : `${command} (${location})`,
+      location === undefined ? name : `${name} (${location})`,
       request,
       directory,
       matchersFor(request, suffix),
@@ -337,9 +343,10 @@ const projectTasks = async (
   };
 
   return [
-    ...(['check', 'test', 'lint'] as const).map((command) =>
+    ...(['check', 'test', 'lint', 'bench'] as const).map((command) =>
       create(command, root),
     ),
+    create('lint', root, ['--fix']),
     // `blood build` needs an entry, and a workspace root has none. It works in
     // the folder of the package, which is also where it writes the program.
     ...programs.flatMap((directory) => [

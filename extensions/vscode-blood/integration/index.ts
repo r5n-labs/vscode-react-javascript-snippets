@@ -15,6 +15,7 @@ import {
   ConfigurationTarget,
   debug,
   DiagnosticSeverity,
+  DocumentHighlightKind,
   extensions,
   languages,
   Location,
@@ -33,6 +34,7 @@ import {
   type CompletionList,
   type DebugSession,
   type Diagnostic,
+  type DocumentHighlight,
   type Hover,
   type InlayHint,
   type LocationLink,
@@ -169,8 +171,22 @@ fn main() -> u8 {
 }
 `;
 
-/** Presses F5 in a small package, waits for a breakpoint and stops. */
-const debugProgram = async (): Promise<void | Skipped> => {
+type Debugged = {
+  readonly session: DebugSession;
+  /** The first functions on the stack at the next stop, with their places. */
+  readonly nextStop: (
+    depth: number,
+  ) => Promise<{ readonly reason: string; readonly frames: unknown[] }>;
+  readonly resume: () => Thenable<unknown>;
+  readonly end: () => Promise<unknown>;
+};
+
+/** Starts something in the debugger with one breakpoint and follows it. */
+const withDebugger = async (
+  breakpoint: SourceBreakpoint,
+  start: () => Thenable<unknown>,
+  follow: (debugged: Debugged) => Promise<void>,
+): Promise<void | Skipped> => {
   const found = await findDebugger();
   if (found === undefined) return { skipped: 'there is no lldb-dap here' };
   console.log(`        lldb-dap is in ${found}`);
@@ -186,19 +202,6 @@ const debugProgram = async (): Promise<void | Skipped> => {
       return { skipped: `lldb-dap does not start here (${reason})` };
     }
   }
-
-  const folder = file('steps').fsPath;
-  await mkdir(folder);
-  await writeFile(
-    join(folder, 'package.blood'),
-    'Package {\n    name: "steps"\n    version: "0.1.0"\n    entry: "steps.main"\n}\n',
-  );
-  await writeFile(join(folder, 'main.blood'), STEPS);
-  const document = await open('steps/main.blood');
-  const breakpoint = new SourceBreakpoint(
-    // The second line of `double`.
-    new Location(document.uri, new Position(4, 0)),
-  );
 
   const events: DebugMessage[] = [];
   /** What the debugger said, for the message of a failure. */
@@ -226,42 +229,143 @@ const debugProgram = async (): Promise<void | Skipped> => {
       hasEnded = true;
     }),
   ];
-  debug.addBreakpoints([breakpoint]);
-  try {
-    await commands.executeCommand('workbench.action.debug.start');
-    const stopped = await eventually('the breakpoint', () => {
-      const stop = events.find(({ event }) => event === 'stopped');
+  let stops = 0;
+  let threadId: number | undefined;
+  const nextStop: Debugged['nextStop'] = async (depth) => {
+    const stopped = await eventually(`stop ${stops + 1}`, () => {
+      const stop = events.filter(({ event }) => event === 'stopped')[stops];
       if (stop || !hasEnded) return stop;
       throw new Error('The program ended without a stop');
     });
-    assertEqual(stopped.body?.reason, 'breakpoint');
+    stops += 1;
+    threadId = stopped.body?.threadId;
     if (!session) throw new Error('No debug session has started');
     const { stackFrames }: StackTrace = await session.customRequest(
       'stackTrace',
-      { threadId: stopped.body?.threadId },
+      { threadId },
     );
-    assertEqual(
-      stackFrames
-        .slice(0, 2)
+    return {
+      reason: stopped.body?.reason ?? '',
+      frames: stackFrames
+        .filter(({ source }) => source?.path?.endsWith('.blood'))
+        .slice(0, depth)
         .map(({ name, line, source }) => [
           name,
           line,
           basename(source?.path ?? ''),
         ]),
-      [
-        ['steps.double', 5, 'main.blood'],
-        ['steps.main', 10, 'main.blood'],
-      ],
-    );
-
-    await debug.stopDebugging(session);
-    await eventually('the end of the session', () => hasEnded || undefined);
+    };
+  };
+  debug.addBreakpoints([breakpoint]);
+  try {
+    await start();
+    const started = await eventually('the debug session', () => session);
+    await follow({
+      session: started,
+      nextStop,
+      resume: () => started.customRequest('continue', { threadId }),
+      end: () =>
+        eventually('the end of the session', () => hasEnded || undefined),
+    });
   } catch (error) {
     throw new Error(`${String(error)}\n${log.join('\n')}`, { cause: error });
   } finally {
     debug.removeBreakpoints([breakpoint]);
     for (const subscription of subscriptions) subscription.dispose();
   }
+};
+
+/** Presses F5 in a small package, waits for a breakpoint and stops. */
+const debugProgram = async (): Promise<void | Skipped> => {
+  const folder = file('steps').fsPath;
+  await mkdir(folder);
+  await writeFile(
+    join(folder, 'package.blood'),
+    'Package {\n    name: "steps"\n    version: "0.1.0"\n    entry: "steps.main"\n}\n',
+  );
+  await writeFile(join(folder, 'main.blood'), STEPS);
+  const document = await open('steps/main.blood');
+  return withDebugger(
+    // The second line of `double`.
+    new SourceBreakpoint(new Location(document.uri, new Position(4, 0))),
+    () => commands.executeCommand('workbench.action.debug.start'),
+    async ({ session, nextStop, end }) => {
+      assertEqual(await nextStop(2), {
+        reason: 'breakpoint',
+        frames: [
+          ['steps.double', 5, 'main.blood'],
+          ['steps.main', 10, 'main.blood'],
+        ],
+      });
+      await debug.stopDebugging(session);
+      await end();
+    },
+  );
+};
+
+const PROBES = `namespace probes
+
+pub struct TooBig { n: u64 }
+
+pub fn double(n: u64) -> u64 fails { TooBig } {
+    if n > 9 { fail TooBig { n: n } }
+    n * 2
+}
+`;
+const PROBES_TESTS = `namespace probes.math_tests
+
+@tag("math")
+test "doubles" {
+    let twice = probes.double(4)?
+    assert twice == 9
+}
+`;
+
+/** Debugs a test from the line where it is, up to its failed assert. */
+const debugOneTest = async (): Promise<void | Skipped> => {
+  const folder = file('probes').fsPath;
+  await mkdir(folder);
+  await writeFile(
+    join(folder, 'package.blood'),
+    'Package {\n    name: "probes"\n    version: "0.1.0"\n}\n',
+  );
+  await writeFile(join(folder, 'math.blood'), PROBES);
+  await writeFile(join(folder, 'math_tests.blood'), PROBES_TESTS);
+  const tests = await open('probes/math_tests.blood');
+  await testsIn(tests.uri, 1);
+  const editor = await window.showTextDocument(tests);
+  const inTest = new Position(4, 0);
+  editor.selection = new Selection(inTest, inTest);
+
+  return withDebugger(
+    new SourceBreakpoint(
+      // The last line of `double`.
+      new Location(file('probes/math.blood'), new Position(6, 0)),
+    ),
+    () => {
+      // The command waits for the end of the test.
+      void commands.executeCommand('testing.debugAtCursor');
+      return Promise.resolve();
+    },
+    async ({ nextStop, resume, end }) => {
+      assertEqual(await nextStop(3), {
+        reason: 'breakpoint',
+        frames: [
+          ['probes.double', 7, 'math.blood'],
+          ['probes.math_tests.doubles', 5, 'math_tests.blood'],
+        ],
+      });
+      const results = await resultsAfter(async () => {
+        await resume();
+        assertEqual((await nextStop(1)).frames, [
+          ['probes.math_tests.doubles', 6, 'math_tests.blood'],
+        ]);
+        await resume();
+        await end();
+      });
+      assertEqual(results, { doubles: FAILED });
+    },
+  );
 };
 
 const definitionsAt = async (
@@ -563,6 +667,41 @@ export const run = (): Promise<void> =>
       },
     },
     {
+      name: 'finds a variable from any of its places',
+      run: async () => {
+        const names = await open('demo/names.blood');
+        const use = positionOf(names, 'extra, right');
+        const references = await commands.executeCommand<Location[]>(
+          'vscode.executeReferenceProvider',
+          names.uri,
+          use,
+        );
+        assertEqual(linesOf(references), [
+          ['names.blood', 7],
+          ['names.blood', 8],
+        ]);
+        const highlights = await commands.executeCommand<DocumentHighlight[]>(
+          'vscode.executeDocumentHighlights',
+          names.uri,
+          use,
+        );
+        assertEqual(
+          highlights.map(({ range, kind }) => [range.start.line, kind]),
+          [
+            [7, DocumentHighlightKind.Write],
+            [8, DocumentHighlightKind.Read],
+          ],
+        );
+        const definitions = await eventually('the definition', async () =>
+          nonEmpty(await definitionsAt(names, use)),
+        );
+        assertEqual(
+          definitions.map(({ line }) => line),
+          [7],
+        );
+      },
+    },
+    {
       name: 'registers its commands',
       run: async () => {
         const known = new Set(await commands.getCommands(true));
@@ -754,6 +893,10 @@ export const run = (): Promise<void> =>
     {
       name: 'stops at a breakpoint and shows the call stack',
       run: debugProgram,
+    },
+    {
+      name: 'debugs a test up to its failed assert',
+      run: debugOneTest,
     },
     {
       name: 'offers to run a program and runs it',

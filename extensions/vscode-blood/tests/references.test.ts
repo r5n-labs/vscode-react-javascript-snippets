@@ -8,6 +8,7 @@ import { scanSymbols } from '../src/projectSymbols';
 import type { BloodSession } from '../src/session';
 import { createSymbolTable, findDeclaration } from '../src/symbols';
 import { readSource } from '../src/typedHoles';
+import type { UseSearch } from '../src/useSearch';
 
 /** As much of the editor as a search for references needs. */
 class Position {
@@ -34,7 +35,14 @@ type Provider = {
     ...values: readonly unknown[]
   ) => Promise<Location[] | undefined>;
 };
+type Highlight = { readonly range: Range; readonly kind: number };
+type Highlighter = {
+  readonly provideDocumentHighlights: (
+    ...values: readonly unknown[]
+  ) => Promise<Highlight[] | undefined>;
+};
 let provider: Provider | undefined;
+let highlighter: Highlighter | undefined;
 let messages: string[] = [];
 /** Clicks the button of the first message. */
 let click: () => void = () => undefined;
@@ -49,7 +57,14 @@ void mock.module('vscode', () => ({
   Position,
   Range,
   Location,
-  Disposable: {},
+  Disposable: { from: () => ({ dispose: () => undefined }) },
+  DocumentHighlight: class {
+    constructor(
+      readonly range: Range,
+      readonly kind: number,
+    ) {}
+  },
+  DocumentHighlightKind: { Text: 0, Read: 1, Write: 2 },
   ProgressLocation: {},
   Uri: { file: (path: string) => ({ fsPath: path }) },
   workspace: {},
@@ -60,6 +75,10 @@ void mock.module('vscode', () => ({
   languages: {
     registerReferenceProvider: (_: unknown, value: Provider) => {
       provider = value;
+      return { dispose: () => undefined };
+    },
+    registerDocumentHighlightProvider: (_: unknown, value: Highlighter) => {
+      highlighter = value;
       return { dispose: () => undefined };
     },
   },
@@ -159,7 +178,7 @@ test('a list that is shown later fits the text of that time', async () => {
   registerReferences(search, lookup, () => false);
 
   const first = await provider?.provideReferences(
-    { offsetAt: () => 0, uri: {} },
+    { offsetAt: () => 0, uri: {}, getWordRangeAtPosition: () => undefined },
     new Position(0, 0),
     { includeDeclaration: false },
     TOKEN,
@@ -187,4 +206,92 @@ test('a list that is shown later fits the text of that time', async () => {
   expect(await copies()).toHaveLength(1);
   await search.dispose();
   expect(await copies()).toEqual([]);
+});
+
+test('a variable has its own places, not those of others with its name', async () => {
+  const { registerReferences } = await import('../src/references');
+  const text = `namespace app
+
+struct Line { n: u64 }
+
+fn f(n: u64, l: Line) -> u64 {
+    let twice = if n > 2 { let n = 5; n } else { n }
+    twice + n + l.n
+}
+`;
+  const source = readSource(text);
+  const context = {
+    source,
+    table: createSymbolTable(scanSymbols(source, FILE)),
+  };
+  const lines = text.split('\n');
+  const offsetAt = ({ line, character }: Position): number =>
+    lines.slice(0, line).join('\n').length + (line > 0 ? 1 : 0) + character;
+  const document = {
+    uri: {},
+    version: 1,
+    offsetAt,
+    positionAt: (offset: number) => {
+      const before = text.slice(0, offset).split('\n');
+      return new Position(before.length - 1, before.at(-1)?.length ?? 0);
+    },
+    getText: ({ start, end }: Range) =>
+      text.slice(offsetAt(start), offsetAt(end)),
+    getWordRangeAtPosition: ({ line, character }: Position) => {
+      const word = /^\w*/.exec(lines[line]?.slice(character) ?? '')?.[0] ?? '';
+      return new Range(
+        new Position(line, character),
+        new Position(line, character + word.length),
+      );
+    },
+  };
+  registerReferences(
+    { prepare: () => undefined } as unknown as UseSearch,
+    {
+      contextOf: () => Promise.resolve(context),
+      earlyContextOf: () => Promise.resolve(context),
+      find: () => Promise.resolve(undefined),
+    } as unknown as NameLookup,
+    () => false,
+  );
+  const placesAt = async (position: Position, includeDeclaration: boolean) =>
+    (
+      await provider?.provideReferences(
+        document,
+        position,
+        { includeDeclaration },
+        TOKEN,
+      )
+    )?.map(({ range: { start } }) => [start.line, start.character]);
+  const parameter = new Position(4, 5);
+  const uses = [
+    [5, 19],
+    [5, 49],
+    [6, 12],
+  ];
+
+  expect(await placesAt(parameter, true)).toEqual([[4, 5], ...uses]);
+  expect(await placesAt(parameter, false)).toEqual(uses);
+  // The field is a name of the project.
+  expect(await placesAt(new Position(6, 18), true)).toBeUndefined();
+
+  const inner = await highlighter?.provideDocumentHighlights(
+    document,
+    new Position(5, 38),
+    TOKEN,
+  );
+  expect(
+    inner?.map(({ range: { start }, kind }) => [start.character, kind]),
+  ).toEqual([
+    [31, 2],
+    [38, 1],
+  ]);
+  // VS Code then marks all equal words.
+  expect(
+    await highlighter?.provideDocumentHighlights(
+      document,
+      new Position(6, 18),
+      TOKEN,
+    ),
+  ).toBeUndefined();
 });

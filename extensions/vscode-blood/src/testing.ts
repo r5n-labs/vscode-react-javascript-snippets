@@ -25,6 +25,7 @@ import {
 } from 'vscode';
 
 import { readSettings } from './config';
+import { debugTest } from './debugTest';
 import { projectPath } from './mirror';
 import type { RunTestsByName } from './reachingTests';
 import type { BloodSession } from './session';
@@ -50,6 +51,7 @@ import {
   type TestReport,
 } from './testResults';
 import {
+  decodeToken,
   describeReplay,
   findAssertLine,
   PLAIN_RUN,
@@ -1273,6 +1275,64 @@ export const registerTesting = (
       background(resume(token, watched, profile));
     }
   }
+
+  /** The seed with which a test failed last, so that it fails again. */
+  const seedOf = (item: TestItem): string => {
+    const last = [...(failures.get(item)?.values() ?? [])].at(-1)?.replay;
+    return (last && decodeToken(last.token)?.seed) ?? '0';
+  };
+
+  const debugSelected = async (
+    request: TestRunRequest,
+    token: CancellationToken,
+  ): Promise<void> => {
+    const run = controller.createTestRun(request, 'Debug');
+    try {
+      const chosen = await prepare(run, request, lifetime.signal);
+      const selections = await select(chosen, request.exclude, PLAIN_RUN);
+      const [first, ...others] = selections.flatMap(({ project, items }) =>
+        [...items.values()].map((item) => ({ project, item })),
+      );
+      if (!first?.item.uri || token.isCancellationRequested) return;
+      if (others.length > 0) {
+        void window.showInformationMessage(
+          'Blood debugs one test at a time. Choose a single test.',
+        );
+        return;
+      }
+      const { project, item } = first;
+      run.started(item);
+      const ended = await debugTest(
+        {
+          root: project.root,
+          file: projectPath(project.root, first.item.uri.fsPath),
+          name: item.id,
+          seed: seedOf(item),
+        },
+        run,
+      );
+      if (ended._tag !== 'Exited') return run.skipped(item);
+      if (ended.code !== 0) {
+        return run.failed(
+          item,
+          new TestMessage(
+            `The test failed in the debugger (exit status ${ended.code}). The debug console has its output.`,
+          ),
+        );
+      }
+      // One seed says nothing about the others.
+      if (inputsOf.get(item)?.isSeeded) run.skipped(item);
+      else run.passed(item);
+    } finally {
+      run.end();
+    }
+  };
+  controller.createRunProfile(
+    'Debug',
+    TestRunProfileKind.Debug,
+    debugSelected,
+    true,
+  );
 
   /** Runs one test with other arguments and shows the result as usual. */
   const runAgain = async (

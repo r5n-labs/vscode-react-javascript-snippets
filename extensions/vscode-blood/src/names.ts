@@ -3,6 +3,7 @@ import {
   DocumentSymbol,
   Hover,
   languages,
+  Location,
   MarkdownString,
   Range,
   SymbolKind,
@@ -21,7 +22,7 @@ import {
   type Found,
   type NameLookup,
 } from './nameLookup';
-import { registerReferences } from './references';
+import { rangeAt, registerReferences, variableIn } from './references';
 import { registerRename } from './rename';
 import type { ServerHooks, ServerOffers } from './serverHooks';
 import type { BloodSession } from './session';
@@ -135,6 +136,16 @@ export const registerNames = (
       const answer = await askHover();
       const subject =
         answer && standardSubject(textOf(answer), document.getText(range));
+      // The server knows variables since Blood 0.0.21. The names of the
+      // standard library, which can come late, make no difference here.
+      const own = await lookup.earlyContextOf(document);
+      const variable = own && variableIn(document, own, position);
+      if (variable) {
+        return variable.declared.map(
+          (place) =>
+            new Location(document.uri, rangeAt(document, variable, place)),
+        );
+      }
       const found = await lookup.answer(document, async (context) => {
         const symbol =
           subject === undefined ? undefined : context.table.get(subject);

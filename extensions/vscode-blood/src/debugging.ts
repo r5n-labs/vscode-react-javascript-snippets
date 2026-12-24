@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import {
   access,
   constants,
+  mkdir,
   readdir,
   readFile,
   realpath,
@@ -48,13 +49,23 @@ import { MINIMUM_VERSION } from './binary';
 import { WHOLE_FOLDER } from './files';
 import { findVariable } from './localVariables';
 import { pathStart, wordAt } from './nameText';
+import { createMirror, withoutFolder, type Mirror } from './mirror';
 import { requireCompiler, type FindCompiler } from './newProject';
-import { runProcess } from './process';
+import { runProcess, type ProcessResult } from './process';
 import { findProjectRoot, parseEntry, parsePackageName } from './roots';
 import { findNamespaces, maskSkipped, scanDeclarations } from './scan';
 import type { BloodSession } from './session';
 import { isOwnSource, listBloodFiles } from './sources';
 import type { Range as TextRange } from './statements';
+import {
+  copiedTestFile,
+  decodeTest,
+  isTestFunction,
+  isTestStart,
+  missingFailures,
+  writeTestProgram,
+  type DebuggedTest,
+} from './testProgram';
 import { readSource, type Source } from './typedHoles';
 
 export const DEBUG_TYPE = 'blood';
@@ -82,6 +93,8 @@ export type Program = {
   readonly entry: string;
   /** The manifest names this entry, so blood decides what a short name means. */
   readonly isManifestEntry: boolean;
+  /** The program runs this test. It is built from a copy of the project. */
+  readonly test?: DebuggedTest;
 };
 
 type Choice =
@@ -96,6 +109,8 @@ export type LaunchRequest = {
   readonly cwd: string | undefined;
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
+  /** From the test explorer. */
+  readonly test: DebuggedTest | undefined;
 };
 
 type Adapter =
@@ -152,7 +167,11 @@ export const readLaunch = (
   if (root !== undefined && !isText(root)) return '"root" must be a string';
   if (cwd !== undefined && !isText(cwd)) return '"cwd" must be a string';
   if (entry !== undefined && !isText(entry)) return '"entry" must be a string';
-  return { entry, root, cwd, args, env: env as Record<string, string> };
+  const test = decodeTest(configuration['test']);
+  if (configuration['test'] !== undefined && !test) {
+    return 'Start a test in the test explorer or beside its line. "test" cannot be written by hand';
+  }
+  return { entry, root, cwd, args, env: env as Record<string, string>, test };
 };
 
 /**
@@ -281,6 +300,16 @@ export const lldbCommands = (program: string): string[] => [
 ];
 
 /**
+ * A failed `assert` ends a test at once, without a trap. An error that leaves
+ * the test ends it later, when nothing of the test is on the stack any more,
+ * so it is no reason to stop.
+ */
+export const LLDB_TEST_COMMANDS: readonly string[] = [
+  'breakpoint set --name _exit --condition "(int)$arg1 != 0" --breakpoint-name bloodAssert',
+  'breakpoint set --name __blood_fail_report --auto-continue true --command "breakpoint disable bloodAssert"',
+];
+
+/**
  * Asks lldb-dap for no progress messages. When a session ends while lldb still
  * loads symbols, their end never comes, and VS Code keeps them on the screen.
  */
@@ -338,6 +367,7 @@ export const correctMessage = (
   version: string,
   fileExists: (path: string) => boolean = existsSync,
   packageNameOf: (file: string) => string | undefined = readPackageName,
+  test?: string,
 ): void => {
   if (!isObject(message) || !isObject(message['body'])) return;
   const { body } = message;
@@ -369,10 +399,17 @@ export const correctMessage = (
         isText(path) ? packageNameOf(path) : undefined,
       );
     }
+    const shown: unknown = frame['name'];
+    const isStart = test !== undefined && isText(shown) && isTestStart(shown);
+    if (test !== undefined && isText(shown) && isTestFunction(shown)) {
+      frame['name'] = test;
+    }
     if (!isObject(source) || !isText(source['path'])) continue;
-    if (source['sourceReference'] || fileExists(source['path'])) continue;
+    if (!isStart && (source['sourceReference'] || fileExists(source['path']))) {
+      continue;
+    }
     // Functions of the standard library name a file in the project that does
-    // not exist. VS Code would try to open it.
+    // not exist. VS Code would try to open it. What starts a test is in no file.
     delete frame['source'];
     frame['presentationHint'] = 'subtle';
   }
@@ -486,9 +523,19 @@ const chooseProgram = async (
 
 const locateProgram = async (
   session: BloodSession,
-  { entry, root }: LaunchRequest,
+  { entry, root, test }: LaunchRequest,
   folder: string | undefined,
 ): Promise<Choice> => {
+  if (test) {
+    const directory = packageFolder(join(test.root, test.file), test.root);
+    return {
+      _tag: 'Program',
+      directory,
+      entry: test.name,
+      isManifestEntry: false,
+      test,
+    };
+  }
   if (entry === undefined && root === undefined) {
     return chooseProgram(session, folder, window.activeTextEditor?.document);
   }
@@ -594,12 +641,34 @@ export const registerDebugging = (
       'debug',
       createHash('sha256').update(directory).digest('hex').slice(0, 16),
     );
-  const programPath = ({ directory, entry }: Program): string =>
-    join(folderOf(directory), entry, `${entry}${PROGRAM_SUFFIX}`);
+  const buildFolder = ({
+    directory,
+    test,
+  }: Pick<Program, 'directory' | 'test'>): string =>
+    folderOf(test?.root ?? directory);
+  const programPath = ({ directory, entry, test }: Program): string => {
+    // The title of a test can hold any text.
+    const name = test
+      ? `test-${createHash('sha256').update(test.name).digest('hex').slice(0, 16)}`
+      : entry;
+    return join(buildFolder({ directory, test }), name, name + PROGRAM_SUFFIX);
+  };
 
-  const compile = (program: Program, cancel: AbortSignal) => {
-    const { directory, entry } = program;
-    const folder = folderOf(directory);
+  const mirrors = new Map<string, Mirror>();
+  const mirrorOf = (root: string): Mirror => {
+    const mirror =
+      mirrors.get(root) ?? createMirror(root, join(folderOf(root), 'project'));
+    mirrors.set(root, mirror);
+    return mirror;
+  };
+
+  const runBuild = (
+    program: Program,
+    entry: string,
+    cwd: string,
+    store: string,
+    signal: AbortSignal,
+  ): Promise<ProcessResult> => {
     const args = [
       'build',
       entry,
@@ -608,21 +677,80 @@ export const registerDebugging = (
       '-o',
       programPath(program),
       '--db',
-      join(folder, 'store'),
+      store,
     ];
+    output.debug(`blood ${args.join(' ')} (in ${cwd})`);
+    return runProcess(session.binary.path, args, { cwd, signal });
+  };
+
+  /**
+   * Builds a test in a copy of its project. A function has to name every error
+   * that can leave it, and blood tells the next missing one after each build.
+   */
+  const buildTest = async (
+    program: Program,
+    test: DebuggedTest,
+    signal: AbortSignal,
+  ): Promise<ProcessResult | string> => {
+    const { root, file } = test;
+    const mirror = mirrorOf(root);
+    const text = await readFile(join(root, file), 'utf8');
+    const failures: string[] = [];
+    for (;;) {
+      const written = writeTestProgram(text, test, failures);
+      if (written._tag === 'NoTestProgram') return written.reason;
+      const copied = await mirror.update(
+        // Without this, a renamed copy would stand beside its original.
+        new Map([
+          [file, ''],
+          [copiedTestFile(file), written.text],
+        ]),
+      );
+      if (!copied) return 'the project is too big to copy';
+      const result = await runBuild(
+        program,
+        written.entry,
+        join(mirror.folder, relative(root, program.directory)),
+        join(folderOf(root), 'store'),
+        signal,
+      );
+      if (result._tag !== 'Exited' || result.code === 0) return result;
+      const missing = missingFailures(result.stderr).filter(
+        (name) => !failures.includes(name),
+      );
+      if (missing.length > 0) {
+        failures.push(...missing);
+        continue;
+      }
+      if (result.stderr.includes('exactly one build entry')) {
+        return `${file} is in a batch of ${PACKAGE_MANIFEST} that no program can use`;
+      }
+      const stderr = withoutFolder(result.stderr, mirror.folder);
+      return {
+        ...result,
+        stderr: stderr.replaceAll(copiedTestFile(file), file),
+      };
+    }
+  };
+
+  const compile = (
+    program: Program,
+    cancel: AbortSignal,
+  ): Promise<ProcessResult | string> => {
+    const { directory, entry, test } = program;
+    const folder = buildFolder(program);
+    const signal = AbortSignal.any([cancel, lifetime.signal]);
     // With a store of its own, the build need not wait in the queue of the
     // session, where a long test run could hold it up.
-    return enqueue(folder, () => {
-      output.debug(`blood ${args.join(' ')} (in ${directory})`);
-      return runProcess(session.binary.path, args, {
-        cwd: directory,
-        signal: AbortSignal.any([cancel, lifetime.signal]),
-      });
-    });
+    return enqueue(folder, () =>
+      test
+        ? buildTest(program, test, signal)
+        : runBuild(program, entry, directory, join(folder, 'store'), signal),
+    );
   };
 
   const build = async (program: Program): Promise<Build> => {
-    const { directory, entry, isManifestEntry } = program;
+    const { directory, entry, isManifestEntry, test } = program;
     const result = await window.withProgress(
       {
         location: ProgressLocation.Notification,
@@ -635,6 +763,7 @@ export const registerDebugging = (
         return compile(program, abort.signal);
       },
     );
+    if (isText(result)) return { _tag: 'Failed', reason: result };
     if (result._tag === 'Cancelled') return { _tag: 'Cancelled' };
     if (result._tag !== 'Exited') {
       return {
@@ -651,7 +780,7 @@ export const registerDebugging = (
       const built = /^ok: built (\S+) ->/m.exec(result.stdout)?.[1];
       const isOther =
         built !== undefined && built !== entry.replaceAll('r#', '');
-      if (isOther && !isManifestEntry) {
+      if (isOther && !isManifestEntry && !test) {
         return {
           _tag: 'Failed',
           reason: `The package does not load a function with the full name ${entry}, and blood would start ${built} instead. Files in the "unloaded" folders of ${PACKAGE_MANIFEST} cannot be debugged`,
@@ -679,7 +808,7 @@ export const registerDebugging = (
     if (program === undefined) return Promise.resolve();
     const path = programPath(program);
     if (lent.has(path)) return Promise.resolve();
-    return enqueue(folderOf(program.directory), async () => {
+    return enqueue(buildFolder(program), async () => {
       const isUsed = [...running.values()].some(
         (other) => programPath(other) === path,
       );
@@ -705,6 +834,21 @@ export const registerDebugging = (
     });
   };
 
+  /** The debug information of a test names the files of the copy. */
+  const mapTestSources = async ({
+    root,
+    file,
+  }: DebuggedTest): Promise<(readonly [string, string])[]> => {
+    const { folder } = mirrorOf(root);
+    await mkdir(folder, { recursive: true });
+    const copy = await realpath(folder);
+    // lldb takes the first that fits.
+    return [
+      [join(copy, copiedTestFile(file)), join(root, file)],
+      [copy, root],
+    ];
+  };
+
   const resolveLaunch = async (
     workspaceFolder: WorkspaceFolder | undefined,
     configuration: DebugConfiguration,
@@ -721,7 +865,7 @@ export const registerDebugging = (
     const choice = await locateProgram(session, request, base);
     if (choice._tag === 'Cancelled') return undefined;
     if (choice._tag === 'Refused') return refuse(choice.reason);
-    if (!isFunctionName(choice.entry)) {
+    if (!choice.test && !isFunctionName(choice.entry)) {
       return refuse(
         `The entry "${choice.entry}" is not the full name of a function, such as app.main`,
       );
@@ -733,23 +877,30 @@ export const registerDebugging = (
       return undefined;
     }
 
-    const { directory, entry, isManifestEntry } = choice;
+    const { directory, entry, isManifestEntry, test } = choice;
     const program = programPath(choice);
-    const sources = await mapSources(directory);
-    const lldb = configuration['noDebug'] === true ? [] : lldbCommands(program);
+    const sources = test
+      ? await mapTestSources(test)
+      : await mapSources(directory);
+    const lldb =
+      configuration['noDebug'] === true
+        ? []
+        : [...lldbCommands(program), ...(test ? LLDB_TEST_COMMANDS : [])];
     const lldbInit = lldbInitCommands(process.platform);
     const ownInit: unknown = configuration['initCommands'];
     // Those of the user come later, so they can turn the lookup on again.
     const userInit = Array.isArray(ownInit) ? ownInit.filter(isText) : [];
     const launch = {
       ...configuration,
-      entry,
+      // The title of a test is in `test`, where it is no variable.
+      entry: test ? undefined : entry,
       isManifestEntry,
       root: directory,
       program,
       args: request.args,
-      // As with `blood run`, which the tasks start in the package.
-      cwd: resolve(base ?? directory, request.cwd ?? directory),
+      // As with `blood run`, which the tasks start in the package, and with
+      // `blood test`, which runs in the project.
+      cwd: resolve(base ?? directory, request.cwd ?? test?.root ?? directory),
     };
     if (adapter._tag === 'LldbDap') {
       return {
@@ -812,12 +963,16 @@ export const registerDebugging = (
   /** Runs at each start, also after Restart, which does not resolve again. */
   const createAdapter = async (
     id: string,
-    { root, entry, isManifestEntry }: DebugConfiguration,
+    configuration: DebugConfiguration,
   ): Promise<DebugAdapterExecutable> => {
+    const { root, entry: main, isManifestEntry } = configuration;
+    const test = decodeTest(configuration['test']);
+    const entry: string = test?.name ?? main;
     const program: Program = {
       directory: root,
       entry,
       isManifestEntry: isManifestEntry === true,
+      ...(test ? { test } : {}),
     };
     running.set(id, program);
     const built = await build(program);
@@ -858,7 +1013,13 @@ export const registerDebugging = (
                 withoutVariables.add(id);
                 void explainVariables();
               }
-              correctMessage(message, session.binary.version);
+              correctMessage(
+                message,
+                session.binary.version,
+                existsSync,
+                readPackageName,
+                decodeTest(configuration['test'])?.name,
+              );
             },
           }
         : undefined,

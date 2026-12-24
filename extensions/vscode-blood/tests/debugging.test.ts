@@ -1,12 +1,20 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
 import type { DebugConfiguration, Memento, Uri } from 'vscode';
 
 import type { BloodSession } from '../src/session';
+import { encodeTest } from '../src/testProgram';
 import { readSource } from '../src/typedHoles';
 
 type DebugSession = {
@@ -337,6 +345,15 @@ case "$2" in
       *) echo 'error: expected exactly one build entry: main' >&2; exit 1 ;;
     esac ;;
   app.slow) exec sleep 60 ;;
+  app.cart_tests.blood_tools_start)
+    # blood names one missing error after each build.
+    for error in app.TooFew app.TooMany; do
+      grep -q "$error" cart_tests_debugged.blood || {
+        printf '[check] rejected unhandled_failure: \`%s\` is not handled here' "$error" >&2
+        exit 1
+      }
+    done
+    cp cart_tests_debugged.blood "$6"; echo "ok: built $2 -> $6" ;;
   *) printf '[load] rejected unbound_name: x (main.blood)\\n --> main.blood\\n' >&2
     exit 1 ;;
 esac
@@ -436,6 +453,57 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
       ...lldbInitCommands(process.platform).map((command) => `?${command}`),
       wanted,
     ]);
+  });
+
+  test('a test is built in a copy, and the debugger shows the real file', async () => {
+    const root = join(folder, 'app');
+    const text = 'namespace app.cart_tests\n\ntest "adds ${x}" { f()? }\n';
+    await writeFile(join(root, 'cart_tests.blood'), text);
+    const configuration = await editor.resolve?.(undefined, {
+      type: 'blood',
+      name: 'x',
+      request: 'launch',
+      test: encodeTest({
+        root,
+        file: 'cart_tests.blood',
+        name: 'app.cart_tests.adds ${x}',
+        seed: '0',
+      }),
+    });
+    if (!configuration) throw new Error(editor.errors.at(-1));
+    await start('test', configuration);
+
+    const built = await readFile(String(configuration['program']), 'utf8');
+    expect(built).toContain('fails { app.TooFew, app.TooMany }');
+    expect(await readFile(join(root, 'cart_tests.blood'), 'utf8')).toBe(text);
+    expect(JSON.stringify(configuration)).not.toContain('${');
+    expect(configuration).toMatchObject({ cwd: root });
+    expect(configuration['sourceMap']).toEqual([
+      [
+        expect.stringMatching(/\/project\/cart_tests_debugged\.blood$/),
+        join(root, 'cart_tests.blood'),
+      ],
+      [expect.stringMatching(/\/project$/), root],
+    ]);
+
+    const message = {
+      command: 'stackTrace',
+      body: {
+        stackFrames: ['blood_tools_test', 'blood_tools_start'].map((name) => ({
+          name: `app.cart_tests.${name}`,
+          source: { path: join(root, 'cart_tests.blood') },
+        })),
+      },
+    };
+    correctMessage(message, '0.0.22', undefined, undefined, 'app.adds');
+    expect(message.body.stackFrames as unknown[]).toEqual([
+      { name: 'app.adds', source: { path: join(root, 'cart_tests.blood') } },
+      {
+        name: 'app.cart_tests.blood_tools_start',
+        presentationHint: 'subtle',
+      },
+    ]);
+    await rm(join(root, 'cart_tests.blood'));
   });
 
   test('a session that starts again builds the program again', async () => {
