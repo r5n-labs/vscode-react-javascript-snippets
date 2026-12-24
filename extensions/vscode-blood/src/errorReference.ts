@@ -17,7 +17,6 @@ import { runProcess } from './process';
 
 /** Pages that the extension builds from what the compiler ships. */
 const SCHEME = 'blood-docs';
-const EXPLAIN_COMMAND = 'bloodTools.explainError';
 const REFERENCE = join('skill', 'references', 'errors.md');
 const TABLE_HEADER = '| Code | Raised when | Fix |';
 const TIMEOUT_MS = 30_000;
@@ -72,7 +71,14 @@ export const loadErrorReference = async ({
 export const codeOf = ({ code }: Pick<Diagnostic, 'code'>): string =>
   String(typeof code === 'object' ? code.value : (code ?? ''));
 
-/** Turns the codes that the reference explains into links to their page. */
+/** VS Code can ask for a page again later, so its address says all of it. */
+const pageUri = (kind: 'errors' | 'guide', name: string, type = 'md'): Uri =>
+  Uri.from({ scheme: SCHEME, path: `/${kind}/${name}.${type}` });
+
+/**
+ * Turns the codes that the reference explains into links to their page. The
+ * hover and the view of the next problem ignore a link to a command.
+ */
 export const linkCodes = (
   reference: ErrorReference,
   diagnostics: Diagnostic[],
@@ -80,11 +86,7 @@ export const linkCodes = (
   for (const diagnostic of diagnostics) {
     const code = codeOf(diagnostic);
     if (!reference.has(code)) continue;
-    const query = encodeURIComponent(JSON.stringify([code]));
-    diagnostic.code = {
-      value: code,
-      target: Uri.parse(`command:${EXPLAIN_COMMAND}?${query}`),
-    };
+    diagnostic.code = { value: code, target: pageUri('errors', code) };
   }
   return diagnostics;
 };
@@ -150,10 +152,6 @@ const readGuide = async (
     : undefined;
 };
 
-/** VS Code can ask for a page again later, so its address says all of it. */
-const pageUri = (kind: 'errors' | 'guide', name: string, type = 'md'): Uri =>
-  Uri.from({ scheme: SCHEME, path: `/${kind}/${name}.${type}` });
-
 const readPage = async (
   binary: BloodBinary,
   { path }: Uri,
@@ -165,10 +163,7 @@ const readPage = async (
   return explanation && explanationPage(name, explanation);
 };
 
-const explainError = async (
-  findCompiler: FindCompiler,
-  requested: unknown,
-): Promise<void> => {
+const explainError = async (findCompiler: FindCompiler): Promise<void> => {
   const binary = await requireCompiler(findCompiler);
   if (!binary) return;
   const reference = await loadErrorReference(binary);
@@ -178,23 +173,18 @@ const explainError = async (
     );
     return;
   }
-  const code =
-    typeof requested === 'string'
-      ? requested
-      : (
-          await window.showQuickPick(
-            Array.from(reference, ([label, { raisedWhen }]) => ({
-              label,
-              detail: raisedWhen,
-            })),
-            { placeHolder: 'Error code', matchOnDetail: true },
-          )
-        )?.label;
-  if (code === undefined || !reference.has(code)) return;
+  const picked = await window.showQuickPick(
+    Array.from(reference, ([label, { raisedWhen }]) => ({
+      label,
+      detail: raisedWhen,
+    })),
+    { placeHolder: 'Error code', matchOnDetail: true },
+  );
+  if (!picked) return;
   // The code with the error stays visible beside the page.
   await commands.executeCommand(
     'markdown.showPreviewToSide',
-    pageUri('errors', code),
+    pageUri('errors', picked.label),
   );
 };
 
@@ -240,8 +230,8 @@ export const registerDocs = (findCompiler: FindCompiler): Disposable =>
           : undefined;
       },
     }),
-    commands.registerCommand(EXPLAIN_COMMAND, (code: unknown) =>
-      explainError(findCompiler, code),
+    commands.registerCommand('bloodTools.explainError', () =>
+      explainError(findCompiler),
     ),
     commands.registerCommand('bloodTools.openGuide', () =>
       openGuide(findCompiler),

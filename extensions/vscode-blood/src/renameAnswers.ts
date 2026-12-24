@@ -35,15 +35,35 @@ const jsonOf = (text: string): Readonly<Record<string, unknown>> => {
 
 const firstLine = (text: string): string => text.trim().split('\n')[0] ?? '';
 
-/** Reads the answer of `blood check --json`. */
-export const parseCheck = (stdout: string, stderr: string): Checked => {
+/**
+ * The error that explains the others. A file with a syntax error is not loaded,
+ * so all of its names are unbound in other files, and blood 0.0.21 can list
+ * those errors first.
+ */
+const mainError = (
+  texts: readonly string[],
+  changed: ReadonlySet<string>,
+): string | undefined => {
+  const errors = texts.map((text) => ({ text, ...parseCompileError(text) }));
+  const main =
+    errors.find(({ code }) => code === 'syntax_error') ??
+    errors.find(({ file }) => file !== undefined && changed.has(file));
+  return main?.text ?? texts[0];
+};
+
+/** Reads the answer of `blood check --json` about a copy with changed files. */
+export const parseCheck = (
+  stdout: string,
+  stderr: string,
+  changed: ReadonlySet<string> = new Set(),
+): Checked => {
   const { ok, diagnostics } = jsonOf(stdout);
   if (ok === true) return { _tag: 'Passed' };
   const texts = Array.isArray(diagnostics)
     ? diagnostics.filter((item) => typeof item === 'string')
     : [];
-  const [first] = texts;
-  if (first === undefined) {
+  const main = mainError(texts, changed);
+  if (main === undefined) {
     return {
       _tag: 'Failed',
       message: firstLine(stderr) || 'Blood did not check the project.',
@@ -51,7 +71,7 @@ export const parseCheck = (stdout: string, stderr: string): Checked => {
   }
   return {
     _tag: 'Refused',
-    message: firstLine(first)
+    message: firstLine(main)
       .replace(/^(?:\[\w+\] )?(?:(?:rejected|unsupported) )?/, '')
       .replace(/ \([^()]*\) at (.+?)(?: \(expr \d+\))?$/, ' at $1'),
     errors: texts.flatMap((text) => parseCompileError(text) ?? []),

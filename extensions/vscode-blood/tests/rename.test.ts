@@ -50,8 +50,18 @@ class FakeRange {
 const editor = {
   provider: undefined as unknown,
   texts: new Map<string, string>(),
+  /** The titles of all notifications. Each one is cancelled at once. */
+  notifications: [] as string[],
 };
 void mock.module('vscode', () => ({
+  CancellationTokenSource: class {
+    token = { isCancellationRequested: false };
+    cancel(): void {
+      this.token.isCancellationRequested = true;
+    }
+    dispose(): void {}
+  },
+  ProgressLocation: { Notification: 15 },
   languages: {
     registerRenameProvider: (_: unknown, provider: unknown) => {
       editor.provider = provider;
@@ -60,7 +70,19 @@ void mock.module('vscode', () => ({
   },
   Range: FakeRange,
   Uri: { file: (fsPath: string) => ({ fsPath, scheme: 'file' }) },
-  window: { showInformationMessage: () => undefined },
+  window: {
+    showInformationMessage: () => undefined,
+    withProgress: (
+      { title }: { title: string },
+      task: (progress: unknown, token: unknown) => unknown,
+    ) => {
+      editor.notifications.push(title);
+      return task(
+        {},
+        { onCancellationRequested: (stop: () => void) => stop() },
+      );
+    },
+  },
   workspace: {
     openTextDocument: ({ fsPath }: { fsPath: string }) =>
       Promise.resolve({ getText: () => editor.texts.get(fsPath) ?? '' }),
@@ -600,6 +622,29 @@ test('does not compare a project of which it knows only a part', () => {
   expect(parseDefinitions(JSON.stringify(partly))).toEqual([row]);
 });
 
+test('names the error that the other errors follow from', () => {
+  // The order of blood 0.0.21. `kit` is not loaded because of its error.
+  const [unbound, duplicate, other] = [
+    '[load] rejected unbound_name: kit.Point (src/app.blood) at src/app.blood:3:11',
+    '[load] rejected syntax_error: duplicate parameter `count` (src/kit.blood) at src/kit.blood:3:26',
+    '[load] rejected unbound_name: count (src/kit.blood) at src/kit.blood:4:2',
+  ];
+  const messageOf = (...diagnostics: string[]): string | undefined => {
+    const checked = parseCheck(
+      JSON.stringify({ ok: false, diagnostics }),
+      '',
+      new Set(['src/kit.blood']),
+    );
+    return 'message' in checked ? checked.message : undefined;
+  };
+
+  expect(messageOf(unbound, other, duplicate)).toBe(
+    'syntax_error: duplicate parameter `count` at src/kit.blood:3:26',
+  );
+  expect(messageOf(unbound, other)).toStartWith('unbound_name: count');
+  expect(messageOf(unbound)).toStartWith('unbound_name: kit.Point');
+});
+
 test('says why blood could not check at all', () => {
   expect(parseCheck('', 'error: no such toolchain\nmore')).toEqual({
     _tag: 'Failed',
@@ -633,7 +678,7 @@ const placesOf = (code: string, name: string) =>
   );
 
 /** The provider in a project of one file, with a compiler that accepts it. */
-const registerIn = async (text: string, document: string) => {
+const registerIn = async (text: string, document: string, checkMs = 5) => {
   const parent = await mkdtemp(join(tmpdir(), 'blood-rename-'));
   const root = join(parent, 'project');
   const storage = join(parent, 'storage');
@@ -657,7 +702,7 @@ const registerIn = async (text: string, document: string) => {
         if (command === 'check') {
           const read = () => readFile(join(folder, 'main.blood'), 'utf8');
           const before = await read();
-          await sleep(5);
+          await sleep(checkMs);
           checked.push([before, await read()]);
           return { _tag: 'Exited', stdout: '{"ok":true}', stderr: '' };
         }
@@ -767,32 +812,39 @@ test('refuses when a document is not what Blood has checked', async () => {
   await project.dispose();
 });
 
-test('checks one rename after another in a project', async () => {
+test('starts after a rename that was cancelled has ended', async () => {
   const project = await registerIn(TWO, TWO);
   const edits = await Promise.all([
-    project.rename('price', 'cost'),
     project.rename('price', 'loop', true),
     project.rename('count', 'amount'),
   ]);
   expect(edits.map((edit) => edit?.replacements.length)).toEqual([
-    2,
     undefined,
     1,
   ]);
-  // Three checks for each of the two that nobody cancelled, never mixed.
-  expect(project.checked.map(([, after]) => after)).toEqual(
-    project.checked.map(([before]) => before),
+  await project.dispose();
+});
+
+test('refuses a second rename at once while one still runs', async () => {
+  const project = await registerIn(TWO, TWO);
+  const first = project.rename('price', 'cost');
+  await expect(project.rename('count', 'amount')).rejects.toThrow(
+    'not finished yet',
   );
-  expect(
-    project.checked.map(([before]) => /fn (?:price|count)\(/.exec(before)?.[0]),
-  ).toEqual([
-    'fn price(',
-    'fn count(',
-    'fn count(',
-    'fn price(',
-    'fn price(',
-    'fn price(',
-  ]);
+  expect((await first)?.replacements).toHaveLength(2);
+  // Three checks of the first one, and none of the other.
+  expect(project.checked).toHaveLength(3);
+  expect((await project.rename('count', 'amount'))?.replacements).toHaveLength(
+    1,
+  );
+  await project.dispose();
+});
+
+test('a rename that takes long can be stopped', async () => {
+  const project = await registerIn(TWO, TWO, 600);
+  await expect(project.rename('price', 'cost')).rejects.toThrow('was stopped');
+  expect(editor.notifications).toEqual(['Renaming to cost']);
+  expect(project.checked.length).toBeLessThan(3);
   await project.dispose();
 });
 

@@ -7,7 +7,9 @@
 import { basename, join } from 'node:path';
 
 import {
+  CancellationTokenSource,
   languages,
+  ProgressLocation,
   Range,
   Uri,
   window,
@@ -739,8 +741,13 @@ const createCompiler = (
         return { _tag: 'Failed', message: 'The project is too big to copy.' };
       }
       const result = await run(['check', '--all-errors']);
+      const changed = new Set(
+        [...texts.keys()].filter(
+          (file) => texts.get(file) !== sources.get(file)?.text,
+        ),
+      );
       return result._tag === 'Exited'
-        ? parseCheck(result.stdout, result.stderr)
+        ? parseCheck(result.stdout, result.stderr, changed)
         : result;
     },
     meaning: async (symbol) => {
@@ -789,7 +796,33 @@ type Asked = {
 const UNKNOWN =
   'Only functions, types, fields, variables and other names of the project can be renamed, and it must be clear which one this is.';
 
+const BUSY =
+  'Another rename in this project is not finished yet. Rename again when it is.';
+/** Quick renames, such as those of variables, show no notification. */
+const QUIET_MS = 1000;
+
 const WORD = /[A-Za-z_]\w*/;
+
+/** VS Code itself has no way to stop a rename: Escape does nothing then. */
+const offerCancel = (
+  title: string,
+  work: Promise<unknown>,
+  stop: () => void,
+): void => {
+  const done = work.then(
+    () => clearTimeout(timer),
+    () => clearTimeout(timer),
+  );
+  const timer = setTimeout(() => {
+    void window.withProgress(
+      { location: ProgressLocation.Notification, title, cancellable: true },
+      (_progress, token) => {
+        token.onCancellationRequested(stop);
+        return done;
+      },
+    );
+  }, QUIET_MS);
+};
 
 export const registerRename = ({
   session,
@@ -809,6 +842,10 @@ export const registerRename = ({
     return mirror;
   };
 
+  /** The last rename of each project; an aborted one is over soon. */
+  const running = new Map<string, AbortSignal>();
+  const isBusy = (root: string): boolean =>
+    running.get(root)?.aborted === false;
   const turns = new Map<string, Promise<unknown>>();
   /** Runs one rename after another: they share the copy of the project. */
   const inTurn = <Answer>(
@@ -918,6 +955,43 @@ export const registerRename = ({
     });
   };
 
+  const renameAt = async (
+    document: TextDocument,
+    position: Position,
+    newName: string,
+    token: CancellationToken,
+    signal: AbortSignal,
+  ): Promise<WorkspaceEdit | undefined> => {
+    const asked = await askedAt(document, position, token);
+    if (signal.aborted) return undefined;
+    if (!asked) throw new Error(UNKNOWN);
+    const { root, sources } = asked;
+    // The edits of the other one would make this question out of date.
+    if (isBusy(root)) throw new Error(BUSY);
+    running.set(root, signal);
+    const result = await inTurn(root, () =>
+      renameAsked(asked, newName, token, signal),
+    ).finally(() => {
+      if (running.get(root) === signal) running.delete(root);
+    });
+    if (result._tag === 'Cancelled' || signal.aborted) return undefined;
+    if (result._tag === 'Refused') throw new Error(result.reason);
+
+    const current = await readSources(root);
+    const isStale =
+      current?.size !== sources.size ||
+      [...sources].some(([file, { text }]) => current.get(file)?.text !== text);
+    const edit = isStale
+      ? undefined
+      : await workspaceEdit(root, result.edits, sources);
+    if (signal.aborted) return undefined;
+    if (!edit) {
+      throw new Error('The project changed meanwhile. Rename it again.');
+    }
+    reportUnproven(asked, result);
+    return edit;
+  };
+
   const provider = languages.registerRenameProvider(
     { language: 'blood', scheme: 'file' },
     {
@@ -927,6 +1001,7 @@ export const registerRename = ({
         const asked = range && (await askedAt(document, position, token));
         if (token.isCancellationRequested) return undefined;
         if (!asked) throw new Error(UNKNOWN);
+        if (isBusy(asked.root)) throw new Error(BUSY);
         const reason =
           asked._tag === 'Variable'
             ? undefined
@@ -936,38 +1011,34 @@ export const registerRename = ({
       },
       provideRenameEdits: async (document, position, newName, token) => {
         if (isOffered(document)) return undefined;
-        const asked = await askedAt(document, position, token);
-        if (token.isCancellationRequested) return undefined;
-        if (!asked) throw new Error(UNKNOWN);
-        const { root, sources } = asked;
+        const source = new CancellationTokenSource();
         const controller = new AbortController();
-        const listener = token.onCancellationRequested(() =>
-          controller.abort(),
-        );
+        const stop = (): void => {
+          controller.abort();
+          source.cancel();
+        };
+        const listener = token.onCancellationRequested(stop);
         const signal = AbortSignal.any([controller.signal, lifetime.signal]);
+        const work = renameAt(
+          document,
+          position,
+          newName,
+          source.token,
+          signal,
+        );
+        let isStopped = false;
+        offerCancel(`Renaming to ${newName}`, work, () => {
+          isStopped = true;
+          stop();
+        });
         try {
-          const result = await inTurn(root, () =>
-            renameAsked(asked, newName, token, signal),
-          );
-          if (result._tag === 'Cancelled' || signal.aborted) return undefined;
-          if (result._tag === 'Refused') throw new Error(result.reason);
-
-          const current = await readSources(root);
-          const isStale =
-            current?.size !== sources.size ||
-            [...sources].some(
-              ([file, { text }]) => current.get(file)?.text !== text,
-            );
-          const edit = isStale
-            ? undefined
-            : await workspaceEdit(root, result.edits, sources);
-          if (!edit) {
-            throw new Error('The project changed meanwhile. Rename it again.');
-          }
-          reportUnproven(asked, result);
+          const edit = await work;
+          // Without a reason VS Code would say "No result."
+          if (isStopped) throw new Error('The rename was stopped.');
           return edit;
         } finally {
           listener.dispose();
+          source.dispose();
         }
       },
     },

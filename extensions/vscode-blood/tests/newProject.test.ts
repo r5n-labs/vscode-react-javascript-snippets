@@ -41,7 +41,9 @@ await mock.module('vscode', () => ({
   Disposable: { from: () => undefined },
   Uri: {
     file: fileUri,
-    parse: (text: string) => ({ toString: () => text }),
+    from: ({ scheme, path }: { scheme: string; path: string }) => ({
+      toString: () => `${scheme}:${path}`,
+    }),
   },
   commands: {
     registerCommand: (_id: string, run: typeof command) => {
@@ -306,13 +308,14 @@ test('finds the reference in the archives for all systems', async () => {
 });
 
 test('links explained codes and still tells the code', () => {
+  // The hover does not open a link to a command.
   type Diagnostics = Parameters<typeof linkCodes>[1];
   const [known, unknown] = linkCodes(parseErrorReference(TABLE), [
     { code: 'dot_call' },
     { code: 'new_code' },
   ] as Diagnostics);
   expect(String(Object(known?.code).target)).toBe(
-    'command:bloodTools.explainError?%5B%22dot_call%22%5D',
+    'blood-docs:/errors/dot_call.md',
   );
   expect(known && codeOf(known)).toBe('dot_call');
   expect(unknown?.code).toBe('new_code');
