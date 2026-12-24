@@ -1,4 +1,4 @@
-import { join, sep } from 'node:path';
+import { join } from 'node:path';
 
 import {
   Uri,
@@ -52,7 +52,7 @@ export type Search = {
 };
 
 /** Packages that blood has fetched cannot be changed. */
-const isOwn = (file: string): boolean => !file.startsWith(`.blood${sep}`);
+const isOwn = (file: string): boolean => !file.startsWith('.blood/');
 
 /** The text of a file with a name. Other files have no place in the list. */
 const textWith = (

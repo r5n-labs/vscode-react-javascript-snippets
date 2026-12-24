@@ -8,8 +8,9 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
 
+import { projectPath } from '../src/mirror';
 import {
   createSourceFolders,
   isOwnSource,
@@ -19,12 +20,13 @@ import {
 } from '../src/sources';
 
 let base = '';
+const at = (path: string): string => join('/work/app', path);
 
 const list = async (
   filter: Parameters<typeof listBloodFiles>[1],
 ): Promise<string[]> =>
   (await listBloodFiles(base, filter))
-    .map((file) => relative(base, file))
+    .map((file) => projectPath(base, file))
     .toSorted();
 
 beforeAll(async () => {
@@ -83,13 +85,13 @@ test('a file or a missing folder has no sources', async () => {
 
 test('tells a deleted folder with sources from a deleted file', () => {
   const folders = createSourceFolders();
-  folders.add(['/work/app/main.blood', '/work/app/geo.v2/shape/area.blood']);
+  folders.add([at('main.blood'), at('geo.v2/shape/area.blood')]);
 
-  expect(folders.remove('/work/app/notes.txt')).toBe(false);
-  expect(folders.remove('/work/app/geo.v2')).toBe(true);
+  expect(folders.remove(at('notes.txt'))).toBe(false);
+  expect(folders.remove(at('geo.v2'))).toBe(true);
   // Its folders went with it, but the project is still there.
-  expect(folders.remove('/work/app/geo.v2/shape')).toBe(false);
-  folders.add(['/work/app/geo.v2/area.blood']);
-  expect(folders.remove('/work/app/geo.v2')).toBe(true);
-  expect(folders.remove('/work/app')).toBe(true);
+  expect(folders.remove(at('geo.v2/shape'))).toBe(false);
+  folders.add([at('geo.v2/area.blood')]);
+  expect(folders.remove(at('geo.v2'))).toBe(true);
+  expect(folders.remove(at(''))).toBe(true);
 });

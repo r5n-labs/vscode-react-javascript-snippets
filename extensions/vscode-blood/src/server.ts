@@ -9,6 +9,7 @@ import {
   Diagnostic,
   DiagnosticSeverity,
   Disposable,
+  env,
   EventEmitter,
   FoldingRange,
   FoldingRangeKind,
@@ -44,6 +45,7 @@ import {
   type PublishDiagnosticsParams,
 } from 'vscode-languageclient/node';
 
+import { installGuide } from './binary';
 import { createChangeQueue, type ChangeQueue } from './changeQueue';
 import { CONFIGURATION_SECTION } from './config';
 import { hasEditor } from './editors';
@@ -654,6 +656,16 @@ export const registerServers = (
   const offerToolchain = async (version: string): Promise<void> => {
     if (offered.has(version)) return;
     offered.add(version);
+    if (process.platform === 'win32') {
+      // blood refuses `toolchain install` there.
+      const show = 'Installation Guide';
+      const action = await window.showWarningMessage(
+        `This project needs Blood ${version}, which is not installed. Language features stay off until it is. On Windows, Blood cannot install another version by itself.`,
+        show,
+      );
+      if (action) await env.openExternal(Uri.parse(installGuide()));
+      return;
+    }
     const install = `Install Blood ${version}`;
     const choice = await window.showWarningMessage(
       `This project needs Blood ${version}, which is not installed. Language features stay off until it is. Installing it downloads over 100 MB.`,

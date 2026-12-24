@@ -6,7 +6,7 @@
  */
 
 import { readFile } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { join, sep } from 'node:path';
 
 import {
   CodeAction,
@@ -26,7 +26,13 @@ import {
 
 import { callEnd } from './calls';
 import { codeOf } from './errorReference';
-import { createMirror, type Mirror, type MirroredFile } from './mirror';
+import {
+  createMirror,
+  projectPath,
+  withoutFolder,
+  type Mirror,
+  type MirroredFile,
+} from './mirror';
 import type { ProcessResult } from './process';
 import { ERROR_SOURCE } from './serverDiagnostics';
 import type { BloodSession } from './session';
@@ -726,7 +732,7 @@ const unsavedTexts = (root: string): Map<string, string> =>
           uri.fsPath.startsWith(`${root}${sep}`),
       )
       .map((document) => [
-        relative(root, document.uri.fsPath),
+        projectPath(root, document.uri.fsPath),
         document.getText(),
       ]),
   );
@@ -822,7 +828,7 @@ const passOnInCopy = async (
       const report =
         answer._tag === 'Exited'
           ? // The user does not know the copy.
-            parseReport(answer.stdout.replaceAll(`${mirror.folder}${sep}`, ''))
+            parseReport(withoutFolder(answer.stdout, mirror.folder))
           : undefined;
       return report ?? { _tag: 'Failed', reason: describeFailure(answer) };
     },

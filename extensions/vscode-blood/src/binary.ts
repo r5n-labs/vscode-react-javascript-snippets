@@ -1,10 +1,9 @@
 import { access, constants, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { posix, win32 } from 'node:path';
 
 import { runProcess } from './process';
 
-const EXECUTABLE = process.platform === 'win32' ? 'blood.exe' : 'blood';
 const VERSION_TIMEOUT_MS = 10_000;
 
 /** The oldest Blood that every feature works with. */
@@ -53,30 +52,90 @@ const isExecutable = async (path: string): Promise<boolean> => {
   }
 };
 
-/** Release archives exist for these platforms only (Blood 0.0.20). */
-export const isSupportedPlatform = (
-  platform: string = process.platform,
-  arch: string = process.arch,
-): boolean =>
-  (platform === 'darwin' && arch === 'arm64') ||
-  (platform === 'linux' && (arch === 'arm64' || arch === 'x64'));
+export type PlatformSupport = 'Supported' | 'Experimental' | 'None';
 
 /**
- * The installer prints the PATH line but does not apply it, so `~/.blood/bin`
- * is searched as well.
+ * The platforms with a release archive (Blood 0.0.21). The one for Windows is
+ * experimental, in Blood and here.
+ */
+export const platformSupport = (
+  platform: string = process.platform,
+  arch: string = process.arch,
+): PlatformSupport => {
+  switch (`${platform}-${arch}`) {
+    case 'darwin-arm64':
+    case 'linux-arm64':
+    case 'linux-x64':
+      return 'Supported';
+    case 'win32-x64':
+      return 'Experimental';
+    default:
+      return 'None';
+  }
+};
+
+/** The page of Blood that explains the installation. */
+export const installGuide = (platform: string = process.platform): string =>
+  platform === 'win32'
+    ? 'https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#install-it'
+    : 'https://github.com/anomalyco/blood#get-started';
+
+/** Where the search for `blood` begins. */
+export type SearchPlaces = {
+  readonly platform: string;
+  /** The variable PATH. */
+  readonly path: string;
+  readonly home: string;
+  /** The variable LOCALAPPDATA of Windows. */
+  readonly localAppData: string;
+};
+
+const searchPlaces = (): SearchPlaces => ({
+  platform: process.platform,
+  path: process.env['PATH'] ?? '',
+  home: homedir(),
+  localAppData: process.env['LOCALAPPDATA'] ?? '',
+});
+
+/**
+ * The folders of the installers are searched as well: the one for macOS and
+ * Linux prints the PATH line but does not apply it, and the one for Windows
+ * changes PATH only for programs that start later.
  */
 export const binaryCandidates = (
   configuredPath: string,
-  environmentPath: string = process.env['PATH'] ?? '',
-  home: string = homedir(),
+  { platform, path, home, localAppData }: SearchPlaces = searchPlaces(),
 ): string[] => {
   if (configuredPath !== '') return [configuredPath];
+  const isWindows = platform === 'win32';
+  const { delimiter, isAbsolute, join } = isWindows ? win32 : posix;
   const directories = [
-    // A relative PATH entry would resolve inside the opened project.
-    ...environmentPath.split(delimiter).filter((entry) => isAbsolute(entry)),
-    join(home, '.blood', 'bin'),
-  ];
-  return [...new Set(directories)].map((entry) => join(entry, EXECUTABLE));
+    ...path
+      .split(delimiter)
+      // Windows allows quotes around a folder.
+      .map((entry) => (isWindows ? entry.replaceAll('"', '') : entry)),
+    ...(isWindows
+      ? [join(localAppData, 'Programs', 'Blood', 'bin')]
+      : [join(home, '.blood', 'bin')]),
+    // A relative entry would resolve inside the opened project.
+  ].filter((entry) => isAbsolute(entry));
+  const name = isWindows ? 'blood.exe' : 'blood';
+  return [...new Set(directories)].map((entry) => join(entry, name));
+};
+
+/** Why a path from the settings cannot work, whatever is there. */
+export const refusePath = (
+  configuredPath: string,
+  platform: string = process.platform,
+): string | undefined => {
+  const isWindows = platform === 'win32';
+  if (!(isWindows ? win32 : posix).isAbsolute(configuredPath)) {
+    return 'bloodTools.path must be an absolute path';
+  }
+  // Without a shell, Windows starts no scripts such as `blood.cmd`.
+  return isWindows && !/\.exe$/i.test(configuredPath)
+    ? 'on Windows, bloodTools.path must name a program such as blood.exe'
+    : undefined;
 };
 
 export const parseVersion = (output: string): string | undefined =>
@@ -123,12 +182,9 @@ const inspectBinary = async (
 export const findBinary = async (
   configuredPath: string,
 ): Promise<BinaryLookup> => {
-  if (configuredPath !== '' && !isAbsolute(configuredPath)) {
-    return {
-      _tag: 'Unusable',
-      path: configuredPath,
-      reason: 'bloodTools.path must be an absolute path',
-    };
+  const reason = configuredPath === '' ? undefined : refusePath(configuredPath);
+  if (reason !== undefined) {
+    return { _tag: 'Unusable', path: configuredPath, reason };
   }
   const candidates = binaryCandidates(configuredPath);
   const rejected: RejectedBinary[] = [];

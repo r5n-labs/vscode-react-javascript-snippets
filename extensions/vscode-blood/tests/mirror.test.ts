@@ -10,9 +10,14 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, win32 } from 'node:path';
 
-import { createMirror, removeOldCopies } from '../src/mirror';
+import {
+  createMirror,
+  projectPath,
+  removeOldCopies,
+  withoutFolder,
+} from '../src/mirror';
 
 let base = '';
 let root = '';
@@ -27,7 +32,7 @@ const list = async (top: string): Promise<string[]> => {
   const entries = await readdir(top, { recursive: true, withFileTypes: true });
   return entries
     .filter((entry) => entry.isFile())
-    .map((entry) => relative(top, join(entry.parentPath, entry.name)))
+    .map((entry) => projectPath(top, join(entry.parentPath, entry.name)))
     .toSorted();
 };
 
@@ -163,4 +168,29 @@ test('only copies of an older version are removed', async () => {
   await removeOldCopies(join(base, 'missing'));
   expect(await list(storage)).toEqual(kept);
   expect((await stat(root)).isDirectory()).toBe(true);
+});
+
+test('files have the names that blood gives them, on Windows too', () => {
+  const file = String.raw`c:\Work\app\src\main.blood`;
+  expect(projectPath(String.raw`C:\work\app`, file, win32)).toBe(
+    'src/main.blood',
+  );
+  expect(projectPath('/work/app', '/work/app/a\\b.blood')).toBe('a\\b.blood');
+});
+
+test('the folder of the copy does not appear in answers', () => {
+  expect(withoutFolder('at /s/copy/a.blood:1:2', '/s/copy', '/')).toBe(
+    'at a.blood:1:2',
+  );
+  const copy = String.raw`c:\Users\a.b (c)\copy`;
+  for (const written of [
+    String.raw`C:\Users\a.b (c)\copy\a.blood`,
+    'C:/Users/a.b (c)/copy/a.blood',
+    JSON.stringify(String.raw`${copy}\a.blood`).slice(1, -1),
+  ]) {
+    expect(withoutFolder(`in ${written}:1:2`, copy, '\\')).toBe(
+      'in a.blood:1:2',
+    );
+  }
+  expect(withoutFolder('c:/Users/axb (c)/copy/a', copy, '\\')).toContain('axb');
 });

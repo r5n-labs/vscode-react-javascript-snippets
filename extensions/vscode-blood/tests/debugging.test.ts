@@ -165,11 +165,16 @@ test('refuses values of the wrong type', () => {
 });
 
 test('prefers the plain lldb-dap, then the newest LLVM', () => {
-  expect(pickLldbDap(['lldb-dap-9', 'lldb-dap-20', 'lldb-dap-18'])).toBe(
-    'lldb-dap-20',
+  const pick = (...names: string[]): string | undefined =>
+    pickLldbDap(names, 'linux');
+  expect(pick('lldb-dap-9', 'lldb-dap-20', 'lldb-dap-18')).toBe('lldb-dap-20');
+  expect(pick('lldb-dap-20', 'lldb-dap')).toBe('lldb-dap');
+  expect(pick('lldb', 'lldb-dap-20.old')).toBeUndefined();
+  // WSL has the folders of Windows on its PATH.
+  expect(pick('lldb-dap.exe')).toBeUndefined();
+  expect(pickLldbDap(['lldb-dap', 'lldb-dap.exe'], 'win32')).toBe(
+    'lldb-dap.exe',
   );
-  expect(pickLldbDap(['lldb-dap-20', 'lldb-dap'])).toBe('lldb-dap');
-  expect(pickLldbDap(['lldb', 'lldb-dap-20.old'])).toBeUndefined();
 });
 
 describe('messages of the debugger', () => {

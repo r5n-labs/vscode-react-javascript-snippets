@@ -10,7 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 import type { LogOutputChannel, Memento } from 'vscode';
 
@@ -84,7 +84,7 @@ await mock.module('vscode', () => ({
 
 const { findMissingMember, parseNewProject, registerNewProject } =
   await import('../src/newProject');
-const { codeOf, linkCodes, parseErrorReference } =
+const { codeOf, linkCodes, loadErrorReference, parseErrorReference } =
   await import('../src/errorReference');
 
 const base = await realpath(await mkdtemp(join(tmpdir(), 'blood-new-')));
@@ -121,6 +121,9 @@ beforeEach(async () => {
   await writeFile(calls, '');
 });
 
+/** The fake compiler is a script, which Windows does not start. */
+const testWithShell = test.skipIf(process.platform === 'win32');
+
 const register = (): void => {
   registerNewProject({
     findCompiler: () =>
@@ -144,25 +147,28 @@ const runCommand = async (): Promise<string[]> => {
   return (await readFile(calls, 'utf8')).split('\n').filter(Boolean);
 };
 
-test('opens a new project and shows its code after the restart', async () => {
-  user.inputs = ['app'];
-  const folder = join(user.parent, 'app');
-  expect(await runCommand()).toEqual([`--json new ${folder}`]);
-  expect(done).toEqual(['vscode.openFolder app']);
+testWithShell(
+  'opens a new project and shows its code after the restart',
+  async () => {
+    user.inputs = ['app'];
+    const folder = join(user.parent, 'app');
+    expect(await runCommand()).toEqual([`--json new ${folder}`]);
+    expect(done).toEqual(['vscode.openFolder app']);
 
-  // The extension of another window must leave the file to the new one.
-  register();
-  await Bun.sleep(1);
-  expect(done).toHaveLength(1);
-  openFolders = [folder];
-  register();
-  await Bun.sleep(1);
-  register();
-  await Bun.sleep(1);
-  expect(done.slice(1)).toEqual(['show main.blood']);
-});
+    // The extension of another window must leave the file to the new one.
+    register();
+    await Bun.sleep(1);
+    expect(done).toHaveLength(1);
+    openFolders = [folder];
+    register();
+    await Bun.sleep(1);
+    register();
+    await Bun.sleep(1);
+    expect(done.slice(1)).toEqual(['show main.blood']);
+  },
+);
 
-test('asks for a package name until blood accepts it', async () => {
+testWithShell('asks for a package name until blood accepts it', async () => {
   user.inputs = ['My App', 'still wrong', 'my_app'];
   const folder = join(user.parent, 'My App');
   expect(await runCommand()).toEqual([
@@ -176,40 +182,46 @@ test('asks for a package name until blood accepts it', async () => {
   ]);
 });
 
-test('asks for another name if only the package name is reserved', async () => {
-  user.inputs = ['my.con', 'con', 'my_app'];
-  const folder = join(user.parent, 'my.con');
-  expect(await runCommand()).toEqual([
-    `--json new ${folder}`,
-    `--json new ${folder} --name=con`,
-    `--json new ${folder} --name=my_app`,
-  ]);
-  expect(done.slice(0, 2)).toEqual([
-    "name? my_con: 'con' is reserved; pick another name",
-    "name? con: 'con' is reserved; pick another name",
-  ]);
+testWithShell(
+  'asks for another name if only the package name is reserved',
+  async () => {
+    user.inputs = ['my.con', 'con', 'my_app'];
+    const folder = join(user.parent, 'my.con');
+    expect(await runCommand()).toEqual([
+      `--json new ${folder}`,
+      `--json new ${folder} --name=con`,
+      `--json new ${folder} --name=my_app`,
+    ]);
+    expect(done.slice(0, 2)).toEqual([
+      "name? my_con: 'con' is reserved; pick another name",
+      "name? con: 'con' is reserved; pick another name",
+    ]);
 
-  done = [];
-  user.inputs = ['con', 'my_app'];
-  await runCommand();
-  expect(done).toEqual([
-    "error: The project was not created: 'con' is reserved; pick another name",
-  ]);
-});
+    done = [];
+    user.inputs = ['con', 'my_app'];
+    await runCommand();
+    expect(done).toEqual([
+      "error: The project was not created: 'con' is reserved; pick another name",
+    ]);
+  },
+);
 
-test('creates a project in an open folder that is a link', async () => {
-  const real = join(user.parent, 'real');
-  const link = join(user.parent, 'link');
-  await mkdir(real);
-  await symlink(real, link);
-  openFolders = [link];
-  user.place = 'Use "link"';
-  expect(await runCommand()).toEqual([`--json new ${real}`]);
-  expect(done).toEqual(['show main.blood']);
-  expect(shown).toBe(join(link, 'main.blood'));
-});
+testWithShell(
+  'creates a project in an open folder that is a link',
+  async () => {
+    const real = join(user.parent, 'real');
+    const link = join(user.parent, 'link');
+    await mkdir(real);
+    await symlink(real, link);
+    openFolders = [link];
+    user.place = 'Use "link"';
+    expect(await runCommand()).toEqual([`--json new ${real}`]);
+    expect(done).toEqual(['show main.blood']);
+    expect(shown).toBe(join(link, 'main.blood'));
+  },
+);
 
-test('does not touch a folder with files without a yes', async () => {
+testWithShell('does not touch a folder with files without a yes', async () => {
   await mkdir(join(user.parent, 'app'));
   await writeFile(join(user.parent, 'app', 'notes.txt'), 'mine');
   user.inputs = ['app'];
@@ -272,6 +284,25 @@ test('reads only complete rows of the error reference', () => {
     ],
   ]);
   expect(parseErrorReference(TABLE.replace('Fix |', 'Since |')).size).toBe(0);
+});
+
+test('finds the reference in the archives for all systems', async () => {
+  for (const [program, reference] of [
+    ['unix/blood', 'unix/share/skill/references/errors.md'],
+    ['win/bin/blood.exe', 'win/share/blood/skill/references/errors.md'],
+  ] as const) {
+    for (const [path, text] of [
+      [program, ''],
+      [reference, TABLE],
+    ] as const) {
+      await mkdir(dirname(join(base, path)), { recursive: true });
+      await writeFile(join(base, path), text);
+    }
+    const found = await loadErrorReference({ path: join(base, program) });
+    expect([...found.keys()]).toEqual(['dot_call']);
+  }
+  const missing = await loadErrorReference({ path: join(base, 'none/blood') });
+  expect(missing.size).toBe(0);
 });
 
 test('links explained codes and still tells the code', () => {

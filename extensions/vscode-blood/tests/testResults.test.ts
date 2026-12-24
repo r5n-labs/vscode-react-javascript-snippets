@@ -9,6 +9,7 @@ import {
   locateTests,
   mergeRetry,
   namesToRetry,
+  argumentLimit,
   planTestCommands,
   readTestListing,
   readTestReport,
@@ -370,13 +371,24 @@ describe('planTestCommands', () => {
       { length: 5000 },
       (_, index) => `project.module.${'ż'.repeat(60)} ${index}`,
     );
-    const commands = planTestCommands(names, false);
-    const longest = Math.max(
-      ...commands.map(({ args }) => Buffer.byteLength(args.join('\0'))),
-    );
+    for (const [platform, limit] of [
+      ['linux', 256 * 1024],
+      // Windows counts the quotes around each argument too.
+      ['win32', 32_767 - 5000],
+    ] as const) {
+      const commands = planTestCommands(
+        names,
+        false,
+        [],
+        argumentLimit(platform),
+      );
+      const longest = Math.max(
+        ...commands.map(({ args }) => Buffer.byteLength(args.join('" "'))),
+      );
 
-    expect(commands.flatMap((command) => command.names)).toEqual(names);
-    expect(longest).toBeLessThan(256 * 1024);
+      expect(commands.flatMap((command) => command.names)).toEqual(names);
+      expect(longest).toBeLessThan(limit);
+    }
   });
 
   test('passes no names for a whole project', () => {

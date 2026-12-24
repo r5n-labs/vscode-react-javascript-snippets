@@ -96,9 +96,11 @@ export const LIST_TESTS_ARGS: readonly string[] = [
 
 /**
  * macOS allows 1 MiB for arguments and environment together. This leaves ample
- * room for a large environment.
+ * room for a large environment. Windows allows 32,767 characters for the whole
+ * command line, in which some characters get a backslash.
  */
-const MAX_ARGUMENT_BYTES = 200_000;
+export const argumentLimit = (platform: string = process.platform): number =>
+  platform === 'win32' ? 20_000 : 200_000;
 
 const MAX_ERROR_OUTPUT = 4000;
 
@@ -255,6 +257,7 @@ export const planTestCommands = (
   names: readonly string[],
   isWholeProject: boolean,
   modeArgs: readonly string[] = [],
+  maxBytes: number = argumentLimit(),
 ): readonly TestCommand[] => {
   const start = ['test', '--json', ...modeArgs];
   if (isWholeProject) return [{ args: start, names }];
@@ -264,7 +267,7 @@ export const planTestCommands = (
   for (const name of names) {
     // Besides its text, an argument costs a terminator and a pointer.
     const cost = Buffer.byteLength(name) + '-k='.length + 9;
-    if (size + cost > MAX_ARGUMENT_BYTES) {
+    if (size + cost > maxBytes) {
       batches.push([]);
       size = 0;
     }
