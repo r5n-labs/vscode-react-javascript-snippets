@@ -5,7 +5,7 @@
       "export type ${2:first} = {${3:second}}"
     ],
     "description": "Exports a type alias",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact"
   },
   "exportInterface": {
     "prefix": "expint",
@@ -13,7 +13,7 @@
       "export interface ${2:first} {${3:second}}"
     ],
     "description": "Exports an interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact"
+    "scope": "typescript,typescriptreact"
   },
   "typescriptReactClassComponent": {
     "prefix": "tsrcc",
@@ -35,7 +35,7 @@
       "}"
     ],
     "description": "Creates a React component class with ES7 module system and TypeScript interfaces",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "scope": "typescript,typescriptreact",
     "isFileTemplate": true
   },
   "typescriptReactClassExportComponent": {
@@ -60,7 +60,7 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React component class with ES7 module system and TypeScript interfaces",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "scope": "typescript,typescriptreact",
     "isFileTemplate": true
   },
   "typescriptReactFunctionalExportComponent": {
@@ -77,7 +77,7 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React Functional Component with ES7 module system and TypeScript interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "scope": "typescript,typescriptreact",
     "isFileTemplate": true
   },
   "typescriptReactFunctionalComponent": {
@@ -92,7 +92,7 @@
       "}"
     ],
     "description": "Creates a React Functional Component with ES7 module system and TypeScript interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "scope": "typescript,typescriptreact",
     "isFileTemplate": true
   },
   "typescriptReactArrowFunctionExportComponent": {
@@ -109,7 +109,7 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React Arrow Function Component with ES7 module system and TypeScript interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "scope": "typescript,typescriptreact",
     "isFileTemplate": true
   },
   "typescriptReactArrowFunctionComponent": {
@@ -124,7 +124,7 @@
       "}"
     ],
     "description": "Creates a React Arrow Function Component with ES7 module system and TypeScript interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "scope": "typescript,typescriptreact",
     "isFileTemplate": true
   },
   "typescriptReactClassPureComponent": {
@@ -143,7 +143,7 @@
       "}"
     ],
     "description": "Creates a React pure component class with ES7 module system and TypeScript interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "scope": "typescript,typescriptreact",
     "isFileTemplate": true
   },
   "typescriptReactClassExportPureComponent": {
@@ -164,7 +164,7 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React pure component class with ES7 module system and TypeScript interface",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "scope": "typescript,typescriptreact",
     "isFileTemplate": true
   },
   "typescriptReactClassComponentRedux": {
@@ -194,13 +194,14 @@
       "export default connect(mapStateToProps, mapDispatchToProps)(${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}})"
     ],
     "description": "Creates a React component class with connected redux and ES7 module system and TypeScript interfaces",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "scope": "typescript,typescriptreact",
     "isFileTemplate": true
   },
   "typescriptReactNativeArrowFunctionComponent": {
     "prefix": "tsrnf",
     "body": [
       "import { View, Text } from 'react-native'",
+      "",
       "type Props = {}",
       "",
       "const ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}} = (props: Props) => {",
@@ -214,13 +215,14 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "Creates a React Native Arrow Function Component with ES7 module system in TypeScript",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "scope": "typescript,typescriptreact",
     "isFileTemplate": true
   },
   "typescriptReactNativeArrowFunctionComponentWithStyles": {
     "prefix": "tsrnfs",
     "body": [
       "import { StyleSheet, Text, View } from 'react-native'",
+      "",
       "type Props = {}",
       "",
       "const ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}} = (props: Props) => {",
@@ -236,7 +238,7 @@
       "const styles = StyleSheet.create({})"
     ],
     "description": "Creates a React Native Arrow Function Component with ES7 module system, TypeScript interface and StyleSheet",
-    "scope": "typescript,typescriptreact,javascript,javascriptreact",
+    "scope": "typescript,typescriptreact",
     "isFileTemplate": true
   },
   "routeWithLoaderActionTypescript": {
@@ -308,6 +310,34 @@
     ],
     "description": "Creates a typed context with its provider and hook",
     "scope": "typescript,typescriptreact"
+  },
+  "reactErrorBoundaryTypescript": {
+    "prefix": "rerrb",
+    "body": [
+      "import { Component, type ErrorInfo, type ReactNode } from 'react'",
+      "",
+      "type Props = { children: ReactNode; fallback: ReactNode }",
+      "type State = { hasError: boolean }",
+      "",
+      "export class ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}} extends Component<Props, State> {",
+      "  state: State = { hasError: false }",
+      "",
+      "  static getDerivedStateFromError(): State {",
+      "    return { hasError: true }",
+      "  }",
+      "",
+      "  componentDidCatch(error: unknown, info: ErrorInfo) {",
+      "    ${2:first}",
+      "  }",
+      "",
+      "  render() {",
+      "    return this.state.hasError ? this.props.fallback : this.props.children",
+      "  }",
+      "}"
+    ],
+    "description": "Creates an error boundary that shows a fallback",
+    "scope": "typescript,typescriptreact",
+    "isFileTemplate": true
   },
   "reactRootTypescript": {
     "prefix": "rroot",
@@ -387,6 +417,19 @@
     "description": "Creates a typed async thunk with Redux Toolkit",
     "scope": "typescript,typescriptreact"
   },
+  "typescriptUseActionState": {
+    "prefix": "tsuas",
+    "body": [
+      "const [state, submitAction, isPending] = useActionState(",
+      "  async (previousState: ${3:second}, formData: FormData): Promise<${3:second}> => {",
+      "    ${2:first}",
+      "  },",
+      "  ${4:third},",
+      ")"
+    ],
+    "description": "useActionState for a form, with types (React 19+)",
+    "scope": "typescript,typescriptreact"
+  },
   "typescriptUseReducer": {
     "prefix": "tsured",
     "body": [
@@ -448,7 +491,7 @@
       "",
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
-    "description": "Creates a React Arrow Function Component with PropTypes (React 17-18; ignored by React 19)",
+    "description": "Creates a React Arrow Function Component with PropTypes (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact",
     "isFileTemplate": true
   },
@@ -502,7 +545,7 @@
       "}",
       ""
     ],
-    "description": "Creates a React component class with PropTypes and ES7 module system",
+    "description": "Creates a React component class with PropTypes and ES7 module system (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact",
     "isFileTemplate": true
   },
@@ -555,7 +598,7 @@
       "",
       "export default connect(mapStateToProps, mapDispatchToProps)(${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}})"
     ],
-    "description": "Creates a React component class with PropTypes with connected redux and ES7 module system",
+    "description": "Creates a React component class with PropTypes with connected redux and ES7 module system (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact",
     "isFileTemplate": true
   },
@@ -596,7 +639,7 @@
       "",
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
-    "description": "Creates a React component class with ES7 module system",
+    "description": "Creates a React component class with ES7 module system (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact",
     "isFileTemplate": true
   },
@@ -654,7 +697,7 @@
       "}",
       ""
     ],
-    "description": "Creates a React component class with ES7 module system",
+    "description": "Creates a React component class with ES7 module system (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact",
     "isFileTemplate": true
   },
@@ -691,7 +734,7 @@
       "",
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
-    "description": "Creates a React Memo Function Component with PropTypes (React 17-18; ignored by React 19)",
+    "description": "Creates a React Memo Function Component with PropTypes (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact",
     "isFileTemplate": true
   },
@@ -752,7 +795,7 @@
       "",
       "export default connect(mapStateToProps, mapDispatchToProps)(${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}})"
     ],
-    "description": "DEPRECATED: React Redux function component with PropTypes (React 17-18; ignored by React 19)",
+    "description": "DEPRECATED: React Redux function component with PropTypes (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact",
     "isFileTemplate": true
   },
@@ -772,7 +815,7 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}",
       ""
     ],
-    "description": "Creates a React Functional Component with PropTypes (React 17-18; ignored by React 19)",
+    "description": "Creates a React Functional Component with PropTypes (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact",
     "isFileTemplate": true
   },
@@ -1152,7 +1195,7 @@
     "body": [
       "import PropTypes from 'prop-types'"
     ],
-    "description": "Imports PropTypes",
+    "description": "Imports PropTypes (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReact": {
@@ -1186,7 +1229,7 @@
       "import PropTypes from 'prop-types'",
       ""
     ],
-    "description": "Imports Component from React and PropTypes",
+    "description": "Imports Component from React and PropTypes (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReactWithMemo": {
@@ -1204,7 +1247,7 @@
       "import PropTypes from 'prop-types'",
       ""
     ],
-    "description": "Imports memo from React and PropTypes",
+    "description": "Imports memo from React and PropTypes (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReactWithPureComponent": {
@@ -1222,7 +1265,7 @@
       "import PropTypes from 'prop-types'",
       ""
     ],
-    "description": "Imports PureComponent from React and PropTypes",
+    "description": "Imports PureComponent from React and PropTypes (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "importReactWithUseState": {
@@ -1335,7 +1378,7 @@
     "body": [
       "PropTypes.array"
     ],
-    "description": "Array prop type",
+    "description": "Array prop type (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeArrayRequired": {
@@ -1343,7 +1386,7 @@
     "body": [
       "PropTypes.array.isRequired"
     ],
-    "description": "Array prop type required",
+    "description": "Array prop type required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeBool": {
@@ -1351,7 +1394,7 @@
     "body": [
       "PropTypes.bool"
     ],
-    "description": "Bool prop type",
+    "description": "Bool prop type (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeBoolRequired": {
@@ -1359,7 +1402,7 @@
     "body": [
       "PropTypes.bool.isRequired"
     ],
-    "description": "Bool prop type required",
+    "description": "Bool prop type required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeFunc": {
@@ -1367,7 +1410,7 @@
     "body": [
       "PropTypes.func"
     ],
-    "description": "Func prop type",
+    "description": "Func prop type (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeFuncRequired": {
@@ -1375,7 +1418,7 @@
     "body": [
       "PropTypes.func.isRequired"
     ],
-    "description": "Func prop type required",
+    "description": "Func prop type required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeNumber": {
@@ -1383,7 +1426,7 @@
     "body": [
       "PropTypes.number"
     ],
-    "description": "Number prop type",
+    "description": "Number prop type (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeNumberRequired": {
@@ -1391,7 +1434,7 @@
     "body": [
       "PropTypes.number.isRequired"
     ],
-    "description": "Number prop type required",
+    "description": "Number prop type required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeObject": {
@@ -1399,7 +1442,7 @@
     "body": [
       "PropTypes.object"
     ],
-    "description": "Object prop type",
+    "description": "Object prop type (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeObjectRequired": {
@@ -1407,7 +1450,7 @@
     "body": [
       "PropTypes.object.isRequired"
     ],
-    "description": "Object prop type required",
+    "description": "Object prop type required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeString": {
@@ -1415,7 +1458,7 @@
     "body": [
       "PropTypes.string"
     ],
-    "description": "String prop type",
+    "description": "String prop type (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeStringRequired": {
@@ -1423,7 +1466,7 @@
     "body": [
       "PropTypes.string.isRequired"
     ],
-    "description": "String prop type required",
+    "description": "String prop type required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeNode": {
@@ -1431,7 +1474,7 @@
     "body": [
       "PropTypes.node"
     ],
-    "description": "Anything that can be rendered: numbers, strings, elements or an array",
+    "description": "Anything that can be rendered: numbers, strings, elements or an array (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeNodeRequired": {
@@ -1439,7 +1482,7 @@
     "body": [
       "PropTypes.node.isRequired"
     ],
-    "description": "Anything that can be rendered: numbers, strings, elements or an array required",
+    "description": "Anything that can be rendered: numbers, strings, elements or an array required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeElement": {
@@ -1447,7 +1490,7 @@
     "body": [
       "PropTypes.element"
     ],
-    "description": "React element prop type",
+    "description": "React element prop type (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeElementRequired": {
@@ -1455,7 +1498,7 @@
     "body": [
       "PropTypes.element.isRequired"
     ],
-    "description": "React element prop type required",
+    "description": "React element prop type required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeInstanceOf": {
@@ -1463,7 +1506,7 @@
     "body": [
       "PropTypes.instanceOf($0)"
     ],
-    "description": "Is an instance of a class prop type",
+    "description": "Is an instance of a class prop type (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeInstanceOfRequired": {
@@ -1471,7 +1514,7 @@
     "body": [
       "PropTypes.instanceOf($0).isRequired"
     ],
-    "description": "Is an instance of a class prop type required",
+    "description": "Is an instance of a class prop type required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeEnum": {
@@ -1479,7 +1522,7 @@
     "body": [
       "PropTypes.oneOf(['$0'])"
     ],
-    "description": "Prop type limited to specific values by treating it as an enum",
+    "description": "Prop type limited to specific values by treating it as an enum (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeEnumRequired": {
@@ -1487,7 +1530,7 @@
     "body": [
       "PropTypes.oneOf(['$0']).isRequired"
     ],
-    "description": "Prop type limited to specific values by treating it as an enum required",
+    "description": "Prop type limited to specific values by treating it as an enum required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeOneOfType": {
@@ -1497,7 +1540,7 @@
       "  $0",
       "])"
     ],
-    "description": "An object that could be one of many types",
+    "description": "An object that could be one of many types (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeOneOfTypeRequired": {
@@ -1507,7 +1550,7 @@
       "  $0",
       "]).isRequired"
     ],
-    "description": "An object that could be one of many types required",
+    "description": "An object that could be one of many types required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeArrayOf": {
@@ -1515,7 +1558,7 @@
     "body": [
       "PropTypes.arrayOf($0)"
     ],
-    "description": "An array of a certain type",
+    "description": "An array of a certain type (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeArrayOfRequired": {
@@ -1523,7 +1566,7 @@
     "body": [
       "PropTypes.arrayOf($0).isRequired"
     ],
-    "description": "An array of a certain type required",
+    "description": "An array of a certain type required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeObjectOf": {
@@ -1531,7 +1574,7 @@
     "body": [
       "PropTypes.objectOf($0)"
     ],
-    "description": "An object with property values of a certain type",
+    "description": "An object with property values of a certain type (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeObjectOfRequired": {
@@ -1539,7 +1582,7 @@
     "body": [
       "PropTypes.objectOf($0).isRequired"
     ],
-    "description": "An object with property values of a certain type required",
+    "description": "An object with property values of a certain type required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeShape": {
@@ -1549,7 +1592,7 @@
       "  $0",
       "})"
     ],
-    "description": "An object taking on a particular shape",
+    "description": "An object taking on a particular shape (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeShapeRequired": {
@@ -1559,7 +1602,7 @@
       "  $0",
       "}).isRequired"
     ],
-    "description": "An object taking on a particular shape required",
+    "description": "An object taking on a particular shape required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeExact": {
@@ -1569,7 +1612,7 @@
       "  $0",
       "})"
     ],
-    "description": "An object with warnings on extra properties",
+    "description": "An object with warnings on extra properties (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeExactRequired": {
@@ -1579,7 +1622,7 @@
       "  $0",
       "}).isRequired"
     ],
-    "description": "An object with warnings on extra properties required",
+    "description": "An object with warnings on extra properties required (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "propTypeAny": {
@@ -1587,7 +1630,7 @@
     "body": [
       "PropTypes.any"
     ],
-    "description": "Any prop type",
+    "description": "Any prop type (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "reactNativeComponent": {
@@ -1695,6 +1738,7 @@
     "prefix": "rnf",
     "body": [
       "import { View, Text } from 'react-native'",
+      "",
       "export default function ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}() {",
       "  return (",
       "    <View>",
@@ -1711,6 +1755,7 @@
     "prefix": "rnfs",
     "body": [
       "import { StyleSheet, Text, View } from 'react-native'",
+      "",
       "export default function ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}() {",
       "  return (",
       "    <View>",
@@ -1729,6 +1774,7 @@
     "prefix": "rnfe",
     "body": [
       "import { View, Text } from 'react-native'",
+      "",
       "const ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}} = () => {",
       "  return (",
       "    <View>",
@@ -1747,6 +1793,7 @@
     "prefix": "rnfes",
     "body": [
       "import { StyleSheet, Text, View } from 'react-native'",
+      "",
       "const ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}} = () => {",
       "  return (",
       "    <View>",
@@ -1904,7 +1951,7 @@
   "reduxSelector": {
     "prefix": "rxselect",
     "body": [
-      "import { createSelector } from 'reselect'",
+      "import { createSelector } from '@reduxjs/toolkit'",
       "",
       "export const ${2:first} = createSelector(",
       "  [(state) => state.${3:second}],",
@@ -2183,12 +2230,37 @@
     "scope": "typescript,typescriptreact,javascript,javascriptreact",
     "isFileTemplate": true
   },
+  "reactErrorBoundary": {
+    "prefix": "rerrb",
+    "body": [
+      "import { Component } from 'react'",
+      "",
+      "export class ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}} extends Component {",
+      "  state = { hasError: false }",
+      "",
+      "  static getDerivedStateFromError() {",
+      "    return { hasError: true }",
+      "  }",
+      "",
+      "  componentDidCatch(error, info) {",
+      "    ${2:first}",
+      "  }",
+      "",
+      "  render() {",
+      "    return this.state.hasError ? this.props.fallback : this.props.children",
+      "  }",
+      "}"
+    ],
+    "description": "Creates an error boundary that shows a fallback",
+    "scope": "javascript,javascriptreact",
+    "isFileTemplate": true
+  },
   "reactLazy": {
     "prefix": "rlazy",
     "body": [
       "const ${2:first} = lazy(() => import('${3:second}'))"
     ],
-    "description": "Loads a component on demand; render it inside Suspense",
+    "description": "Loads a component on demand; render it inside Suspense (rsus)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "reactRoot": {
@@ -2209,6 +2281,16 @@
     "scope": "javascript,javascriptreact",
     "isFileTemplate": true
   },
+  "reactSuspense": {
+    "prefix": "rsus",
+    "body": [
+      "<Suspense fallback={${2:first}}>",
+      "  ${3:second}",
+      "</Suspense>"
+    ],
+    "description": "Shows a fallback until its children have loaded",
+    "scope": "typescriptreact,javascriptreact"
+  },
   "reactViewTransition": {
     "prefix": "rvt",
     "body": [
@@ -2216,7 +2298,7 @@
       "  ${2:first}",
       "</ViewTransition>"
     ],
-    "description": "Animates children in a transition (React 19.3+)",
+    "description": "Animates children in a transition (React 19.3+, import from react)",
     "scope": "typescriptreact,javascriptreact"
   },
   "exportDefault": {
@@ -2462,17 +2544,17 @@
   "createContext": {
     "prefix": "rcontext",
     "body": [
-      "const ${2:first} = React.createContext()"
+      "const ${2:first} = createContext(${3:second})"
     ],
-    "description": "Create React context",
+    "description": "Creates a context with a default value",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "createRef": {
     "prefix": "cref",
     "body": [
-      "this.${2:first}Ref = React.createRef()"
+      "this.${2:first}Ref = createRef()"
     ],
-    "description": "Create ref statement used inside constructor",
+    "description": "Creates a ref in the constructor of a class component",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "componentSetStateObject": {
@@ -2546,7 +2628,7 @@
       "export default WrapperComponent => connect(mapStateToProps, mapDispatchToProps)(${2:first}(WrapperComponent))",
       ""
     ],
-    "description": "Creates a higher-order component connected to Redux",
+    "description": "Creates a higher-order component connected to Redux (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "hocComponent": {
@@ -2563,7 +2645,7 @@
       "}",
       ""
     ],
-    "description": "Creates a higher-order component",
+    "description": "Creates a higher-order component (React 19 ignores PropTypes)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "typeofSnippet": {

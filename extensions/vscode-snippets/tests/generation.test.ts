@@ -502,6 +502,62 @@ describe('snippet compiler', () => {
     expect(typescriptRoute.body.join('\n')).toContain(': ActionFunctionArgs');
   });
 
+  test('keeps an empty line between the imports and the code', () => {
+    const crowded = Object.values(buildWith({ libraries: SNIPPET_LIBRARIES }))
+      .filter(({ body }) =>
+        body.some(
+          (line, index) =>
+            line.startsWith('import ') &&
+            !/^(?:import .*)?$/.test(body[index + 1] ?? ''),
+        ),
+      )
+      .map(({ prefix }) => prefix);
+
+    expect(crowded).toEqual([]);
+  });
+
+  test('offers snippets with types only in TypeScript files', () => {
+    const types =
+      /^\s*(?:export )?(?:type|interface) |import type |, type |: Props\b|\buse\w+<|\bas const\b/;
+    const typed = Object.values(buildWith({ libraries: SNIPPET_LIBRARIES }))
+      .filter(
+        ({ body, scope }) =>
+          scope.includes('javascript') && body.some((line) => types.test(line)),
+      )
+      .map(({ prefix }) => prefix);
+
+    expect(typed).toEqual([]);
+  });
+
+  test('says that React 19 ignores PropTypes wherever they appear', () => {
+    const silent = Object.values(defaultSnippets())
+      .filter(
+        ({ body, description }) =>
+          /propTypes/i.test(body.join('\n')) !==
+          Boolean(description?.endsWith('(React 19 ignores PropTypes)')),
+      )
+      .map(({ prefix }) => prefix);
+
+    expect(silent).toEqual([]);
+  });
+
+  test('shows in the README what the snippet inserts', async () => {
+    const readme = await readFile(
+      fileURLToPath(new URL('../README.md', import.meta.url)),
+      'utf8',
+    );
+    const { body } = requireSnippet(
+      defaultSnippets(),
+      'typescriptReactArrowFunctionExportComponent',
+    );
+    const inserted = body
+      .join('\n')
+      .replaceAll(Mappings.ComponentFileName, 'UserCard')
+      .replaceAll(/\$\{\d:(\w+)\}/g, '$1');
+
+    expect(/```tsx\n(.*?)\n```/s.exec(readme)?.[1]).toBe(inserted);
+  });
+
   test('removes only a React import and its adjacent separator', () => {
     const body = [
       "import React from 'react'",
@@ -655,10 +711,17 @@ describe('snippet choice and code style', () => {
 
   test('leaves out legacy snippets on request', () => {
     const modern = buildWith({ ...everything, legacySnippets: false });
-    const legacyCode = Object.values(modern).filter(({ body }) =>
-      /PropTypes|connect\(|extends (?:Pure)?Component|this\.(?:props|state|setState)/.test(
-        body.join('\n'),
-      ),
+    // React has no function component that catches errors.
+    const errorBoundaries = [
+      'reactErrorBoundary',
+      'reactErrorBoundaryTypescript',
+    ];
+    const legacyCode = Object.entries(modern).filter(
+      ([key, { body }]) =>
+        !errorBoundaries.includes(key) &&
+        /PropTypes|connect\(|extends (?:Pure)?Component|this\.(?:props|state|setState)/.test(
+          body.join('\n'),
+        ),
     );
     const all = buildWith(everything);
 

@@ -229,6 +229,12 @@ const assertUniqueSnippet = (
   seenPrefixes.set(snippet.prefix, matchingPrefixes);
 };
 
+/** React 19 reads no `propTypes`, and says nothing about it. */
+const describeSnippet = ({ body, description }: Snippet): string =>
+  body.some((line) => /\bpropTypes\b/i.test(line))
+    ? `${description.trim().replace(/\.$/, '')} (React 19 ignores PropTypes)`
+    : description;
+
 const compileSnippet = (
   snippet: Snippet,
   scopes: readonly LanguageScope[],
@@ -241,7 +247,7 @@ const compileSnippet = (
     ),
     settings,
   ),
-  description: snippet.description,
+  description: describeSnippet(snippet),
   scope: scopes.join(','),
   ...(snippet.include === undefined ? {} : { include: [...snippet.include] }),
   ...(snippet.isFileTemplate || usesFileName(snippet.body)
