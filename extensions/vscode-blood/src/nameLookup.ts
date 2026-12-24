@@ -22,6 +22,7 @@ import {
   variantEnd,
   wordAt,
 } from './nameText';
+import type { Viewer } from './privacy';
 import {
   createProjectReader,
   MAX_FILES,
@@ -81,6 +82,7 @@ export type NameContext = {
   readonly early?: SymbolTable;
   readonly root: string | undefined;
   readonly version: string;
+  readonly viewer: Viewer;
 };
 
 /** A declaration, or one member of it, with its source. */
@@ -161,6 +163,12 @@ export type NameLookup = {
   readonly projectOf: (root: string) => Promise<ProjectSymbols | undefined>;
   readonly dispose: () => void;
 };
+
+const viewerOf = (
+  file: string | undefined,
+  version: string,
+  project: ProjectSymbols | undefined,
+): Viewer => ({ file, version, packageOf: project?.packageOf ?? (() => '.') });
 
 const positionIn = (text: string, offset: number): Position => {
   const before = text.slice(0, offset);
@@ -287,7 +295,8 @@ export const createNameLookup = (
       if (!library) return undefined;
       const source = sourceOf(document);
       const table = library.symbols;
-      return { document, source, table, root: undefined, version };
+      const viewer = viewerOf(undefined, version, undefined);
+      return { document, source, table, root: undefined, version, viewer };
     }
     const { root, version } = await placeOf(document);
     const [library, project] = await Promise.all([
@@ -295,14 +304,15 @@ export const createNameLookup = (
       root === undefined ? undefined : projectOf(root),
     ]);
     if (!library) return undefined;
+    const file =
+      root === undefined ? undefined : projectPath(root, document.uri.fsPath);
     const table =
-      project && root !== undefined
-        ? joinTables(
-            project.tableFor(projectPath(root, document.uri.fsPath)),
-            library.symbols,
-          )
+      project && file !== undefined
+        ? joinTables(project.tableFor(file), library.symbols)
         : library.symbols;
-    return { document, source: sourceOf(document), table, root, version };
+    const viewer = viewerOf(file, version, project);
+    const source = sourceOf(document);
+    return { document, source, table, root, version, viewer };
   };
 
   const earlyContextOf: NameLookup['earlyContextOf'] = async (document) => {
@@ -313,7 +323,8 @@ export const createNameLookup = (
     // A library that is there already wins this race.
     const library = await Promise.race([listed, Promise.resolve(undefined)]);
     if (library || !project || root === undefined) return contextOf(document);
-    const early = project.tableFor(projectPath(root, document.uri.fsPath));
+    const file = projectPath(root, document.uri.fsPath);
+    const early = project.tableFor(file);
     const table = withoutLibrary(early);
     return {
       document,
@@ -322,6 +333,7 @@ export const createNameLookup = (
       early,
       root,
       version,
+      viewer: viewerOf(file, version, project),
     };
   };
 
@@ -354,6 +366,7 @@ export const createNameLookup = (
       table: joinTables(project.tableFor(file), library.symbols),
       root,
       version,
+      viewer: viewerOf(file, version, project),
     };
   };
 
