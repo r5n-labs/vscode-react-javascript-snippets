@@ -7,12 +7,21 @@ printf 'namespace steps\n\nfn double(n: u8) -> u8 {\n    let twice = n * 2\n    
 export BLOOD_TOOLCHAIN_AUTO=0
 suffix=''; [ "$RUNNER_OS" = Windows ] && suffix='.exe'
 blood build steps.main --dev --symbols -o "../out$suffix" --db ../db; cd ..
-ls -la . /usr/bin/*lldb* /usr/bin/llvm-dwarfdump* 2>/dev/null
-lldb=$(command -v lldb-18 || command -v lldb); dump=$(command -v llvm-dwarfdump-18 || command -v llvm-dwarfdump)
-command -v lldb-dap lldb-dap-18
-timeout 30 "$lldb" --version; echo "lldb: $?"
-timeout 20 lldb-dap --help 2>&1 | head -5; echo "lldb-dap: ${PIPESTATUS[0]}"
-command -v llvm-readobj && llvm-readobj --sections "out$suffix" | grep -E 'Name:'
-"$dump" --name=steps.double "out$suffix" | head -40
-timeout 60 "$lldb" --batch -o 'breakpoint set -f main.blood -l 5' -o run -o bt -o 'frame variable' -o 'image lookup -v -n steps.double' "out$suffix" 2>&1 | head -80
+if [ "$RUNNER_OS" = Windows ]; then
+  bin='/c/Program Files/LLVM/bin'
+  lldb="$bin/lldb.exe"; dap="$bin/lldb-dap.exe"
+  "$bin/llvm-readobj.exe" --coff-imports "$bin/liblldb.dll" | grep -iE '^ *Name: .*(python|dll)' | sort -u
+  ls -d /c/hostedtoolcache/windows/Python/*/x64/python3*.dll
+  "$bin/llvm-pdbutil.exe" dump --files "out.pdb" 2>&1 | grep -i steps | head
+  "$bin/llvm-pdbutil.exe" dump --symbols "out.pdb" 2>&1 | grep -iE 'steps[._].*double' -A4 | head
+  time choco install python310 -y --no-progress 2>&1 | tail -4
+  ls -d /c/Python310/python3*.dll
+  export PATH="/c/Python310:$PATH"
+else
+  lldb=$(ls /usr/bin/lldb-[0-9]* | tail -1); dap=$(ls /usr/bin/lldb-dap-[0-9]* | tail -1)
+  $(ls /usr/bin/llvm-dwarfdump-* | tail -1) --name=steps.double out | head -40
+  $(ls /usr/bin/llvm-dwarfdump-* | tail -1) --debug-info out | grep -A12 'DW_TAG_compile_unit' | head -30
+fi
+timeout 30 "$dap" --help 2>&1 | head -3; echo "lldb-dap: ${PIPESTATUS[0]}"
+timeout 90 "$lldb" --batch -o 'breakpoint set -f main.blood -l 5' -o run -o bt -o 'frame variable' -o 'image lookup -v -n steps.double' -o 'image list' "out$suffix" 2>&1 | head -80
 exit 0
