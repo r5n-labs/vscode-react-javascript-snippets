@@ -312,7 +312,9 @@ export const createNameLookup = (
     // A library that is there already wins this race.
     const library = await Promise.race([listed, Promise.resolve(undefined)]);
     if (library || !project || root === undefined) return contextOf(document);
-    const early = project.tableFor(relative(root, document.uri.fsPath));
+    const early = project.tableFor(
+      projectPath(root, document.uri.fsPath),
+    );
     const table = withoutLibrary(early);
     return {
       document,
