@@ -358,7 +358,7 @@ To keep your own dark theme and use these colours in `.blood` files only, add th
 
 **The extension takes up disk space.** Lint and types keep their own compiler caches, so that they do not interrupt your tests and checks. They can reach tens of megabytes for each project and are in the storage folder that VS Code has for the workspace. Types, find references, rename and passing on to callers also need copies of the Blood files, the lock file and the fetched packages there. Other files of your project are never copied, and the copies are removed when the extension stops. Debug builds go there too. The index of the standard library takes about 13 MB for each Blood version.
 
-**The language server is slow or uses a lot of memory.** In large projects a check can take several seconds. The server always gets the newest text only, so errors do not fall further behind while you type. **Blood Lang Tools: Restart Language Servers** frees its memory. You can also turn off `bloodTools.server.enabled`; errors then appear after a save, except for syntax errors.
+**The language server is slow or uses a lot of memory.** In large projects a check can take several seconds. The server always gets the newest text only, so errors do not fall further behind while you type. **Blood Lang Tools: Restart Language Servers** frees its memory. You can also turn off `bloodTools.server.enabled`; errors then appear after a save, except for syntax errors and unknown names.
 
 For anything else, run **Blood Lang Tools: Show Output** and open an [issue](https://github.com/r5n-labs/vscode-snippets/issues). Report compiler problems to the [Blood project](https://github.com/anomalyco/blood/issues).
 
