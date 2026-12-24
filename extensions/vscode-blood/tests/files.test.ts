@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { moveFolder } from '../src/files';
+import { folderToRunIn, moveFolder } from '../src/files';
 
 const failWith = (code: string): Error =>
   Object.assign(new Error(code), { code });
@@ -29,5 +32,23 @@ test('a folder that cannot move is reported', async () => {
     });
     await expect(moving).rejects.toThrow(code);
     expect(calls).toBe(expected);
+  }
+});
+
+test('only on Windows does a lasting program stay out of the project', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'blood-files-'));
+  const neutral = join(base, 'storage', 'lsp');
+  try {
+    expect(await folderToRunIn('/app', neutral, false, false)).toBe('/app');
+    expect(await folderToRunIn('/app', neutral, true, true)).toBe('/app');
+    expect(await folderToRunIn('/app', neutral, false, true)).toBe(neutral);
+    expect((await stat(neutral)).isDirectory()).toBe(true);
+
+    // Without a storage the server still starts.
+    await writeFile(join(base, 'file'), '');
+    const impossible = join(base, 'file', 'lsp');
+    expect(await folderToRunIn('/app', impossible, false, true)).toBe('/app');
+  } finally {
+    await rm(base, { recursive: true });
   }
 });

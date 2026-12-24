@@ -184,8 +184,11 @@ export const registerNames = (
     dispose: async () => {
       subscriptions.dispose();
       lookup.dispose();
-      libraries.dispose();
-      await Promise.all([search.dispose(), rename.dispose()]);
+      await Promise.all([
+        libraries.dispose(),
+        search.dispose(),
+        rename.dispose(),
+      ]);
     },
   };
 };

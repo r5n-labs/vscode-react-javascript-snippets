@@ -23,6 +23,12 @@ const withoutComments = (manifest: string): string =>
 export const parseEntry = (manifest: string): string | undefined =>
   /\bentry\s*:\s*"([^"\\]+)"/.exec(withoutComments(manifest))?.[1];
 
+/** Reads `name: "app"` of a package, not the name of a dependency. */
+export const parsePackageName = (manifest: string): string | undefined =>
+  /\bname\s*:\s*"([^"\\]+)"/.exec(
+    withoutComments(manifest).replaceAll(/\bDep\s*\{[^}]*\}/g, ''),
+  )?.[1];
+
 export type ToolchainPin = {
   readonly version: string;
   /** Where the quoted version is in the manifest. */

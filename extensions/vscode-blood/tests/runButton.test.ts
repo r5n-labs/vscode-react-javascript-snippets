@@ -8,7 +8,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 
 import type { Task } from 'vscode';
 
@@ -92,7 +92,7 @@ await mock.module('vscode', () => ({
   },
   workspace: {
     getWorkspaceFolder: ({ fsPath }: FakeUri) =>
-      fsPath.startsWith(`${workspaceFolder}/`)
+      fsPath.startsWith(`${workspaceFolder}${sep}`)
         ? { uri: { fsPath: workspaceFolder } }
         : undefined,
     onDidChangeTextDocument: listen,
@@ -138,9 +138,9 @@ const register = (): void => {
         })),
     } as unknown as BloodSession,
     {
-      databaseFor: (root) => `${root}/own`,
+      databaseFor: (root) => join(root, 'own'),
       readEntry: (folder) =>
-        Promise.resolve(folder.endsWith('/one') ? 'one.main' : undefined),
+        Promise.resolve(basename(folder) === 'one' ? 'one.main' : undefined),
       resolveTask: (task: Task) => Promise.resolve(task),
     },
   );

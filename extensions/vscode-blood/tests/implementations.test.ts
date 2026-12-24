@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import type {
   CancellationToken,
@@ -53,7 +53,12 @@ await mock.module('vscode', () => ({
     constructor(readonly start: object) {}
   },
   Uri: {
-    file: (path: string) => ({ scheme: 'file', path, fsPath: path }),
+    file: (path: string) => ({
+      scheme: 'file',
+      // The path of a URI has `/` on every system.
+      path: path.split(sep).join('/'),
+      fsPath: path,
+    }),
     from: (parts: object) => parts,
   },
   languages: {

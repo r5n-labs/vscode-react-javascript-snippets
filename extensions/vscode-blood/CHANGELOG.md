@@ -2,6 +2,24 @@
 
 All notable changes to Blood Lang Tools are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-24
+
+This version is made for Blood 0.0.22 and still works with Blood 0.0.20 and 0.0.21.
+
+### Changed
+
+- With Blood 0.0.22, the Run button appears above every public `main` without parameters, also when the main function uses services and the package names another `entry`.
+- Errors about private fields, private variants and `linear` types have clear messages.
+- The tests of the extension also pass on Windows. Breakpoints do not work there yet. See the README.
+
+### Fixed
+
+- Completion no longer offers private fields, functions and variants where Blood rejects them. Since Blood 0.0.22, only the same package can read private fields.
+- The quick fix for missing `match` arms writes one `_` arm for variants that the file cannot name. The one for missing fields no longer appears for types that the file cannot build.
+- Hover and go to definition also answer while the language server starts.
+- On Linux, the call stack shows the names of functions in programs that Blood 0.0.22 built.
+- On Windows, a project folder can be moved or deleted while its language server runs, and a task whose `root` has a capital drive letter reports its errors.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

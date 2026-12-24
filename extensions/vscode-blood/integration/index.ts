@@ -6,17 +6,22 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { basename, delimiter, join } from 'node:path';
+import { promisify } from 'node:util';
 
 import {
   commands,
   ConfigurationTarget,
+  debug,
   DiagnosticSeverity,
   extensions,
   languages,
+  Location,
   Position,
   Range,
   Selection,
+  SourceBreakpoint,
   TabInputWebview,
   tasks,
   Uri,
@@ -26,10 +31,10 @@ import {
   type CodeAction,
   type CodeLens,
   type CompletionList,
+  type DebugSession,
   type Diagnostic,
   type Hover,
   type InlayHint,
-  type Location,
   type LocationLink,
   type SignatureHelp,
   type Task,
@@ -40,6 +45,7 @@ import {
   assertEqual,
   eventually,
   runSuite,
+  type Skipped,
 } from '../../../scripts/integrationSuite';
 
 const EXTENSION_ID = 'r5n.blood-tools';
@@ -109,6 +115,155 @@ const positionAfter = (document: TextDocument, text: string): Position =>
     document.offsetAt(positionOf(document, text)) + text.length,
   );
 
+/** The folder of an lldb-dap, wherever the extension has to find one. */
+const findDebugger = async (): Promise<string | undefined> => {
+  const folders = (process.env['PATH'] ?? '').split(delimiter).filter(Boolean);
+  if (process.platform === 'darwin') {
+    const selected = await promisify(execFile)('/usr/bin/xcode-select', [
+      '-p',
+    ]).catch(() => undefined);
+    if (selected) folders.push(join(selected.stdout.trim(), 'usr', 'bin'));
+  }
+  const listings = await Promise.all(
+    folders.map(async (folder) => ({
+      folder,
+      names: await readdir(folder).catch((): string[] => []),
+    })),
+  );
+  return listings.find(({ names }) =>
+    names.some((name) =>
+      process.platform === 'win32'
+        ? name.toLowerCase() === 'lldb-dap.exe'
+        : /^lldb-dap(?:-\d+)?$/.test(name),
+    ),
+  )?.folder;
+};
+
+type DebugMessage = {
+  readonly event?: string;
+  readonly success?: boolean;
+  readonly body?: {
+    readonly reason?: string;
+    readonly threadId?: number;
+  };
+};
+type StackTrace = {
+  readonly stackFrames: readonly {
+    readonly name: string;
+    readonly line: number;
+    readonly source?: { readonly path?: string };
+  }[];
+};
+
+const STEPS = `namespace steps
+
+fn double(n: u8) -> u8 {
+    let twice = n * 2
+    twice + 1
+}
+
+fn main() -> u8 {
+    let start: u8 = 20
+    let result = double(start)
+    result - 41
+}
+`;
+
+/** Presses F5 in a small package, waits for a breakpoint and stops. */
+const debugProgram = async (): Promise<void | Skipped> => {
+  const found = await findDebugger();
+  if (found === undefined) return { skipped: 'there is no lldb-dap here' };
+  console.log(`        lldb-dap is in ${found}`);
+  if (process.platform === 'win32') {
+    const reason = await promisify(execFile)(join(found, 'lldb-dap.exe'), [
+      '--help',
+    ]).then(
+      () => undefined,
+      ({ code }: { readonly code?: number | string }) => code,
+    );
+    // A system error, such as a missing DLL. Other codes are for the test.
+    if (typeof reason === 'number' && reason >= 0xc0_00_00_00) {
+      return { skipped: `lldb-dap does not start here (${reason})` };
+    }
+  }
+
+  const folder = file('steps').fsPath;
+  await mkdir(folder);
+  await writeFile(
+    join(folder, 'package.blood'),
+    'Package {\n    name: "steps"\n    version: "0.1.0"\n    entry: "steps.main"\n}\n',
+  );
+  await writeFile(join(folder, 'main.blood'), STEPS);
+  const document = await open('steps/main.blood');
+  const breakpoint = new SourceBreakpoint(
+    // The second line of `double`.
+    new Location(document.uri, new Position(4, 0)),
+  );
+
+  const events: DebugMessage[] = [];
+  /** What the debugger said, for the message of a failure. */
+  const log: string[] = [];
+  let session: DebugSession | undefined;
+  let hasEnded = false;
+  const subscriptions = [
+    debug.registerDebugAdapterTrackerFactory('blood', {
+      createDebugAdapterTracker: () => ({
+        onDidSendMessage: (message: DebugMessage) => {
+          if (message.event !== undefined) events.push(message);
+          const isWorthReading =
+            message.success === false ||
+            ['breakpoint', 'exited', 'output'].includes(message.event ?? '');
+          if (isWorthReading) log.push(JSON.stringify(message));
+        },
+        onError: (error) => log.push(String(error)),
+        onExit: (code, signal) => log.push(`lldb-dap: ${code ?? signal}`),
+      }),
+    }),
+    debug.onDidStartDebugSession((started) => {
+      session = started;
+    }),
+    debug.onDidTerminateDebugSession(() => {
+      hasEnded = true;
+    }),
+  ];
+  debug.addBreakpoints([breakpoint]);
+  try {
+    await commands.executeCommand('workbench.action.debug.start');
+    const stopped = await eventually('the breakpoint', () => {
+      const stop = events.find(({ event }) => event === 'stopped');
+      if (stop || !hasEnded) return stop;
+      throw new Error('The program ended without a stop');
+    });
+    assertEqual(stopped.body?.reason, 'breakpoint');
+    if (!session) throw new Error('No debug session has started');
+    const { stackFrames }: StackTrace = await session.customRequest(
+      'stackTrace',
+      { threadId: stopped.body?.threadId },
+    );
+    assertEqual(
+      stackFrames
+        .slice(0, 2)
+        .map(({ name, line, source }) => [
+          name,
+          line,
+          basename(source?.path ?? ''),
+        ]),
+      [
+        ['steps.double', 5, 'main.blood'],
+        ['steps.main', 10, 'main.blood'],
+      ],
+    );
+
+    await debug.stopDebugging(session);
+    await eventually('the end of the session', () => hasEnded || undefined);
+  } catch (error) {
+    throw new Error(`${String(error)}\n${log.join('\n')}`, { cause: error });
+  } finally {
+    debug.removeBreakpoints([breakpoint]);
+    for (const subscription of subscriptions) subscription.dispose();
+  }
+};
+
 const definitionsAt = async (
   document: TextDocument,
   position: Position,
@@ -135,6 +290,15 @@ const quickFixesFor = (
     range,
     'quickfix',
   );
+
+/**
+ * VS Code takes back a request for quick fixes when another extension, such as
+ * one of its own, registers some in the meantime. An editor then asks again.
+ */
+const unlessCancelled = (error: unknown): undefined => {
+  if (error instanceof Error && error.name === 'Canceled') return undefined;
+  throw error;
+};
 
 const nonEmpty = <Item>(items: readonly Item[]): readonly Item[] | undefined =>
   items.length > 0 ? items : undefined;
@@ -582,8 +746,14 @@ export const run = (): Promise<void> =>
             .filter((title) => title.includes('blood pkg')),
           ['Run `blood pkg lock`'],
         );
-        await rm(folder, { recursive: true });
+        // The file is still open. The retries are for a lint that ends soon,
+        // because Windows keeps the folder in which a program runs.
+        await rm(folder, { recursive: true, maxRetries: 10, retryDelay: 100 });
       },
+    },
+    {
+      name: 'stops at a breakpoint and shows the call stack',
+      run: debugProgram,
     },
     {
       name: 'offers to run a program and runs it',
@@ -742,23 +912,32 @@ pub fn open() -> bool {
             'pub struct Bust {}',
             'pub struct Bust {} ',
           );
-          const errors = await eventually('the errors of the lint', () => {
-            const found = diagnosticsFrom(uri, 'blood');
-            return found.length === 4 ? found : undefined;
+          // The first errors can be from before the save. They have no fixes,
+          // because their places in the new text would be a guess.
+          const titles = await eventually('errors with fixes', async () => {
+            const errors = diagnosticsFrom(uri, 'blood');
+            const found = await Promise.all(
+              errors.map(
+                async (error) =>
+                  [
+                    codeOf(error),
+                    typeof error.code,
+                    (
+                      (await quickFixesFor(uri, error).then(
+                        undefined,
+                        unlessCancelled,
+                      )) ?? []
+                    )
+                      .map(({ title }) => title)
+                      // VS Code adds these for its own assistant.
+                      .filter((title) => !/^(?:Fix|Explain)$/.test(title)),
+                  ] as const,
+              ),
+            );
+            const isComplete =
+              found.length === 4 && found.every(([, , fixes]) => fixes.length);
+            return isComplete ? found : undefined;
           });
-          const titles = await Promise.all(
-            errors.map(
-              async (error) =>
-                [
-                  codeOf(error),
-                  typeof error.code,
-                  (await quickFixesFor(uri, error))
-                    .map(({ title }) => title)
-                    // VS Code adds these for its own assistant.
-                    .filter((title) => !/^(?:Fix|Explain)$/.test(title)),
-                ] as const,
-            ),
-          );
           assertEqual(
             titles.toSorted(([a], [b]) => String(a).localeCompare(String(b))),
             [
@@ -783,7 +962,7 @@ pub fn open() -> bool {
               ],
             ],
           );
-          const failure = errors.find(
+          const failure = diagnosticsFrom(uri, 'blood').find(
             (error) => codeOf(error) === 'unhandled_failure',
           );
           const [fix] = failure ? await quickFixesFor(uri, failure) : [];
@@ -1038,6 +1217,56 @@ pub fn open() -> bool {
           },
         );
         assertEqual(first?.range.start, second?.range.start);
+      },
+    },
+    {
+      name: 'reports the errors of a task whose root is a full path',
+      run: async () => {
+        // Not a package of another test, whose tasks leave their errors behind.
+        const root = file('byPath').fsPath;
+        await mkdir(root);
+        await writeFile(
+          join(root, 'package.blood'),
+          'Package {\n    name: "by_path"\n    version: "0.1.0"\n}\n',
+        );
+        await writeFile(
+          join(root, 'wrong.blood'),
+          'namespace by_path\n\npub fn count() -> u64 { "one" }\n',
+        );
+        const { uri: wrong } = await open('byPath/wrong.blood');
+        const settings = file('.vscode');
+        const task = {
+          type: 'blood',
+          label: 'by path',
+          command: 'check',
+          // People write the drive in capitals, and VS Code does not.
+          root: root.replace(/^[a-z]:/, (drive) => drive.toUpperCase()),
+        };
+        await mkdir(settings.fsPath, { recursive: true });
+        await writeFile(
+          join(settings.fsPath, 'tasks.json'),
+          JSON.stringify({ version: '2.0.0', tasks: [task] }),
+        );
+        try {
+          const configured = await eventually(
+            'the task of the file',
+            async () =>
+              (await tasks.fetchTasks({ type: 'blood' })).find(
+                ({ name }) => name === task.label,
+              ),
+          );
+          await eventually('the error of the language server', () =>
+            diagnosticsFrom(wrong, 'blood').length === 1 ? true : undefined,
+          );
+          assertEqual(await runTask(configured), 1);
+          await eventually(
+            'the error of the task',
+            () => diagnosticsFrom(wrong, 'blood').length === 2 || undefined,
+            10_000,
+          );
+        } finally {
+          await rm(settings.fsPath, { recursive: true });
+        }
       },
     },
     {

@@ -70,6 +70,24 @@ test('a failed lookup is tried again, but not at once', async () => {
   expect(warnings).toHaveLength(1);
 });
 
+test('a restart waits until the last listing has left its folder', async () => {
+  const events: string[] = [];
+  const first = sessionWith(async () => {
+    // Blood needs a moment to end, and works in the folder until then.
+    await Bun.sleep(50);
+    events.push('ended');
+    return '';
+  });
+  const libraries = createLibraries(first.session, storage);
+  const listing = libraries.get('0.0.20');
+  while (first.commands.length === 0) await Bun.sleep(1);
+  await libraries.dispose();
+  events.push('disposed');
+  expect(await listing).toBe(undefined);
+  expect(events).toEqual(['ended', 'disposed']);
+  expect(await readdir(join(storage, 'standard-library'))).toEqual([]);
+});
+
 test('the index of another window stays', async () => {
   const day = 24 * 60 * 60 * 1000;
   for (const [name, age] of [

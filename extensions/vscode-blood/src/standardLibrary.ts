@@ -114,7 +114,8 @@ export const createLibraries = (
   storage: string,
 ): {
   readonly get: (version: string) => Promise<StandardLibrary | undefined>;
-  readonly dispose: () => void;
+  /** Resolves when no listing uses the shared folder any more. */
+  readonly dispose: () => Promise<void>;
 } => {
   const { output } = session;
   const parent = join(storage, 'standard-library');
@@ -239,6 +240,9 @@ export const createLibraries = (
       });
       return library;
     },
-    dispose: () => lifetime.abort(),
+    dispose: async () => {
+      lifetime.abort();
+      await Promise.all([...libraries.values()].map(({ library }) => library));
+    },
   };
 };

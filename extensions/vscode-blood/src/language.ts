@@ -70,16 +70,18 @@ export const registerLanguageHelp = (
     registerQuickFixes(offers, names.lookup),
     languages.registerHoverProvider(OWN_FILES, {
       provideHover: async (document, position, token) => {
+        const askedAt = performance.now();
         await placed(document);
-        return offers(document, 'hoverProvider')
+        return offers(document, 'hoverProvider', askedAt)
           ? undefined
           : hover(document, position, undefined, token);
       },
     }),
     languages.registerDefinitionProvider(OWN_FILES, {
       provideDefinition: async (document, position, token) => {
+        const askedAt = performance.now();
         await placed(document);
-        return offers(document, 'definitionProvider')
+        return offers(document, 'definitionProvider', askedAt)
           ? undefined
           : names.definition(document, position, askNothing, token);
       },

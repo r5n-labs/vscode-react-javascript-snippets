@@ -104,6 +104,7 @@ const { CancellationError } = await import('vscode');
 const {
   correctMessage,
   correctRequest,
+  functionName,
   mainOf,
   pickLldbDap,
   readLaunch,
@@ -224,8 +225,8 @@ describe('messages of the debugger', () => {
       event: 'capabilities',
       body: { capabilities: { supportsRestartRequest: true } },
     };
-    correctMessage(answer);
-    correctMessage(event);
+    correctMessage(answer, '0.0.22');
+    correctMessage(event, '0.0.22');
 
     expect(answer.body).toEqual({
       supportsRestartRequest: false,
@@ -248,7 +249,7 @@ describe('messages of the debugger', () => {
       command: 'stackTrace',
       body: { stackFrames: [{ ...standard }, { ...own }, { ...machineCode }] },
     };
-    correctMessage(message, (path) => path === '/app/main.blood');
+    correctMessage(message, '0.0.22', (path) => path === '/app/main.blood');
 
     expect(message.body.stackFrames as unknown[]).toEqual([
       { name: 'std.Vec.push', presentationHint: 'subtle' },
@@ -256,6 +257,59 @@ describe('messages of the debugger', () => {
       machineCode,
     ]);
   });
+});
+
+test('names functions as their source does, not as the linker does', () => {
+  const hash = '520580992d273ec331070837b7851577';
+  const instance = '482d88a96d615cd862f9d5820a756441f1efeafd6e992';
+  // Link names of blood 0.0.22.
+  for (const [name, expected] of [
+    [`blood$my_app_my_app.Pair.first$${hash}`, 'my_app.Pair.first'],
+    [`blood$my_app_my_app.main_${instance}$${hash}`, 'my_app.main'],
+    [`blood$my_app_main$${hash}`, 'main'],
+    [`blood$std.Vec.push$${hash}`, 'std.Vec.push'],
+    [`blood$other_other.run$${hash}`, 'other_other.run'],
+    ['my_app.main', 'my_app.main'],
+    ['__blood_trap_bounds', '__blood_trap_bounds'],
+  ] as const) {
+    expect(functionName(name, 'my_app')).toBe(expected);
+  }
+
+  const message = {
+    command: 'stackTrace',
+    body: {
+      stackFrames: [
+        {
+          name: `blood$app_app.main$${hash}`,
+          source: { path: '/app/a.blood' },
+        },
+        { name: `blood$std.Vec.push$${hash}`, source: { path: '/app/std/x' } },
+      ],
+    },
+  };
+  correctMessage(
+    message,
+    '0.0.22',
+    (path) => path === '/app/a.blood',
+    () => 'app',
+  );
+  expect(message.body.stackFrames as unknown[]).toEqual([
+    { name: 'app.main', source: { path: '/app/a.blood' } },
+    { name: 'std.Vec.push', presentationHint: 'subtle' },
+  ]);
+});
+
+test.each([
+  ['0.0.20', 'Blood 0.0.20 does not describe variables'],
+  ['0.0.22', 'This version of LLDB'],
+])('explains missing variables for Blood %s', (version, expected) => {
+  const message = {
+    event: 'output',
+    body: { output: 'warning: ... has no plugin for the language "x"' },
+  };
+  correctMessage(message, version);
+
+  expect(message.body.output).toContain(expected);
 });
 
 const start = (id: string, configuration: DebugConfiguration) =>

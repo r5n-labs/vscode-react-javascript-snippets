@@ -412,7 +412,9 @@ export const resolveTask = async (
   const root = expandFolders(request.root ?? '.', base);
   if (base === undefined && !isAbsolute(root)) return undefined;
 
-  const directory = resolve(base ?? sep, root);
+  // VS Code writes the drive of a Windows path with a small letter, and people
+  // do not. The matchers need the form that all other paths have.
+  const directory = Uri.file(resolve(base ?? sep, root)).fsPath;
   const suffix = await findMatcherSuffix(
     await findProjectRoot(directory),
     folder,
