@@ -245,7 +245,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "markdownDescription": "Absolute path of the `blood` binary. When empty, the extension takes the first one that works on `PATH` and then in `~/.blood/bin`."
+          "markdownDescription": "Absolute path of the `blood` binary. When empty, the extension takes the first one that works on `PATH` and then in the folder of Blood's installer: `~/.blood/bin`, or `%LOCALAPPDATA%\\Programs\\Blood\\bin` on Windows."
         },
         "bloodTools.server.enabled": {
           "type": "boolean",

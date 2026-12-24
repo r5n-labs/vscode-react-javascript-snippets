@@ -20,6 +20,7 @@ All notable changes to Blood Lang Tools are listed here. The format follows [Kee
 - Commands that create a project, open the guide of your Blood version and explain an error code, and a walkthrough for the first steps.
 - Colours for Blood code blocks in Markdown files.
 - A new empty `.blood` file gets the `namespace` line that its folder shares.
+- First, untested support for the experimental release of Blood for Windows on x86-64. See the README for its limits.
 
 ### Changed
 
