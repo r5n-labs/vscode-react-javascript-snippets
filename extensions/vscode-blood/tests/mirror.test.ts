@@ -10,7 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, win32 } from 'node:path';
+import { dirname, join, posix, win32 } from 'node:path';
 
 import {
   createMirror,
@@ -175,7 +175,10 @@ test('files have the names that blood gives them, on Windows too', () => {
   expect(projectPath(String.raw`C:\work\app`, file, win32)).toBe(
     'src/main.blood',
   );
-  expect(projectPath('/work/app', '/work/app/a\\b.blood')).toBe('a\\b.blood');
+  // Elsewhere a file can have a backslash in its name.
+  expect(projectPath('/work/app', '/work/app/a\\b.blood', posix)).toBe(
+    'a\\b.blood',
+  );
 });
 
 test('the folder of the copy does not appear in answers', () => {

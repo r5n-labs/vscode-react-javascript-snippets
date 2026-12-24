@@ -272,13 +272,14 @@ describe('the packages of a workspace', () => {
       ['tools.aid', 'tools.open'].map(
         (name) => found?.tableFor(file).get(name)?.file,
       );
-    expect(seenIn(join('one', 'tools.blood'))).toEqual([
-      join('one', 'tools.blood'),
-      join('two', 'tools.blood'),
+    // Files of a project have the names that blood gives them, on Windows too.
+    expect(seenIn('one/tools.blood')).toEqual([
+      'one/tools.blood',
+      'two/tools.blood',
     ]);
-    expect(seenIn(join('two', 'tools.blood'))).toEqual([
-      join('two', 'tools.blood'),
-      join('two', 'tools.blood'),
+    expect(seenIn('two/tools.blood')).toEqual([
+      'two/tools.blood',
+      'two/tools.blood',
     ]);
   });
 });

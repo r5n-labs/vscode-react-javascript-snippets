@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { dirname, join } from 'node:path';
 
 import { MINIMUM_VERSION } from '../src/binary';
 import {
@@ -137,5 +138,5 @@ test('nested roots and other commands do not share a database folder', () => {
   expect(outer).not.toBe(databaseFolder('/storage', '/work/app/tools', 'lsp'));
   expect(outer).not.toBe(databaseFolder('/storage', '/work/app', 'lint'));
   expect(outer).toBe(databaseFolder('/storage', '/work/app', 'lsp'));
-  expect(outer).toStartWith('/storage/');
+  expect(dirname(dirname(outer))).toBe(join('/storage'));
 });

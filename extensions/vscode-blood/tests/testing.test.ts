@@ -14,7 +14,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import type { ProcessResult } from '../src/process';
 import type { BloodSession } from '../src/session';
@@ -156,7 +156,9 @@ let restart = (): void => undefined;
 const list = async (): Promise<ProcessResult> => {
   listings += 1;
   const rows: object[] = [];
-  for await (const file of new Bun.Glob('**/*.blood').scan(base)) {
+  for await (const path of new Bun.Glob('**/*.blood').scan(base)) {
+    // blood writes `/` on every system.
+    const file = path.split(sep).join('/');
     // No package has this folder.
     if (file.startsWith('loose/')) continue;
     const source = await Bun.file(join(base, file)).text();
