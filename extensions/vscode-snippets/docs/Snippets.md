@@ -9,7 +9,7 @@ _TypeScript_ has own components and own snippets. Use search or just type `ts` b
 
 Component snippets use the current filename by default. Set `componentNameSource` to `directoryForIndex` to use the parent directory for `index.*` files.
 
-I.E. `tsrcc`
+I.E. `tsrcc`. Snippets with types appear only in TypeScript files.
 
 - The snippets of [libraries](#libraries) appear after you add them to `libraries`.
 - The snippets under [tests](#tests) appear only in test files, such as `*.test.*`, `*.spec.*` or anything in `__tests__`, `tests` or `e2e`.
@@ -42,6 +42,7 @@ I.E. `tsrcc`
 | `useSyncExternalStoreSnippet→` | `const value = useSyncExternalStore(subscribe, getSnapshot)` (React 18+) |
 |                        `tsus→` | `const [state, setState] = useState<Type>(initialValue)`                 |
 |                      `tsuref→` | `const ref = useRef<HTMLDivElement>(null)`                               |
+|                       `tsuas→` | `useActionState` for a form, with the types of the state and `FormData`  |
 |                      `tsured→` | `State`, `Action` and a typed reducer for `useReducer`                   |
 
 ### Basic Methods
@@ -118,8 +119,8 @@ I.E. `tsrcc`
 |      `ssf→` | `this.setState((state, props) => { return { } })`                              |
 |    `props→` | `this.props.propName`                                                          |
 |    `state→` | `this.state.stateName`                                                         |
-| `rcontext→` | `const $2 = React.createContext()`                                             |
-|     `cref→` | `this.$2Ref = React.createRef()`                                               |
+| `rcontext→` | `const $2 = createContext($3)`                                                 |
+|     `cref→` | `this.$2Ref = createRef()`                                                     |
 |      `bnd→` | `this.methodName = this.methodName.bind(this)`                                 |
 
 ### React Native
@@ -156,6 +157,8 @@ I.E. `tsrcc`
 | `tsrxhooks→` | typed `useAppDispatch` and `useAppSelector` (React Redux 9.1+) |
 
 ### PropTypes
+
+React 19 ignores PropTypes and gives no warning. Use TypeScript instead, or hide these snippets with `legacySnippets`.
 
 |   Prefix | Method                                   |
 | -------: | ---------------------------------------- |
@@ -221,15 +224,17 @@ I.E. `tsrcc`
 
 ### Modern React
 
-|      Prefix | Method                                                                 |
-| ----------: | ---------------------------------------------------------------------- |
-|    `rroot→` | Whole file that renders an app with `createRoot` (React 18+)           |
-|    `rlazy→` | `const Name = lazy(() => import('module'))`                            |
-|     `ract→` | `<Activity mode={isVisible ? 'visible' : 'hidden'}>` (React 19.2+)     |
-|      `rvt→` | `<ViewTransition>` (React 19.3+)                                       |
-|   `rafref→` | Arrow function component that takes `ref` as a prop (React 19+)        |
-| `tsrafref→` | `rafref` with the props of an element, such as `ComponentProps<'div'>` |
-|    `tsctx→` | Typed context with its provider and a hook that checks for it          |
+|      Prefix | Method                                                                        |
+| ----------: | ----------------------------------------------------------------------------- |
+|    `rroot→` | Whole file that renders an app with `createRoot` (React 18+)                  |
+|    `rlazy→` | `const Name = lazy(() => import('module'))`                                   |
+|     `rsus→` | `<Suspense fallback={fallback}>`                                              |
+|    `rerrb→` | Error boundary that shows its `fallback` prop, with types in TypeScript files |
+|     `ract→` | `<Activity mode={isVisible ? 'visible' : 'hidden'}>` (React 19.2+)            |
+|      `rvt→` | `<ViewTransition>` (React 19.3+)                                              |
+|   `rafref→` | Arrow function component that takes `ref` as a prop (React 19+)               |
+| `tsrafref→` | `rafref` with the props of an element, such as `ComponentProps<'div'>`        |
+|    `tsctx→` | Typed context with its provider and a hook that checks for it                 |
 
 ### React Router v6.4+ Setup
 

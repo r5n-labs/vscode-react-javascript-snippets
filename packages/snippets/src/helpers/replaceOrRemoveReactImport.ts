@@ -22,7 +22,9 @@ export const replaceOrRemoveReactImport = (body: string[]): string[] => {
   }
 
   bodyCopy.splice(reactImportIndex, 1);
-  if (body[reactImportIndex + 1] === '') {
+  // Other imports above it still need the empty line below it.
+  const isAfterImport = (body[reactImportIndex - 1] ?? '') !== '';
+  if (body[reactImportIndex + 1] === '' && !isAfterImport) {
     bodyCopy.splice(reactImportIndex, 1);
   } else if (body[reactImportIndex - 1] === '') {
     bodyCopy.splice(reactImportIndex - 1, 1);

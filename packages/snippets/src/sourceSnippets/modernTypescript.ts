@@ -1,12 +1,14 @@
 import { Placeholders, SnippetMapping, TYPESCRIPT_SCOPE } from '../types';
 
 type ModernTypescriptMapping = {
+  reactErrorBoundaryTypescript: 'rerrb';
   reactRootTypescript: 'rroot';
   typescriptContext: 'tsctx';
   typescriptReactArrowFunctionComponentWithRef: 'tsrafref';
   typescriptReduxHooks: 'tsrxhooks';
   typescriptReduxSlice: 'tsrxslice';
   typescriptReduxThunk: 'tsrxthunk';
+  typescriptUseActionState: 'tsuas';
   typescriptUseReducer: 'tsured';
   typescriptUseRef: 'tsuref';
   typescriptUseState: 'tsus';
@@ -52,6 +54,21 @@ const useReducer: ModernTypescriptSnippet = {
   scope: TYPESCRIPT_SCOPE,
 };
 
+const useActionState: ModernTypescriptSnippet = {
+  key: 'typescriptUseActionState',
+  prefix: 'tsuas',
+  body: [
+    'const [state, submitAction, isPending] = useActionState(',
+    `  async (previousState: ${Placeholders.SecondTab}, formData: FormData): Promise<${Placeholders.SecondTab}> => {`,
+    `    ${Placeholders.FirstTab}`,
+    '  },',
+    `  ${Placeholders.ThirdTab},`,
+    ');',
+  ],
+  description: 'useActionState for a form, with types (React 19+)',
+  scope: TYPESCRIPT_SCOPE,
+};
+
 const context: ModernTypescriptSnippet = {
   key: 'typescriptContext',
   prefix: 'tsctx',
@@ -93,6 +110,35 @@ const componentWithRef: ModernTypescriptSnippet = {
   ],
   description: 'Creates a component that takes ref as a prop (React 19+)',
   scope: 'typescriptreact',
+};
+
+const errorBoundary: ModernTypescriptSnippet = {
+  key: 'reactErrorBoundaryTypescript',
+  prefix: 'rerrb',
+  body: [
+    "import { Component, type ErrorInfo, type ReactNode } from 'react';",
+    '',
+    'type Props = { children: ReactNode; fallback: ReactNode };',
+    'type State = { hasError: boolean };',
+    '',
+    `export class ${Placeholders.ComponentName} extends Component<Props, State> {`,
+    '  state: State = { hasError: false };',
+    '',
+    '  static getDerivedStateFromError(): State {',
+    '    return { hasError: true };',
+    '  }',
+    '',
+    '  componentDidCatch(error: unknown, info: ErrorInfo) {',
+    `    ${Placeholders.FirstTab}`,
+    '  }',
+    '',
+    '  render() {',
+    '    return this.state.hasError ? this.props.fallback : this.props.children;',
+    '  }',
+    '}',
+  ],
+  description: 'Creates an error boundary that shows a fallback',
+  scope: TYPESCRIPT_SCOPE,
 };
 
 const reactRoot: ModernTypescriptSnippet = {
@@ -183,10 +229,12 @@ const reduxHooks: ModernTypescriptSnippet = {
 export default [
   componentWithRef,
   context,
+  errorBoundary,
   reactRoot,
   reduxHooks,
   reduxSlice,
   reduxThunk,
+  useActionState,
   useReducer,
   useRef,
   useState,

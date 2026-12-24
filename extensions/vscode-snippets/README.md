@@ -4,14 +4,17 @@ Snippets for React, React Native, Redux, JavaScript and TypeScript. Type a short
 
 For example, `tsrafce` in a file called `user-card.tsx` gives you:
 
+<!-- prettier-ignore -->
 ```tsx
-type Props = {};
+type Props = {}
 
 const UserCard = (props: Props) => {
-  return <>first</>;
-};
+  return (
+    <>first</>
+  )
+}
 
-export default UserCard;
+export default UserCard
 ```
 
 ## Install
@@ -38,6 +41,7 @@ Do you still have `dsznajder.es7-react-js-snippets`? See [how to move](#moving-f
 | `rxslice`          | Redux Toolkit slice                                        |
 | `imp`              | `import … from '…'`                                        |
 | `rroot`            | A file that renders your app with `createRoot`             |
+| `rerrb`, `rsus`    | An error boundary, and `Suspense` with a fallback          |
 | `clg`              | `console.log()`                                            |
 | `desc`, `test`     | `describe` and `test` blocks, in test files                |
 | `stest`            | A test of a component with Testing Library, in test files  |
@@ -61,7 +65,7 @@ All settings start with `reactSnippets.settings.` and apply to every window. VS 
 | Setting                      | Default             | Meaning                                                                                                                       |
 | ---------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `importReactOnTop`           | `false`             | Add `import React from 'react'` to components, for projects from before React 17.                                             |
-| `typescript`                 | `true`              | Include the TypeScript snippets: `ts*`, `exptp` and `expint`.                                                                 |
+| `typescript`                 | `true`              | Include the snippets with types, such as `ts*`, `exptp` and `expint`, in TypeScript files.                                    |
 | `languageScopes`             | all four, see below | Languages that get the snippets, separated by commas.                                                                         |
 | `typescriptPropsStatePrefix` | `type`              | Declare props and state with `type` or `interface`.                                                                           |
 | `typescriptPropsNaming`      | `generic`           | Name the props type `Props` (`generic`) or after the component, such as `ButtonProps` (`component`).                          |
@@ -70,7 +74,7 @@ All settings start with `reactSnippets.settings.` and apply to every window. VS 
 | `semicolons`                 | `false`             | End statements with semicolons.                                                                                               |
 | `quotes`                     | `single`            | Use `single` or `double` quotes.                                                                                              |
 | `reactRouterPackage`         | `react-router`      | Package of the React Router imports. Use `react-router-dom` for React Router v6.                                              |
-| `legacySnippets`             | `true`              | Include the snippets for class components, PropTypes and Redux `connect`.                                                     |
+| `legacySnippets`             | `true`              | Include the snippets for class components, PropTypes and Redux `connect`. React 19 ignores PropTypes.                         |
 | `libraries`                  | `[]`                | Add snippets for `nextjs`, `tanstack-query`, `vitest`, `zod` and `zustand`.                                                   |
 
 The default of `languageScopes` is `typescript,typescriptreact,javascript,javascriptreact`.
