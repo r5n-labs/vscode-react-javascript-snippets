@@ -221,6 +221,14 @@ test('a skipped test reaches the definition as well', () => {
   ).toEqual({ _tag: 'Found', names: ['lib.a', 'lib.later'], gap: undefined });
 });
 
+test('refuses the tests of a folder with the same name', () => {
+  const answer = { scope: 'Local', choices: choose('lib.other'), refusals: [] };
+  expect(readReachingTests(exited(answer))).toMatchObject({ _tag: 'Refused' });
+  expect(
+    readReachingTests(exited({ ...answer, scope: 'Reaching' })),
+  ).toMatchObject({ _tag: 'Found' });
+});
+
 test('tells no tests apart from an error', () => {
   expect(readReachingTests(refuse('', 'no matching tests'))).toEqual({
     _tag: 'None',

@@ -164,6 +164,15 @@ export const readReachingTests = (result: ProcessResult): ReachingTests => {
     };
   }
 
+  // blood takes a name for a folder of the project first, if there is one.
+  if (answer['scope'] === 'Local') {
+    return {
+      _tag: 'Refused',
+      reason:
+        'a folder of the project has the same name, so blood would run the tests of that folder. Rename one of them',
+    };
+  }
+
   // A test with `@skip` reaches the definition too. The run then says why it
   // was skipped.
   const names = [
