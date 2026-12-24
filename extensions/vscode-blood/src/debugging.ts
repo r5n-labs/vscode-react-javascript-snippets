@@ -7,6 +7,7 @@ import {
   readFile,
   realpath,
   rm,
+  stat,
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import {
@@ -27,12 +28,15 @@ import {
   DebugAdapterExecutable,
   DebugConfigurationProviderTriggerKind,
   Disposable,
+  EvaluatableExpression,
   extensions,
   languages,
   ProgressLocation,
+  Range,
   window,
   workspace,
   type DebugConfiguration,
+  type DebugSession,
   type Memento,
   type TextDocument,
   type Uri,
@@ -40,12 +44,16 @@ import {
 } from 'vscode';
 
 import { WHOLE_FOLDER } from './files';
+import { findVariable } from './localVariables';
+import { pathStart, wordAt } from './nameText';
 import { requireCompiler, type FindCompiler } from './newProject';
 import { runProcess } from './process';
 import { findProjectRoot, parseEntry } from './roots';
 import { findNamespaces, maskSkipped, scanDeclarations } from './scan';
 import type { BloodSession } from './session';
 import { isOwnSource, listBloodFiles } from './sources';
+import type { Range as TextRange } from './statements';
+import { readSource, type Source } from './typedHoles';
 
 export const DEBUG_TYPE = 'blood';
 
@@ -55,7 +63,7 @@ const PACKAGE_MANIFEST = 'package.blood';
 const BARE_MAIN = 'main';
 const VARIABLES_EXPLAINED = 'debugVariablesExplained';
 const NO_VARIABLES =
-  'Blood does not describe variables to debuggers yet (0.0.20), so their values cannot be shown. Breakpoints, stepping and the call stack work.';
+  'Blood 0.0.20 does not describe variables to the debugger, so their values cannot be shown. Breakpoints, stepping and the call stack work. A newer Blood shows the values too.';
 /** blood writes the program under exactly the name that it gets. */
 const PROGRAM_SUFFIX = process.platform === 'win32' ? '.exe' : '';
 const XCODE_SELECT_TIMEOUT_MS = 10_000;
@@ -239,6 +247,23 @@ export const lldbCommands = (program: string): string[] => [
 ];
 
 /**
+ * Asks lldb-dap for no progress messages. When a session ends while lldb still
+ * loads symbols, their end never comes, and VS Code keeps them on the screen.
+ */
+export const correctRequest = (message: unknown): void => {
+  if (!isObject(message) || message['command'] !== 'initialize') return;
+  const { arguments: options } = message;
+  if (isObject(options)) options['supportsProgressReporting'] = false;
+};
+
+/** What lldb says once about a program without any variables. */
+const saysNoVariables = (message: unknown): boolean =>
+  isObject(message) &&
+  isObject(message['body']) &&
+  isText(message['body']['output']) &&
+  message['body']['output'].includes('no plugin for the language');
+
+/**
  * Corrects a message of the debugger before VS Code sees it.
  *
  * VS Code hands the message itself to a tracker, so a change reaches the
@@ -259,8 +284,8 @@ export const correctMessage = (
     capabilities['supportsRestartRequest'] = false;
   }
 
-  const { output, stackFrames } = body;
-  if (isText(output) && output.includes('no plugin for the language')) {
+  const { stackFrames } = body;
+  if (saysNoVariables(message)) {
     // lldb names another language here, and VS Code can show it as a message.
     body['category'] = 'console';
     body['output'] = `${NO_VARIABLES}\n`;
@@ -278,6 +303,28 @@ export const correctMessage = (
     delete frame['source'];
     frame['presentationHint'] = 'subtle';
   }
+};
+
+/**
+ * The variable or its field at an offset, such as `line.price`. Other words
+ * are left out: lldb can know a C symbol with the name of a Blood function.
+ */
+export const variableAt = (
+  source: Source,
+  offset: number,
+): TextRange | undefined => {
+  const { code } = source;
+  const word = wordAt(code, offset);
+  if (!word || /^\s*[({]/.test(code.slice(word.end))) return undefined;
+  const start = pathStart(code, word.start);
+  const path = code.slice(start, word.end);
+  if (path.includes('#') || /(?<!\.)\.$/.test(code.slice(0, start))) {
+    return undefined;
+  }
+  const [head = ''] = path.split('.');
+  return findVariable(source, start, head)
+    ? { start, end: word.end }
+    : undefined;
 };
 
 const readProgram = async (directory: string): Promise<Program[]> => {
@@ -375,6 +422,17 @@ const locateProgram = async (
     };
   }
   const base = resolve(folder ?? sep, root ?? '.');
+  const isFolder = await stat(base).then(
+    (found) => found.isDirectory(),
+    () => false,
+  );
+  if (!isFolder) {
+    // Otherwise the system says that the compiler does not exist.
+    return {
+      _tag: 'Refused',
+      reason: `"root" in launch.json names ${base}, which is not a folder`,
+    };
+  }
   if (entry !== undefined) {
     const directory =
       root === undefined ? ((await findProjectRoot(base)) ?? base) : base;
@@ -429,6 +487,8 @@ export const registerDebugging = (
   const lifetime = new AbortController();
   /** The program of each debug session, by the id of the session. */
   const running = new Map<string, Program>();
+  /** Debug sessions whose program has no description of its variables. */
+  const withoutVariables = new Set<string>();
   /** Programs that CodeLLDB starts again without asking this extension. */
   const lent = new Set<string>();
   /** The last step for each build folder. */
@@ -508,6 +568,14 @@ export const registerDebugging = (
     if (result.code === 0) {
       // For example that `dsymutil` is missing.
       if (text !== '') output.warn(`blood build ${entry}: ${text}`);
+      // blood takes `main` for `app.main` when no other `main` is loaded.
+      const built = /^ok: built (\S+) ->/m.exec(result.stdout)?.[1];
+      if (built !== undefined && built !== entry.replaceAll('r#', '')) {
+        return {
+          _tag: 'Failed',
+          reason: `The package does not load a function with the full name ${entry}, and blood would start ${built} instead. Files in the "unloaded" folders of ${PACKAGE_MANIFEST} cannot be debugged`,
+        };
+      }
       return { _tag: 'Built' };
     }
     output.error(`blood build ${entry} failed in ${directory}:\n${text}`);
@@ -680,12 +748,22 @@ export const registerDebugging = (
 
   const trackerFactory = {
     createDebugAdapterTracker: ({
+      id,
       configuration,
-    }: {
-      readonly configuration: DebugConfiguration;
-    }) =>
+    }: Pick<DebugSession, 'id' | 'configuration'>) =>
       isOurs(configuration)
-        ? { onDidSendMessage: (message: unknown) => correctMessage(message) }
+        ? {
+            onWillReceiveMessage: (message: unknown) => {
+              if (configuration.type === DEBUG_TYPE) correctRequest(message);
+            },
+            onDidSendMessage: (message: unknown) => {
+              if (saysNoVariables(message)) {
+                withoutVariables.add(id);
+                void explainVariables();
+              }
+              correctMessage(message);
+            },
+          }
         : undefined,
   };
 
@@ -715,19 +793,33 @@ export const registerDebugging = (
     }),
     debug.registerDebugAdapterTrackerFactory(DEBUG_TYPE, trackerFactory),
     debug.registerDebugAdapterTrackerFactory(CODELLDB.type, trackerFactory),
-    debug.onDidStartDebugSession(({ configuration }) => {
-      if (!isOurs(configuration) || configuration['noDebug'] === true) return;
-      void explainVariables();
-    }),
     debug.onDidTerminateDebugSession(({ id }) => {
+      withoutVariables.delete(id);
       void release(id);
     }),
-    // Without this VS Code asks lldb for the value of the word under the
-    // mouse. lldb knows no variables of Blood, but it can know a C symbol of
-    // the same name. An empty answer also keeps the normal hover.
+    // Without this VS Code asks for the value of every word under the mouse.
+    // An empty answer keeps the normal hover.
     languages.registerEvaluatableExpressionProvider(
       { language: 'blood' },
-      { provideEvaluatableExpression: () => undefined },
+      {
+        provideEvaluatableExpression: (document, position) => {
+          const id = debug.activeDebugSession?.id;
+          if (id !== undefined && withoutVariables.has(id)) return undefined;
+          const found = variableAt(
+            readSource(document.getText()),
+            document.offsetAt(position),
+          );
+          return (
+            found &&
+            new EvaluatableExpression(
+              new Range(
+                document.positionAt(found.start),
+                document.positionAt(found.end),
+              ),
+            )
+          );
+        },
+      },
     ),
   );
 

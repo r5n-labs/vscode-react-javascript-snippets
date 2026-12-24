@@ -7,6 +7,7 @@ import { delimiter, dirname, join } from 'node:path';
 import type { DebugConfiguration, Memento, Uri } from 'vscode';
 
 import type { BloodSession } from '../src/session';
+import { readSource } from '../src/typedHoles';
 
 type DebugSession = {
   readonly id: string;
@@ -59,7 +60,6 @@ await mock.module('vscode', () => ({
       return nothing;
     },
     registerDebugAdapterTrackerFactory: () => nothing,
-    onDidStartDebugSession: () => nothing,
     onDidTerminateDebugSession: (listener: typeof editor.end) => {
       editor.end = listener;
       return nothing;
@@ -103,11 +103,13 @@ await mock.module('vscode', () => ({
 const { CancellationError } = await import('vscode');
 const {
   correctMessage,
+  correctRequest,
   mainOf,
   pickLldbDap,
   readLaunch,
   registerDebugCheck,
   registerDebugging,
+  variableAt,
 } = await import('../src/debugging');
 
 test('names the main function of a file by its namespace', () => {
@@ -177,7 +179,42 @@ test('prefers the plain lldb-dap, then the newest LLVM', () => {
   );
 });
 
+test('asks for the values of variables and their fields only', () => {
+  const text = `namespace app
+fn total(line: Line) -> u64 {
+  let base = line.price * count(line)
+  "\${line.name} \${base} \${lines()[0].price}"
+}
+`;
+  const source = readSource(text);
+  const valueAt = (place: string): string | undefined => {
+    const found = variableAt(source, text.indexOf(place));
+    return found && text.slice(found.start, found.end);
+  };
+
+  expect(valueAt('base =')).toBe('base');
+  expect(valueAt('price *')).toBe('line.price');
+  expect(valueAt('line.price')).toBe('line');
+  expect(valueAt('name}')).toBe('line.name');
+  expect(valueAt('base}')).toBe('base');
+  for (const other of ['total', 'count(', 'Line)', 'price}', 'let']) {
+    expect(valueAt(other)).toBeUndefined();
+  }
+});
+
 describe('messages of the debugger', () => {
+  test('lldb is asked for no progress messages', () => {
+    const request = {
+      command: 'initialize',
+      arguments: { adapterID: 'blood', supportsProgressReporting: true },
+    };
+    correctRequest(request);
+    expect(request.arguments).toEqual({
+      adapterID: 'blood',
+      supportsProgressReporting: false,
+    });
+  });
+
   test('Restart never runs the old program', () => {
     const answer = {
       command: 'initialize',
@@ -237,9 +274,14 @@ const failureOf = (id: string, configuration: DebugConfiguration) =>
 const FAKE_BLOOD = `#!/bin/sh
 mkdir -p "$(dirname "$6")" "$8"
 case "$2" in
-  app.main) : > "$6" ;;
+  app.main) : > "$6"; echo "ok: built app.main -> $6" ;;
+  main)
+    # blood takes the short name for the only function that fits.
+    case "$PWD" in
+      */other) : > "$6"; echo "ok: built app.main -> $6" ;;
+      *) echo 'error: expected exactly one build entry: main' >&2; exit 1 ;;
+    esac ;;
   app.slow) exec sleep 60 ;;
-  main) echo 'error: expected exactly one build entry: main' >&2; exit 1 ;;
   *) printf '[load] rejected unbound_name: x (main.blood)\\n --> main.blood\\n' >&2
     exit 1 ;;
 esac
@@ -348,6 +390,19 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
     });
 
     expect(String(failure)).toContain('Write a `namespace` line');
+  });
+
+  test('never debugs another program for a main that is not loaded', async () => {
+    const configuration = { ...(await launch('other')), entry: 'main' };
+    const failure = await failureOf('unloaded', configuration);
+
+    expect(String(failure)).toContain('blood would start app.main instead');
+  });
+
+  test('says that the folder of "root" does not exist', async () => {
+    const failure = await launch('missing').catch(String);
+
+    expect(failure).toContain(`names ${join(folder, 'missing')}, which is not`);
   });
 
   test('Cancel stops a build, and another project does not wait for it', async () => {
