@@ -2,6 +2,25 @@
 
 All notable changes to Blood Lang Tools are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-25
+
+This version is made for Blood 0.0.23 and still works with Blood 0.0.20 to 0.0.22.
+
+### Added
+
+- `blood-lint.json` knows the rules `bare_interp_access` of Blood 0.0.21 and `diverging_binary_operand` of Blood 0.0.23.
+
+### Changed
+
+- Blood 0.0.23 refuses projects that pin an older version, but its language server starts all the same. The extension then shows the errors in your code, marks the pin, and offers to change it or to install the missing version.
+- The quick fix **Add `@derive(Copy)`** is no longer the preferred one with Blood 0.0.23, which leaves the choice to you.
+
+### Fixed
+
+- With Blood 0.0.23, completion, hover and go to definition find the names of fetched packages again. Blood now keeps these packages in one cache for all projects.
+- The names of fetched packages are up to date after `blood pkg lock`, without a change to a source file.
+- Opening a source file of a fetched package from that cache no longer looks for its tests or runs lint there.
+
 ## [0.4.1] - 2026-12-25
 
 ### Fixed
