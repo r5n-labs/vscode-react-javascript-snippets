@@ -1,7 +1,8 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { basename, dirname, join, posix } from 'node:path';
 
 import { projectPath } from './mirror';
+import { findPackageFolders } from './packages';
 import { isReadByBlood, listBloodFiles } from './sources';
 import {
   createSymbolTable,
@@ -34,6 +35,8 @@ export type ProjectSymbols = {
   /** Paths from the project root, as blood writes them. */
   readonly files: readonly string[];
   readonly sourceOf: (file: string) => Source | undefined;
+  /** Where a file is on this computer. Packages can be outside the project. */
+  readonly pathOf: (file: string) => string;
 };
 
 const IMPL = /^(?:(?:pub|priv)[ \t]+)*impl\b[^{\n]*\sfor\s[^{\n]*/gm;
@@ -108,14 +111,17 @@ const createTables = (
   };
 };
 
-/** Packages that blood has fetched for the project. */
-const listPackageFiles = async (root: string): Promise<string[]> => {
-  const parent = join(root, '.blood', 'pkgs');
-  const names = await readdir(parent).catch(() => []);
-  const files = await Promise.all(
-    names.map((name) => listBloodFiles(join(parent, name), isReadByBlood)),
+/** All files that a project is made of, by the paths that blood gives them. */
+const listFiles = async (root: string): Promise<Map<string, string>> => {
+  const packages = await findPackageFolders(root);
+  const lists = await Promise.all(
+    [{ name: '', path: root }, ...packages].map(async ({ name, path }) =>
+      (await listBloodFiles(path, isReadByBlood)).map(
+        (file) => [posix.join(name, projectPath(path, file)), file] as const,
+      ),
+    ),
   );
-  return files.flat();
+  return new Map(lists.flat());
 };
 
 /**
@@ -128,8 +134,10 @@ export const createProjectReader = (
 ): (() => Promise<ProjectSymbols | undefined>) => {
   let scanned = new Map<string, ScannedFile>();
 
-  const scan = async (path: string): Promise<ScannedFile | undefined> => {
-    const file = projectPath(root, path);
+  const scan = async (
+    file: string,
+    path: string,
+  ): Promise<ScannedFile | undefined> => {
     const known = scanned.get(file);
     const unsaved = unsavedText(path);
     if (unsaved !== undefined && known?.source.text === unsaved) return known;
@@ -147,16 +155,13 @@ export const createProjectReader = (
   };
 
   return async () => {
-    const paths = [
-      ...(await listBloodFiles(root, isReadByBlood)),
-      ...(await listPackageFiles(root)),
-    ];
-    if (paths.length > MAX_FILES) return undefined;
+    const paths = await listFiles(root);
+    if (paths.size > MAX_FILES) return undefined;
     const current = new Map<string, ScannedFile>();
     // One after another, so that a first look at a project does not block.
-    for (const path of paths) {
-      const file = await scan(path);
-      if (file) current.set(projectPath(root, path), file);
+    for (const [file, path] of paths) {
+      const found = await scan(file, path);
+      if (found) current.set(file, found);
     }
     scanned = current;
     const files = [...current.keys()];
@@ -167,6 +172,7 @@ export const createProjectReader = (
       packageOf,
       files,
       sourceOf: (file) => current.get(file)?.source,
+      pathOf: (file) => paths.get(file) ?? join(root, file),
     };
   };
 };

@@ -4,12 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import schema from '../schemas/blood-lint.schema.json';
-import { findBinary } from '../src/binary';
+import { findBinary, isOlderThan } from '../src/binary';
 import { runProcess } from '../src/process';
 import findings from './fixtures/lint/findings.json';
 
 const [known] = schema.properties.allow.items.anyOf;
 const rules = known?.enum ?? [];
+/** The first versions with the rules that Blood 0.0.20 does not have. */
+const ADDED: Readonly<Record<string, string>> = {
+  bare_interp_access: '0.0.21',
+  diverging_binary_operand: '0.0.23',
+};
 
 test('every rule has its own description', () => {
   // VS Code pairs the two lists by position.
@@ -45,7 +50,9 @@ test.skipIf(binary === undefined)(
     );
     const settings = {
       $schema: 'any',
-      allow: rules,
+      allow: rules.filter(
+        (rule) => !isOlderThan(binary.version, ADDED[rule] ?? '0'),
+      ),
       affine: ['app.Cursor'],
       lexicon: true,
     };

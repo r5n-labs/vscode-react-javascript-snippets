@@ -1429,6 +1429,35 @@ pub fn open() -> bool {
       },
     },
     {
+      name: 'marks a pin that Blood refuses',
+      run: async () => {
+        const broken = file('second/broken.blood');
+        const manifest = file('second/package.blood');
+        const original = await readFile(manifest.fsPath, 'utf8');
+        await open('second/broken.blood');
+
+        // Older than the oldest version that any Blood allows here. Since
+        // 0.0.23 the server runs all the same, and before that it ends.
+        await writeFile(
+          manifest.fsPath,
+          original.replace('{', '{\n    toolchain: "0.0.10"'),
+        );
+        const [problem] = await eventually('the error about the pin', () =>
+          nonEmpty(diagnosticsFrom(manifest, 'blood')),
+        );
+        assertEqual(problem?.message.includes('pins Blood 0.0.10'), true);
+        assertEqual(problem?.range.start.line, 1);
+
+        await writeFile(manifest.fsPath, original);
+        await eventually('the end of the error', () =>
+          diagnosticsFrom(manifest, 'blood').length === 0 ? true : undefined,
+        );
+        await eventually('the type error', () =>
+          nonEmpty(diagnosticsFrom(broken, 'blood')),
+        );
+      },
+    },
+    {
       name: 'publishes lint findings when a file is saved',
       run: async () => {
         const uri = file('demo/shapes.blood');

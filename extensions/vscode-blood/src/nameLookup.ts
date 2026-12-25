@@ -1,5 +1,3 @@
-import { join } from 'node:path';
-
 import {
   Disposable,
   Location,
@@ -266,7 +264,10 @@ export const createNameLookup = (
     return symbols;
   };
   const forget = (): void => projects.clear();
-  const watcher = workspace.createFileSystemWatcher('**/*.blood');
+  // Fetched packages can be outside the project, but the lock names them.
+  const watcher = workspace.createFileSystemWatcher(
+    '**/{*.blood,package.lock}',
+  );
   const subscriptions = Disposable.from(
     watcher,
     watcher.onDidChange(forget),
@@ -361,7 +362,7 @@ export const createNameLookup = (
     const source = project?.sourceOf(file);
     if (!library || !project || !source) return undefined;
     return {
-      document: closedDocument(Uri.file(join(root, file)), source),
+      document: closedDocument(Uri.file(project.pathOf(file)), source),
       source,
       table: joinTables(project.tableFor(file), library.symbols),
       root,
@@ -375,8 +376,11 @@ export const createNameLookup = (
     { file }: BloodSymbol,
   ): Promise<{ readonly uri: Uri; readonly source: Source } | undefined> => {
     if (root !== undefined) {
-      const source = (await projectOf(root))?.sourceOf(file);
-      if (source) return { uri: Uri.file(join(root, file)), source };
+      const project = await projectOf(root);
+      const source = project?.sourceOf(file);
+      if (project && source) {
+        return { uri: Uri.file(project.pathOf(file)), source };
+      }
     }
     const uri = standardUri(version, file);
     const known = standardSources.get(uri.path);

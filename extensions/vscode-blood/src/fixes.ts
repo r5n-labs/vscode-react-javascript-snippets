@@ -657,12 +657,14 @@ export const fixesForLint = (
       const declaration = findDeclarations(source).find(
         ({ name }) => name.start <= range.start && range.start < name.end,
       );
-      return isFixable && declaration
+      return declaration
         ? [
             {
               title: 'Add `@derive(Copy)`',
               edits: [addDerive(source, declaration, 'Copy')],
-              isPreferred: true,
+              // Since Blood 0.0.23 this is a choice: the type can also stay
+              // one that moves.
+              isPreferred: isFixable === true,
             },
           ]
         : [];

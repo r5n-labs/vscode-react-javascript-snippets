@@ -274,7 +274,7 @@ const missingAdapter = (platform: string): string => {
     case 'darwin':
       return 'Debugging Blood needs lldb-dap, which comes with Xcode and its Command Line Tools. Run `xcode-select --install` in a terminal, or install the extension CodeLLDB.';
     case 'win32':
-      return 'Debugging Blood needs an lldb-dap.exe on PATH that starts. It comes with LLVM for Windows, and it needs the version of Python that LLVM was built with: python310.dll for LLVM 20. Breakpoints do not work on Windows yet, because Blood 0.0.22 does not tell the debugger about lines.';
+      return 'Debugging Blood needs an lldb-dap.exe on PATH that starts. It comes with LLVM for Windows, and it needs the version of Python that LLVM was built with: python310.dll for LLVM 20. Breakpoints do not work on Windows yet, because Blood 0.0.23 does not tell the debugger about lines.';
     default:
       return 'Debugging Blood needs lldb-dap 18 or newer on PATH. It comes with the package `lldb` of most Linux distributions. The extension CodeLLDB works too.';
   }

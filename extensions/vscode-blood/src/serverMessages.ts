@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
 
 import { MINIMUM_VERSION, type BinaryLookup } from './binary';
+import { isInFetchedPackage } from './packages';
 
 export type ServerExit = {
   readonly code: number | null;
@@ -20,6 +21,12 @@ export type ServerFailure =
   | { readonly _tag: 'Refused'; readonly message: string }
   | { readonly _tag: 'Stopped'; readonly message: string };
 
+/** Why blood cannot run the version that a project asks for. */
+export type PinMismatch = Extract<
+  ServerFailure,
+  { readonly _tag: 'ToolchainMissing' | 'PinTooOld' }
+>;
+
 export type ServerState =
   | { readonly _tag: 'NoProject' }
   | { readonly _tag: 'TurnedOff' }
@@ -29,6 +36,8 @@ export type ServerState =
       /** The version the server itself reports. */
       readonly version?: string | undefined;
       readonly warning?: string | undefined;
+      /** The server runs, but not in the version that the project asks for. */
+      readonly mismatch?: PinMismatch | undefined;
     }
   | { readonly _tag: 'Failed'; readonly failure: ServerFailure };
 
@@ -85,31 +94,46 @@ export const createRestartBudget = (
   };
 };
 
+/** Reads what blood prints when it refuses to start. */
+const readRefusal = (stderr: readonly string[]): ServerFailure | undefined => {
+  const version = /toolchain (\d+\.\d+\.\d+) is not installed/.exec(
+    stderr.join('\n'),
+  )?.[1];
+  if (version !== undefined) return { _tag: 'ToolchainMissing', version };
+
+  const reason = stderr
+    .findLast((line) => line.startsWith('blood: '))
+    ?.slice('blood: '.length);
+  if (reason === undefined) return undefined;
+  // What follows the semicolon is advice for the command line.
+  const message = (reason.split('; ')[0] ?? reason).replace(/^\.\//, '');
+  const _tag = / pins Blood \S+, which is older than /.test(message)
+    ? 'PinTooOld'
+    : message.includes("'toolchain' wants a version")
+      ? 'PinInvalid'
+      : 'Refused';
+  return { _tag, message };
+};
+
+/**
+ * Since Blood 0.0.23 the server starts in its own version when it cannot run
+ * the one of the project, and says so. All other commands still refuse.
+ */
+export const parsePinNotice = (line: string): PinMismatch | undefined => {
+  if (!/; running \d+\.\d+\.\d+\S* instead\b/.test(line)) return undefined;
+  const reason = readRefusal([line]);
+  return reason?._tag === 'ToolchainMissing' || reason?._tag === 'PinTooOld'
+    ? reason
+    : undefined;
+};
+
 /** Finds out why a server process ended when nobody asked it to. */
 export const explainExit = (
   { code, signal, stderr }: ServerExit,
   wasReady: boolean,
 ): ServerFailure => {
-  if (!wasReady) {
-    const version = /toolchain (\d+\.\d+\.\d+) is not installed/.exec(
-      stderr.join('\n'),
-    )?.[1];
-    if (version !== undefined) return { _tag: 'ToolchainMissing', version };
-
-    const reason = stderr
-      .findLast((line) => line.startsWith('blood: '))
-      ?.slice('blood: '.length);
-    // What follows the semicolon is advice for the command line.
-    if (reason !== undefined) {
-      const message = (reason.split('; ')[0] ?? reason).replace(/^\.\//, '');
-      const _tag = / pins Blood \S+, which is older than /.test(message)
-        ? 'PinTooOld'
-        : message.includes("'toolchain' wants a version")
-          ? 'PinInvalid'
-          : 'Refused';
-      return { _tag, message };
-    }
-  }
+  const refusal = wasReady ? undefined : readRefusal(stderr);
+  if (refusal) return refusal;
   const how = signal === null ? `with status ${code}` : `by ${signal}`;
   return {
     _tag: 'Stopped',
@@ -175,6 +199,10 @@ export const describeRejected = (
   }
 };
 
+/** With a pin that is too old, the next start would end in the same way. */
+const actionFor = ({ _tag }: ServerFailure): 'changePin' | 'restart' =>
+  _tag === 'PinTooOld' ? 'changePin' : 'restart';
+
 export const describeState = (
   installedVersion: string,
   state: ServerState,
@@ -208,21 +236,28 @@ export const describeState = (
         action: 'showOutput',
       };
     case 'Running':
-      return state.warning === undefined
+      if (state.warning !== undefined) {
+        return {
+          ...status,
+          detail: state.warning,
+          severity: 'warning',
+          action: 'showOutput',
+        };
+      }
+      return state.mismatch === undefined
         ? { ...status, detail: 'Language server is running' }
         : {
             ...status,
-            detail: state.warning,
+            detail: describeFailure(state.mismatch),
             severity: 'warning',
-            action: 'showOutput',
+            action: actionFor(state.mismatch),
           };
     case 'Failed':
       return {
         ...status,
         detail: describeFailure(state.failure),
         severity: 'error',
-        // The next start would fail in the same way.
-        action: state.failure._tag === 'PinTooOld' ? 'changePin' : 'restart',
+        action: actionFor(state.failure),
       };
   }
 };
@@ -242,11 +277,11 @@ export const messageDocument = (params: unknown): string | undefined => {
 
 /**
  * Whether a change on disk can change diagnostics. A `*.blood` watcher also
- * reports the `.blood` folder, where blood keeps its store and fetched
- * packages.
+ * reports the `.blood` folder, where older versions of blood keep their store
+ * and fetched packages.
  */
 export const isProjectSource = (path: string): boolean =>
-  !/(?:^|[\\/])\.blood(?:[\\/]|$)/.test(path);
+  !/(?:^|[\\/])\.blood(?:[\\/]|$)/.test(path) && !isInFetchedPackage(path);
 
 /**
  * Whether a path, relative to its workspace folder, can be a folder that the

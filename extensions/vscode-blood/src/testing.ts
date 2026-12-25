@@ -28,6 +28,7 @@ import { untilAborted } from './abort';
 import { readSettings } from './config';
 import { debugTest } from './debugTest';
 import { projectPath } from './mirror';
+import { isInFetchedPackage } from './packages';
 import type { RunTestsByName } from './reachingTests';
 import type { BloodSession } from './session';
 import { isOwnSource, listBloodFiles } from './sources';
@@ -133,7 +134,8 @@ const isBloodFile = ({ uri, languageId }: TextDocument): boolean =>
   uri.scheme === 'file' && languageId === 'blood';
 
 const isInProject = (uri: Uri): boolean => {
-  if (uri.scheme !== 'file') return false;
+  // Go to definition opens files of packages that blood has fetched.
+  if (uri.scheme !== 'file' || isInFetchedPackage(uri.fsPath)) return false;
   const folder = workspace.getWorkspaceFolder(uri);
   return !folder || isProjectSource(relative(folder.uri.fsPath, uri.fsPath));
 };

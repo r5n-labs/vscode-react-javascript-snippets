@@ -11,6 +11,7 @@ import {
   isProjectSource,
   isSourceFolder,
   messageDocument,
+  parsePinNotice,
   parseServerWarning,
 } from '../src/serverMessages';
 
@@ -23,6 +24,12 @@ const NO_VERSION =
   "blood: ./package.blood: 'toolchain' wants a version pin like \"0.0.16\" (X.Y.Z, no leading 'v')";
 const BROKEN_MANIFEST =
   'blood lsp: discover failed: /work/my app/package.blood: 1:17: expected an unescaped identifier (1 to 128 bytes)';
+
+// Since 0.0.23 the server starts in its own version instead.
+const RUNS_WITHOUT =
+  'blood: toolchain 0.0.24 is not installed; running 0.0.23 instead (run `blood toolchain install 0.0.24` to install it)';
+const RUNS_NEWER =
+  'blood: ./package.blood pins Blood 0.0.21, which is older than the minimum allowed checkout pin 0.0.23; running 0.0.23 instead';
 
 const refused = (stderr: string) =>
   explainExit({ code: 2, signal: null, stderr: [stderr] }, false);
@@ -54,6 +61,30 @@ test('a version that is not plain X.Y.Z never reaches the install command', () =
   expect(
     refused('blood: toolchain 0.0.21;curl is not installed; run it')._tag,
   ).toBe('Refused');
+});
+
+test('a server in another version than the pinned one says why', () => {
+  const missing = parsePinNotice(RUNS_WITHOUT);
+  const tooOld = parsePinNotice(RUNS_NEWER);
+  expect(missing).toEqual({ _tag: 'ToolchainMissing', version: '0.0.24' });
+  expect(tooOld).toEqual({
+    _tag: 'PinTooOld',
+    message:
+      'package.blood pins Blood 0.0.21, which is older than the minimum allowed checkout pin 0.0.23',
+  });
+  // These end the server, and then its exit explains them.
+  for (const line of [NOT_INSTALLED, TOO_OLD, NO_VERSION, BROKEN_MANIFEST]) {
+    expect(parsePinNotice(line)).toBeUndefined();
+  }
+
+  const shown = [missing, tooOld].map((mismatch) =>
+    describeState('0.0.23', { _tag: 'Running', version: '0.0.23', mismatch }),
+  );
+  expect(shown.map(({ severity, action }) => [severity, action])).toEqual([
+    ['warning', 'restart'],
+    ['warning', 'changePin'],
+  ]);
+  expect(shown[0]?.detail).toContain('0.0.24');
 });
 
 test('a server that was ready is not explained by its earlier output', () => {
@@ -108,6 +139,12 @@ test("blood's own folder is not project source", () => {
   expect(isProjectSource('/work/app/.blood/pkgs/http/client.blood')).toBe(
     false,
   );
+  // Blood 0.0.23 keeps the packages of all projects here.
+  expect(
+    isProjectSource(
+      `/home/me/.cache/blood/v1/pkgs/${'0a'.repeat(32)}/client.blood`,
+    ),
+  ).toBe(false);
   expect(isProjectSource('/work/app/main.blood')).toBe(true);
   expect(isProjectSource('/work/my.blood/main.blood')).toBe(true);
 });

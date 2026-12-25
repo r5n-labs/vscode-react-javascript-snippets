@@ -60,7 +60,7 @@ Everything in the second table comes from your installed compiler: from `blood l
 
 ## What does not exist yet
 
-- Formatting. Blood 0.0.22 has no formatter.
+- Formatting. Blood 0.0.23 has no formatter.
 - Debugging of single files without a package.
 - VS Code for the Web.
 
@@ -78,7 +78,7 @@ Blood 0.0.21 is the first version with a release for Windows, and Blood calls it
 
 The tests of the extension also run on Windows, each day and with the latest Blood, in a real VS Code. They cover the language server, hover, completion, references, rename, quick fixes, tasks, the Run button, lint on save, and running tests. Some tests run on macOS and Linux only, such as those of creating a project, of package commands and of preparing a debug session. Nobody has tested the extension on Windows by hand yet.
 
-Breakpoints do not work on Windows. Blood 0.0.22 does not tell a debugger there which line a piece of the program belongs to. The `lldb-dap.exe` of LLVM also starts only with the version of Python that LLVM was built with, such as Python 3.10 for LLVM 20.
+Breakpoints do not work on Windows. Blood 0.0.23 does not tell a debugger there which line a piece of the program belongs to. The `lldb-dap.exe` of LLVM also starts only with the version of Python that LLVM was built with, such as Python 3.10 for LLVM 20.
 
 - Install Blood with its [guide for Windows](https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#install-it). It also needs LLVM and the Visual Studio Build Tools.
 - The extension looks for `blood.exe` on `PATH`, then in `%LOCALAPPDATA%\Programs\Blood\bin`. `bloodTools.path` must name a program, not a script such as `blood.cmd`.
@@ -120,7 +120,7 @@ Breakpoints do not work on Windows. Blood 0.0.22 does not tell a debugger there 
 
 Set breakpoints and press F5. Without a `launch.json`, this starts the `main` function of the open file, then the `entry` of its package, or asks you. When the program traps, for example at an index out of range, the debugger stops at that line. On macOS, a trap in a process that the program has forked ends that process with a signal while you debug.
 
-You see the values of variables if Blood describes them to the debugger. Blood 0.0.20 describes none. Blood 0.0.21 and 0.0.22 describe numbers, truth values and structs, but not every variable: enums, for example, are missing. A list shows its length and address, and a text only its address. This works with the LLDB of Xcode. The LLDB 21 of Linux shows no variables of a program that Blood 0.0.22 built.
+You see the values of variables if Blood describes them to the debugger. Blood 0.0.20 describes none. Blood 0.0.21 to 0.0.23 describe numbers, truth values and structs, but not every variable: enums, for example, are missing. A list shows its length and address, and a text only its address. This works with the LLDB of Xcode. The LLDB 21 of Linux shows no variables of a program that Blood 0.0.22 built.
 
 To debug a test, right-click its icon beside the line and choose **Debug Test**, or use the debug button in the Testing view. The debugger stops at your breakpoints and where an `assert` fails. Blood builds only functions for a debugger, so the extension builds the test as a function in a private copy of the project. This has some limits:
 
@@ -363,7 +363,9 @@ To keep your own dark theme and use these colours in `.blood` files only, add th
 
 **There are no diagnostics, symbols or tests.** Blood needs a `package.blood` or `workspace.blood` file in the folder of the file or in a folder above it. A single file without one gets highlighting and snippets, and a `run` task if it has a `main` function. Create a project with **Blood Lang Tools: New Project**. A syntax error in one file can also hide the tests and lint findings of the whole project until you fix it. A new file gets diagnostics after you save it for the first time.
 
-**The project pins another Blood version.** Blood 0.0.20 refuses a project whose manifest has a `toolchain` entry older than 0.0.20. The extension marks the entry and offers to change it; it never edits the manifest by itself. For a newer version, `blood` normally downloads the compiler, which is over 100 MB. The extension does that only when you accept its offer, but a task that you start works like `blood` in a terminal and downloads the version without asking.
+**The project pins another Blood version.** Blood refuses a project whose manifest has a `toolchain` entry that is too old: older than 0.0.23 for Blood 0.0.23, and older than 0.0.20 for the versions before it. The extension marks the entry and offers to change it; it never edits the manifest by itself. If the project needs a version that is not installed, the extension offers to download the compiler, which is over 100 MB. A task that you start works like `blood` in a terminal: Blood 0.0.23 asks before it downloads the version, and older versions download it without asking.
+
+Until the version is right, tests, lint and other features stay off. With Blood 0.0.23 you still see the errors in your code, but they come from the installed version, not from the one that the project names.
 
 **There is no Run button above a `main`.** Blood starts only a public `main` without parameters that returns nothing or `u8`. If the package names an `entry`, Blood before 0.0.22 refuses its other `main` functions that use a service.
 

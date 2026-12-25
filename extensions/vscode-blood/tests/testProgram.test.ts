@@ -345,7 +345,8 @@ pub fn many(n: u64) -> u64 fails { TooMany } { if n > 9 { fail TooMany { count: 
     ['same', /^0$/],
     ['with "quotes" and $5', /^0$/],
     ['checks', /^1 .*assert failed in std\.test\./],
-    ['fails', /^1 .*count: 1/],
+    // Blood before 0.0.23 prints the fields of the error, not its name.
+    ['fails', /^1 blood failure: (?:\{ count: 1 \}|app\.cart\.TooFew)$/],
     ['seeded', /^0$/],
     // What `blood test --seed 7` draws too.
     ['tape', /^1 .*cart_tests_debugged\.blood:17\)\n\d+ != 0/],

@@ -10,6 +10,7 @@ import {
 import { dirname, join, relative, sep } from 'node:path';
 
 import { WHOLE_FOLDER } from './files';
+import { PACKAGES } from './packages';
 import { isReadByBlood, listBloodFiles } from './sources';
 
 /** Above these, copying takes longer than an answer is worth. */
@@ -20,8 +21,6 @@ export const MIRROR_LIMITS: MirrorLimits = {
 };
 
 const LOCK_FILE = 'package.lock';
-/** Packages that blood has fetched. It checks that they are complete. */
-const PACKAGES = '.blood/pkgs';
 /** Where a copy was that also had files which blood does not read. */
 const OLD_COPY_FOLDER = 'project';
 
@@ -150,6 +149,8 @@ export const createMirror = (
 
     const lists = await Promise.all([
       listBloodFiles(root, isReadByBlood),
+      // Blood before 0.0.23 reads the packages here and checks that they are
+      // complete. Newer versions find them without a copy.
       listAll(join(root, PACKAGES)),
       [join(root, LOCK_FILE)],
     ]);

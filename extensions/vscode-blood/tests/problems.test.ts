@@ -434,6 +434,26 @@ const fixed = (
 };
 
 describe('a lint finding', () => {
+  // Since 0.0.23 blood leaves this to the user and calls it not fixable.
+  test.each([true, false])('about a copy, fixable: %p', (isFixable) => {
+    const { text, range } = marked('pub struct «P» { x: u64 }');
+    const code = readSource(text);
+    const finding = {
+      rule: 'unmarked_copy',
+      message: '',
+      severity: 'advice',
+      definition: 'p.P',
+      isFixable,
+    } as const;
+    const fixes = fixesForLint(code, finding, range, range);
+    expect(fixes.map(({ title, isPreferred }) => [title, isPreferred])).toEqual(
+      [['Add `@derive(Copy)`', isFixable]],
+    );
+    expect(apply(text, fixes[0]?.edits ?? [])).toBe(
+      '@derive(Copy)\npub struct P { x: u64 }',
+    );
+  });
+
   test.each([
     [
       'needless_clone',

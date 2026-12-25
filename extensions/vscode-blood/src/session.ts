@@ -30,7 +30,7 @@ export type BloodSession = {
   ) => Promise<ProcessResult>;
 };
 
-/** Without `--db` blood uses the store in the project root. */
+/** Without `--db` blood uses one store for each project root. */
 const storeOf = (root: string, args: readonly string[]): string => {
   const flag = args.indexOf('--db');
   return resolve(root, (flag >= 0 && args[flag + 1]) || '.blood');

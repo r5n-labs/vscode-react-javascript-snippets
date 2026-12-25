@@ -1,5 +1,3 @@
-import { join } from 'node:path';
-
 import {
   Disposable,
   languages,
@@ -326,9 +324,9 @@ export const registerImplementations = (
     const project = await lookup.projectOf(root);
     return (project?.files ?? []).flatMap((file) => {
       const source = project?.sourceOf(file);
-      return source
+      return project && source
         ? implementationsIn(source, contract, table).map((range) =>
-            locationIn(Uri.file(join(root, file)), source, range),
+            locationIn(Uri.file(project.pathOf(file)), source, range),
           )
         : [];
     });

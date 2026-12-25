@@ -99,7 +99,7 @@ export const RECORDS: Readonly<Record<string, Fields>> = {
     unloaded: { type: '[str]', doc: 'Path patterns of files to leave out.' },
     toolchain: {
       type: 'str',
-      doc: 'The exact Blood version for the project, such as `"0.0.20"`. In a workspace it belongs in `workspace.blood`.',
+      doc: 'The exact Blood version for the project, such as `"0.0.23"`. In a workspace it belongs in `workspace.blood`.',
     },
     trust: {
       type: 'Trust',
@@ -121,7 +121,7 @@ export const RECORDS: Readonly<Record<string, Fields>> = {
     },
     toolchain: {
       type: 'str',
-      doc: 'The exact Blood version for the project, such as `"0.0.20"`.',
+      doc: 'The exact Blood version for the project, such as `"0.0.23"`.',
     },
   },
   Dep: {

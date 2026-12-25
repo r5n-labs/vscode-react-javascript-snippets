@@ -72,7 +72,9 @@ import {
   isSourceFolder,
   MANIFESTS,
   messageDocument,
+  parsePinNotice,
   parseServerWarning,
+  type PinMismatch,
   type ServerExit,
   type ServerFailure,
   type ServerState,
@@ -102,7 +104,10 @@ const UNUSED_SERVER_DELAY_MS = 60_000;
 export type ServerRegistration = {
   readonly offers: ServerOffers;
   readonly placed: ServerPlaced;
-  /** Whether a project has no server because its last one failed. */
+  /**
+   * Whether the last server of a project failed, or runs in another version
+   * than the project asks for.
+   */
   readonly hasFailed: () => boolean;
   /** Resolves when every server process has ended. It never rejects. */
   readonly dispose: () => Promise<void>;
@@ -125,6 +130,8 @@ type ServerHost = {
   readonly placed: (uri: string) => Promise<void> | undefined;
   readonly onStateChange: () => void;
   readonly onFailure: (failure: ServerFailure) => void;
+  /** The server runs, but every other command refuses the project. */
+  readonly onMismatch: (mismatch: PinMismatch) => void;
 };
 
 type ProjectServer = {
@@ -238,6 +245,7 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
   let running: ServerProcess | undefined;
   /** blood reads the pinned version only when it starts. */
   let pin: string | undefined;
+  let mismatch: PinMismatch | undefined;
   let wasReady = false;
   let stopping = false;
   /**
@@ -328,6 +336,7 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
     );
     if (stopping) throw new Error('The language server is being stopped');
     wasReady = false;
+    mismatch = undefined;
     output.info(`[${label}] Starting blood lsp in ${root}`);
     // `TransportKind.stdio` would add `--stdio`, which blood refuses.
     const child = spawn(binary.path, ['lsp', '--db', host.database], {
@@ -340,6 +349,13 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
       stderr.push(line);
       if (stderr.length > STDERR_LINES_KEPT) stderr.shift();
       output.warn(`[${label}] ${line}`);
+      const notice = parsePinNotice(line);
+      if (notice && !stopping) {
+        mismatch = notice;
+        // The line can arrive before the first answer or after it.
+        if (state._tag === 'Running') setState({ ...state, mismatch });
+        host.onMismatch(notice);
+      }
       const warning = parseServerWarning(line);
       if (warning === undefined || stopping) return;
       setWarning(warning);
@@ -582,6 +598,7 @@ const createProjectServer = (root: string, host: ServerHost): ProjectServer => {
     setState({
       _tag: 'Running',
       version: client.initializeResult?.serverInfo?.version,
+      mismatch,
     });
     // Without its providers the extension goes on to answer alone.
     awaitProviders().catch(() => undefined);
@@ -692,14 +709,23 @@ export const registerServers = (
     unusedTimer = setTimeout(retireUnused, UNUSED_SERVER_DELAY_MS);
   };
 
-  const offerToolchain = async (version: string): Promise<void> => {
+  /** What a project has to do without until blood can run its version. */
+  const describeLoss = (isRunning: boolean): string =>
+    isRunning
+      ? `Blood ${binary.version} shows the errors for now, but tests, lint and other features stay off`
+      : 'Language features, tests and lint stay off';
+
+  const offerToolchain = async (
+    version: string,
+    isRunning: boolean,
+  ): Promise<void> => {
     if (offered.has(version)) return;
     offered.add(version);
     if (process.platform === 'win32') {
       // blood refuses `toolchain install` there.
       const show = 'Installation Guide';
       const action = await window.showWarningMessage(
-        `This project needs Blood ${version}, which is not installed. Language features stay off until it is. On Windows, Blood cannot install another version by itself.`,
+        `This project needs Blood ${version}, which is not installed. ${describeLoss(isRunning)} until it is. On Windows, Blood cannot install another version by itself.`,
         show,
       );
       if (action) await env.openExternal(Uri.parse(installGuide()));
@@ -707,7 +733,7 @@ export const registerServers = (
     }
     const install = `Install Blood ${version}`;
     const choice = await window.showWarningMessage(
-      `This project needs Blood ${version}, which is not installed. Language features stay off until it is. Installing it downloads over 100 MB.`,
+      `This project needs Blood ${version}, which is not installed. ${describeLoss(isRunning)} until it is. Installing it downloads over 100 MB.`,
       install,
     );
     if (choice !== install) return;
@@ -749,11 +775,12 @@ export const registerServers = (
   const showPinProblem = async (
     root: string,
     message: string,
+    isCurrent: () => boolean,
   ): Promise<void> => {
     const manifest = await rootManifest(root);
     const text = await readFile(manifest, 'utf8').catch(() => '');
     const pin = findToolchainPin(text);
-    if (!pin || servers.get(root)?.state()._tag !== 'Failed') return;
+    if (!pin || !isCurrent()) return;
     const problem = new Diagnostic(
       new Range(positionIn(text, pin.start), positionIn(text, pin.end)),
       message,
@@ -763,13 +790,17 @@ export const registerServers = (
     pinProblems.set(Uri.file(manifest), [problem]);
   };
 
-  const offerPin = async (root: string, message: string): Promise<void> => {
+  const offerPin = async (
+    root: string,
+    message: string,
+    isRunning: boolean,
+  ): Promise<void> => {
     const key = `${root} ${message}`;
     if (offered.has(key)) return;
     offered.add(key);
     const use = `Use Blood ${binary.version} in This Project`;
     const choice = await window.showErrorMessage(
-      `${message}. Language features, tests and lint stay off in ${basename(root)} until it names a newer version.`,
+      `${message}. ${describeLoss(isRunning)} in ${basename(root)} until it names a newer version.`,
       use,
     );
     if (choice === use) await changePin(root);
@@ -778,15 +809,17 @@ export const registerServers = (
   const handleFailure = async (
     root: string,
     failure: ServerFailure,
+    isRunning: boolean,
+    isCurrent: () => boolean,
   ): Promise<void> => {
     switch (failure._tag) {
       case 'ToolchainMissing':
-        return offerToolchain(failure.version);
+        return offerToolchain(failure.version, isRunning);
       case 'PinInvalid':
-        return showPinProblem(root, failure.message);
+        return showPinProblem(root, failure.message, isCurrent);
       case 'PinTooOld':
-        await showPinProblem(root, failure.message);
-        return offerPin(root, failure.message);
+        await showPinProblem(root, failure.message, isCurrent);
+        return offerPin(root, failure.message, isRunning);
       default:
         return undefined;
     }
@@ -795,7 +828,14 @@ export const registerServers = (
   const serverFor = (root: string): ProjectServer => {
     const existing = servers.get(root);
     if (existing) return existing;
-    const server = createProjectServer(root, {
+    const onProblem = (failure: ServerFailure, isRunning: boolean): void => {
+      const isCurrent = (): boolean => servers.get(root) === server;
+      handleFailure(root, failure, isRunning, isCurrent).catch(
+        (error: unknown) =>
+          output.error(`Cannot change the toolchain: ${messageOf(error)}`),
+      );
+    };
+    const server: ProjectServer = createProjectServer(root, {
       session,
       database: databaseFolder(storage.fsPath, root, 'lsp'),
       traceChannel: trace.channel,
@@ -803,11 +843,8 @@ export const registerServers = (
       owns: (uri) => routes.get(uri) === root,
       placed: (uri) => placing.get(uri),
       onStateChange: updateStatus,
-      onFailure: (failure) => {
-        handleFailure(root, failure).catch((error: unknown) =>
-          output.error(`Cannot change the toolchain: ${messageOf(error)}`),
-        );
-      },
+      onFailure: (failure) => onProblem(failure, false),
+      onMismatch: (mismatch) => onProblem(mismatch, true),
     });
     servers.set(root, server);
     void listBloodFiles(root, isOwnSource).then(folders.add);
@@ -973,7 +1010,13 @@ export const registerServers = (
       return servers.get(root)?.offers(uri, capability, askedAt) === true;
     },
     hasFailed: () =>
-      [...servers.values()].some((server) => server.state()._tag === 'Failed'),
+      [...servers.values()].some((server) => {
+        const state = server.state();
+        return (
+          state._tag === 'Failed' ||
+          (state._tag === 'Running' && state.mismatch !== undefined)
+        );
+      }),
     dispose: async () => {
       disposed = true;
       clearTimeout(diskTimer);
