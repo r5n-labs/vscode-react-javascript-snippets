@@ -410,7 +410,7 @@ const stopDebuggedTest = async (): Promise<void | Skipped> => {
 
 /** The debugger repeats the input that has failed, not the first one. */
 const debugFailedInput = async (): Promise<void | Skipped> => {
-  await openProbe(9);
+  await openProbe(8);
   assertEqual(await runTests('testing.runAtCursor'), { small: FAILED });
   return debugProbe(async ({ nextStop, resume, end }) => {
     assertEqual((await nextStop(1)).frames, [
@@ -419,7 +419,7 @@ const debugFailedInput = async (): Promise<void | Skipped> => {
     const results = await resultsAfter(async () => {
       await resume();
       assertEqual((await nextStop(1)).frames, [
-        ['probes.math_tests.small', 10, 'math_tests.blood'],
+        ['probes.math_tests.small', 9, 'math_tests.blood'],
       ]);
       await resume();
       await end();
