@@ -51,6 +51,7 @@ import {
   type TestFailure,
   type TestReport,
 } from './testResults';
+import { rejectsInput } from './testProgram';
 import {
   decodeToken,
   describeReplay,
@@ -1284,6 +1285,20 @@ export const registerTesting = (
     return decodeToken(smallest ?? token);
   };
 
+  /** A program does not know that a test rejects its input, but blood does. */
+  const rejectsSeed = async (
+    root: string,
+    item: TestItem,
+    seed: string,
+    signal: AbortSignal,
+  ): Promise<boolean> => {
+    // Only a tape can reject something.
+    if (inputsOf.get(item)?.hasInputs !== true) return false;
+    const args = ['test', `-k=${item.id}`, '--exact', '--seed', seed, '--json'];
+    const result = await session.run(root, args, { signal });
+    return result._tag === 'Exited' && rejectsInput(result.stdout, item.id);
+  };
+
   const debugItem = async (
     run: TestRun,
     { root }: Project,
@@ -1323,6 +1338,16 @@ export const registerTesting = (
     );
     if (ended._tag !== 'Exited') return run.skipped(item);
     if (ended.code !== 0) {
+      if (!failed && (await rejectsSeed(root, item, seed, signal))) {
+        run.appendOutput(
+          toTerminalText(
+            `The test itself rejects the input of seed ${seed}, for example with \`assume\`. So its failure in the debugger does not count.\n`,
+          ),
+          undefined,
+          item,
+        );
+        return run.skipped(item);
+      }
       return run.failed(
         item,
         new TestMessage(

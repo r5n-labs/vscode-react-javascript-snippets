@@ -4,6 +4,8 @@
  * Everything here is free of the VS Code API.
  */
 
+import { posix } from 'node:path';
+
 import { isSourcePath } from './mirror';
 import { findNamespaces, maskLiterals } from './scan';
 import { bodyAfter, closingBracket } from './statements';
@@ -139,6 +141,29 @@ export const withRealNames = (text: string, name: string): string => {
   );
 };
 
+/** Leaves out what the library writes for `blood test` and not for people. */
+export const withoutMarks = (output: string): string =>
+  output
+    .replaceAll(/"\\x1eBLOOD_FAIL_MSG_V1\\x1f(.*?)\\x1e" != ""/gs, '$1')
+    // oxlint-disable-next-line no-control-regex
+    .replaceAll(/[^\n]*\x1eBLOOD_EXPECT_[^\n]*\x1e\n/g, '');
+
+/** Takes back the shift of a test's first line in the errors of a build. */
+export const withRealColumns = (
+  output: string,
+  file: string,
+  { line, from, columns }: TestLines['shift'],
+): string =>
+  output.replaceAll(
+    /([^\s\\/()]+\.blood):(\d+):(\d+)/g,
+    (place, name: string, at: string, column: string) =>
+      name === posix.basename(file) &&
+      Number(at) === line &&
+      Number(column) >= from
+        ? `${name}:${at}:${Number(column) - columns}`
+        : place,
+  );
+
 const refuse = (reason: string): NoTestProgram => ({
   _tag: 'NoTestProgram',
   reason,
@@ -173,7 +198,7 @@ export const writeTestProgram = (
   failures: readonly string[],
 ): TestProgram | NoTestProgram => {
   const test = locateTests(text, [name]).get(name);
-  if (!test) return refuse(`${file} no longer has the test ${name}`);
+  if (!test) return refuse(`the test ${name} was not found in ${file}`);
 
   const code = maskLiterals(text);
   let line = 0;
@@ -182,13 +207,13 @@ export const writeTestProgram = (
     lineStart = code.indexOf('\n', lineStart) + 1;
   }
   const nameEnd = lineStart + test.endColumn + 1;
-  const keyword = /\b(?:test|prop)\s*$/.exec(
+  const keyword = /\b(?:(?:pub|priv)\s+)?(test|prop)\s*$/.exec(
     code.slice(lineStart, lineStart + test.startColumn - 1),
   );
   const body = bodyAfter(code, nameEnd);
   if (!body || !keyword) return refuse(`the brackets of ${name} do not match`);
 
-  if (keyword[0].startsWith('prop')) {
+  if (keyword[1] === 'prop') {
     return refuse(
       `${name} is a \`prop\`. blood draws all its input, also \`seed\`, in a way that a debugger cannot repeat`,
     );
@@ -278,7 +303,10 @@ type TestList = {
     readonly name?: unknown;
     readonly fibers?: unknown;
   }[];
-  readonly refusals?: readonly { readonly why?: unknown }[];
+  readonly refusals?: readonly {
+    readonly name?: unknown;
+    readonly why?: unknown;
+  }[];
 };
 
 const readTestList = (listing: string): TestList => {
@@ -288,6 +316,13 @@ const readTestList = (listing: string): TestList => {
     return {};
   }
 };
+
+/** Whether a test has rejected its input itself, with `Tape.assume`. */
+export const rejectsInput = (report: string, name: string): boolean =>
+  readTestList(report).refusals?.some(
+    (refusal) =>
+      refusal.name === name && String(refusal.why).endsWith('were rejected'),
+  ) === true;
 
 /**
  * What `blood test --list --json` says about one test. Without a refusal and
@@ -310,13 +345,22 @@ export const readListedTest = (
  * Says why a test of a correct project does not build as a function. What
  * blood says then is about a function that the user has never seen.
  */
-export const explainRefusal = (output: string): string | undefined => {
-  if (
-    /service_wiring: .*(?:non-entry function|a program root)|needs std\.test\.TrapChild/.test(
-      output,
-    )
-  ) {
+export const explainRefusal = (
+  output: string,
+  text: string,
+): string | undefined => {
+  if (/service_wiring: .*(?:non-entry function|a program root)/.test(output)) {
     return 'it provides a part of the real system, such as std.sys.SystemFs, or a layer that needs one. Blood allows that only in a test and in `main`, and a debugger can run only functions';
+  }
+  const service = /service_wiring: this call needs `(?:[^`]*\.)?(\w+)`/.exec(
+    output,
+  )?.[1];
+  // Without the `provide`, the test itself is wrong, and blood says it best.
+  if (
+    service !== undefined &&
+    new RegExp(`\\bprovide\\s*\\{[^{}]*\\b${service}\\b`).test(text)
+  ) {
+    return `it provides ${service}, whose functions are not written in Blood. Blood allows that only in a test and in \`main\`, and a debugger can run only functions`;
   }
   if (output.includes('native link failed')) {
     return 'its package has C files or libraries of its own. They are not in the private copy of the project that is built for the debugger, so none of its tests can be debugged';

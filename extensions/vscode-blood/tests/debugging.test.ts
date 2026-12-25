@@ -676,15 +676,19 @@ const blood = Bun.which('blood');
 /** A small package whose tests are all correct for `blood test`. */
 const SHOP = {
   'package.blood':
-    'Package {\n    name: "shop"\n    version: "0.1.0"\n    entry: "shop.main"\n}\n',
+    'Package {\n    name: "shop"\n    version: "0.1.0"\n    entry: "shop.main"\n    ffi: Ffi {}\n}\n',
   'shop.blood':
-    'namespace shop\n\npub fn main() -> u8 { 3u8 }\npub fn double(n: u64) -> u64 { n * 2 }\n',
+    'namespace shop\n\npub fn main() -> u8 { 3u8 }\npub fn double(n: u64) -> u64 { n * 2 }\npub struct Cart { items: u64 }\n',
   'help_tests.blood':
     'namespace shop.help_tests\n\npub fn four() -> u64 { 4 }\ntest "own" { assert four() == 4 }\n',
+  'cart_tests.blood':
+    'namespace shop\n\npub fn shop.Cart.total(c: shop.Cart) -> u64 { c.items * 10 }\n',
   'tests/shop_spec.blood': `namespace shop.spec
 
 test "adds" { assert shop.double(2) == 5 }
 test "helped" { assert shop.double(2) == shop.help_tests.four() }
+test "method" { let c = shop.Cart { items: 2 }; assert c.total() == 20 }
+test "child" { provide { std.test.TrapChild } { std.test.expect_clean({ => let _ = shop.double(2) }) } }
 test "real" { provide { std.sys.SystemFs } { assert std.sys.Fs.exists("package.blood")? } }
 test "whole" { provide { std.sys.Host } { assert std.sys.Clock.now() > 0 } }
 test "race" {
@@ -822,9 +826,14 @@ describe.skipIf(!blood || process.platform === 'win32')('the compiler', () => {
     ]);
   }, 60_000);
 
+  test('a test can use a method of another test file', async () => {
+    expect((await runTest('method')).code).toBe(0);
+  }, 60_000);
+
   test.each([
     ['real', 'a part of the real system'],
     ['whole', 'a part of the real system'],
+    ['child', 'it provides TrapChild'],
     ['race', 'fibers and a clock'],
   ])(
     'says why the correct test %s cannot be debugged',

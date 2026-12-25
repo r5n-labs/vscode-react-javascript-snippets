@@ -71,6 +71,8 @@ import {
   explainRefusal,
   missingFailures,
   readListedTest,
+  withoutMarks,
+  withRealColumns,
   withRealNames,
   writeTestProgram,
   type DebuggedTest,
@@ -388,6 +390,11 @@ const saysNoVariables = (message: unknown): boolean =>
   isText(message['body']['output']) &&
   message['body']['output'].includes('no plugin for the language');
 
+const isFailedLaunch = (message: unknown): boolean =>
+  isObject(message) &&
+  message['command'] === 'launch' &&
+  message['success'] === false;
+
 /**
  * Corrects a message of the debugger before VS Code sees it.
  *
@@ -420,7 +427,7 @@ export const correctMessage = (
   }
 
   if (test && message['event'] === 'output' && isText(body['output'])) {
-    body['output'] = withRealNames(body['output'], test.name);
+    body['output'] = withoutMarks(withRealNames(body['output'], test.name));
   }
 
   if (message['command'] !== 'stackTrace' || !Array.isArray(stackFrames)) {
@@ -648,9 +655,11 @@ const listHelpers = async (
       const isOther = path === file || copied === path;
       if (isOther || packageFolder(found, root) !== directory) return [];
       const text = await readFile(found, 'utf8').catch(() => '');
-      const isUseful = scanDeclarations(text).some(
-        ({ kind }) => kind !== 'test' && kind !== 'prop',
-      );
+      const isUseful =
+        /^[ \t]*impl\b/m.test(maskSkipped(text)) ||
+        scanDeclarations(text).some(
+          ({ kind }) => kind !== 'test' && kind !== 'prop',
+        );
       return isUseful ? [{ path, copied, text }] : [];
     }),
   );
@@ -770,7 +779,8 @@ export const registerDebugging = (
     { root, name }: DebuggedTest,
     signal: AbortSignal,
   ): Promise<ReturnType<typeof readListedTest>> => {
-    const args = ['test', '--list', '--json', '-k', name, '--exact'];
+    // In this form a name can start with `-`.
+    const args = ['test', '--list', '--json', `-k=${name}`, '--exact'];
     const store = join(folderOf(root), 'list-store');
     const result = await runProcess(
       session.binary.path,
@@ -820,9 +830,10 @@ export const registerDebugging = (
         signal,
       );
       if (result._tag !== 'Exited') return result;
-      const stderr = withRealNames(
-        withoutFolder(result.stderr, mirror.folder),
-        name,
+      const stderr = withRealColumns(
+        withRealNames(withoutFolder(result.stderr, mirror.folder), name),
+        file,
+        written.lines.shift,
       );
       if (result.code === 0) {
         testLines.set(encodeTest(test), written.lines);
@@ -835,13 +846,17 @@ export const registerDebugging = (
         failures.push(...missing);
         continue;
       }
-      if (!helpers && result.stderr.includes('rejected unbound_name')) {
+      if (
+        !helpers &&
+        // A name, a method or an `impl` that another file can have.
+        /rejected (?:unbound_name|dot_call|trait_impl)/.test(stderr)
+      ) {
         // Only now, because a mistake in another test file would stop a build
         // that works without it.
         helpers = await listHelpers(test, program.directory);
         if (helpers.length > 0) continue;
       }
-      return explainRefusal(stderr) ?? { ...result, stderr };
+      return explainRefusal(stderr, text) ?? { ...result, stderr };
     }
   };
 
@@ -1173,6 +1188,8 @@ export const registerDebugging = (
               if (configuration.type === DEBUG_TYPE) correctRequest(message);
             },
             onDidSendMessage: (message: unknown) => {
+              // VS Code reports no end of a session whose launch has failed.
+              if (isFailedLaunch(message)) void release(id);
               if (saysNoVariables(message)) {
                 withoutVariables.add(id);
                 void explainVariables();

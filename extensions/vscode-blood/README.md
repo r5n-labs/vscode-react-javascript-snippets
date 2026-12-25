@@ -93,7 +93,7 @@ Breakpoints do not work on Windows. Blood 0.0.22 does not tell a debugger there 
 | `bloodTools.server.enabled`      | `true`  | Run `blood lsp` for errors while you type, symbols and folding. Types, completion, find references, rename and quick fixes work without it. Errors then appear after a save if `bloodTools.lint.onSave` is on, except for syntax errors and unknown names. |
 | `bloodTools.types.enabled`       | `true`  | Ask the compiler for the types of variables and expressions. Hover, inlay hints, go to type and completion after a dot need this.                                                                                                                          |
 | `bloodTools.inlayHints.enabled`  | `true`  | Show the types of variables as inlay hints.                                                                                                                                                                                                                |
-| `bloodTools.lint.onSave`         | `true`  | Run `blood lint` for a project when you open it, when you save a Blood file, after changes on disk and after a failed task in a project below the opened folder. It also finds the errors of closed files.                                           |
+| `bloodTools.lint.onSave`         | `true`  | Run `blood lint` for a project when you open it, when you save a Blood file, after changes on disk and after a failed task in a project below the opened folder. It also finds the errors of closed files.                                                 |
 | `bloodTools.testing.enabled`     | `true`  | Show Blood tests in the Test Explorer.                                                                                                                                                                                                                     |
 | `bloodTools.testing.seeds`       | `200`   | Seeds for each test in the profile **Run with More Seeds**.                                                                                                                                                                                                |
 | `bloodTools.testing.fuzzSeconds` | `10`    | Seconds for each test in the profile **Fuzz**.                                                                                                                                                                                                             |
@@ -118,7 +118,7 @@ Breakpoints do not work on Windows. Blood 0.0.22 does not tell a debugger there 
 
 ![A variable gets a new name in every place, and a breakpoint stops the program where the variable shows its value](https://raw.githubusercontent.com/r5n-labs/vscode-snippets/develop/extensions/vscode-blood/images/debug.gif)
 
-Set breakpoints and press F5. Without a `launch.json`, this starts the `main` function of the open file, then the `entry` of its package, or asks you. When the program traps, for example at an index out of range, the debugger stops at that line.
+Set breakpoints and press F5. Without a `launch.json`, this starts the `main` function of the open file, then the `entry` of its package, or asks you. When the program traps, for example at an index out of range, the debugger stops at that line. On macOS, a trap in a process that the program has forked ends that process with a signal while you debug.
 
 You see the values of variables if Blood describes them to the debugger. Blood 0.0.20 describes none. Blood 0.0.21 and 0.0.22 describe numbers, truth values and structs, but not every variable: enums, for example, are missing. A list shows its length and address, and a text only its address. This works with the LLDB of Xcode. The LLDB 21 of Linux shows no variables of a program that Blood 0.0.22 built.
 
@@ -126,11 +126,11 @@ To debug a test, right-click its icon beside the line and choose **Debug Test**,
 
 - You debug one test at a time.
 - A test with a `seed: u64`, and a `std.Tape` after it, runs with one input: that of its last failure, or the seed 0. The extension forgets failures when the window reloads, so run the test again first. A `prop`, or a test with other generated parameters, cannot be debugged.
-- A test that provides a part of the real system, such as `std.sys.SystemFs` or `std.sys.Host`, cannot be debugged. Blood allows that only in a test and in `main`.
+- A test that provides a part of the real system, such as `std.sys.SystemFs` or `std.sys.Host`, or functions of C, cannot be debugged. Blood allows that only in a test and in `main`.
 - A test that runs tasks on fibers or on `std.tasks.SimClock` cannot be debugged, because only the virtual machine of `blood test` has them.
 - The copy has only Blood files, the lock file and the fetched packages. No test of a package with C files or libraries of its own can be debugged.
 - An error that leaves the test with `?` does not stop the debugger. The Debug Console shows it.
-- If you stop the debugger before the test ends, the test has no result.
+- If you stop the debugger before the test ends, the test has no result. The same applies if the test rejects its input with `assume`.
 
 Debugging needs `lldb-dap`. On macOS it comes with Xcode or its Command Line Tools (`xcode-select --install`), on Linux with LLDB 18 or newer. For Windows, see [Windows](#windows). Without it, the extension uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) if that is installed.
 

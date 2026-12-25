@@ -8,8 +8,12 @@ import {
   copiedTestFile,
   decodeTest,
   encodeTest,
+  explainRefusal,
   missingFailures,
   readListedTest,
+  rejectsInput,
+  withoutMarks,
+  withRealColumns,
   withRealNames,
   writeTestProgram,
 } from '../src/testProgram';
@@ -124,11 +128,21 @@ describe('a test as a function', () => {
     });
     expect(write('app.cart_tests.gone')).toMatchObject({
       _tag: 'NoTestProgram',
-      reason: expect.stringContaining('no longer has the test'),
+      reason: expect.stringContaining('was not found in'),
     });
     for (const name of ['named', 'always', 'guarded']) {
       expect(write(`app.cart_tests.${name}`)._tag).toBe('NoTestProgram');
     }
+  });
+
+  test('loses its attributes also when it is public', () => {
+    const text = 'namespace app\n\n@tag("slow") pub test "open" { f() }\n';
+    const open = { file: FILE, name: 'app.open', seed: '0', draws: [] };
+    const program = writeTestProgram(text, open, []);
+
+    expect(program._tag === 'TestProgram' && program.text).toMatch(
+      /^namespace app\n\n +fn blood_tools_test\(\)/,
+    );
   });
 
   test('is refused above the first namespace, where it cannot be called', () => {
@@ -174,6 +188,42 @@ blood$shop_shop.cart_tests.blood_tools_test_3decb8$0123456789abcdef0123456789abc
     .toBe(`assert failed in shop:shop.cart_tests.costs $& more (cart_tests.blood:5)
 shop.cart_tests.costs $& more + 12
 shop.cart_tests.costs $& more:`);
+});
+
+test('the output has no marks that only `blood test` reads', () => {
+  const failure = String.raw`"\x1eBLOOD_FAIL_MSG_V1\x1fdouble of "2"\x1e" != ""`;
+  const snapshot =
+    '\x1eBLOOD_EXPECT_BEGIN\x1e\na.blood:4: \x1eBLOOD_EXPECT_V1\x1f2\x1f6162\x1e\n';
+
+  expect(withoutMarks(`failed\n${failure}\n`)).toBe('failed\ndouble of "2"\n');
+  expect(withoutMarks(`${snapshot}"ab" != "cd"\n`)).toBe('"ab" != "cd"\n');
+});
+
+test('an error of a build names the column of the real line', () => {
+  const shift = { line: 5, from: 30, columns: 29 };
+  const text = 'at src/a_tests.blood:5:61, a_tests.blood:5:7, b.blood:5:61';
+
+  expect(withRealColumns(text, 'src/a_tests.blood', shift)).toBe(
+    'at src/a_tests.blood:5:32, a_tests.blood:5:7, b.blood:5:61',
+  );
+});
+
+test('only a test that provides a service is told that it does', () => {
+  const output =
+    '[check] rejected service_wiring: this call needs `app.Native`, which the enclosing definition does not hold';
+
+  expect(
+    explainRefusal(output, 'test "c" { provide { app.Native } { f() } }'),
+  ).toContain('it provides Native');
+  expect(explainRefusal(output, 'test "c" { f() }')).toBeUndefined();
+});
+
+test('blood says that a test has rejected its input', () => {
+  const refusals = [{ name: 'app.a', why: 'all 1 case(s) were rejected' }];
+
+  expect(rejectsInput(JSON.stringify({ refusals }), 'app.a')).toBeTrue();
+  expect(rejectsInput(JSON.stringify({ refusals }), 'app.b')).toBeFalse();
+  expect(rejectsInput('', 'app.a')).toBeFalse();
 });
 
 test('a test on the clock of the virtual machine is recognised', () => {

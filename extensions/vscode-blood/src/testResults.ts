@@ -9,6 +9,7 @@ import {
   matchesQualifiedName,
   scanDeclarations,
   type Declaration,
+  maskSkipped,
 } from './scan';
 import {
   describeTrace,
@@ -181,10 +182,13 @@ const scanTests = (
     ({ kind }) => kind === 'test' || kind === 'prop',
   );
   if (declarations.length === 0) return [];
-  const namespaces = text.split('\n').flatMap((content, line) => {
-    const [namespace] = findNamespaces(content);
-    return namespace ? [{ name: namespace.name, line }] : [];
-  });
+  // Text in a string can have a line that starts with `namespace`.
+  const namespaces = maskSkipped(text)
+    .split('\n')
+    .flatMap((content, line) => {
+      const [namespace] = findNamespaces(content);
+      return namespace ? [{ name: namespace.name, line }] : [];
+    });
   let passed = 0;
   return declarations.map((declaration) => {
     while ((namespaces[passed]?.line ?? Infinity) < declaration.line) {

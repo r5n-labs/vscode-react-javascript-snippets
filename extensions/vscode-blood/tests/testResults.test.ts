@@ -447,3 +447,18 @@ test('toUtf16Column counts characters outside the BMP twice', () => {
   expect(line.slice(toUtf16Column(line, 13))).toBe('s == 1');
   expect(toUtf16Column('ab', 10)).toBe(2);
 });
+
+test('locateTests takes no namespace from the text of a string', () => {
+  const source = `namespace a.first
+test "same" {}
+namespace a.second
+const code: str = """
+namespace a.fake
+"""
+test "same" {}
+`;
+  const located = locateTests(source, ['a.first.same', 'a.second.same']);
+
+  expect(located.get('a.first.same')?.line).toBe(1);
+  expect(located.get('a.second.same')?.line).toBe(6);
+});
