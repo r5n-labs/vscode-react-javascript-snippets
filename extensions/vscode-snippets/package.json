@@ -1,7 +1,7 @@
 {
   "name": "es-js-snippets",
   "displayName": "ES JS Snippets",
-  "version": "5.2.0",
+  "version": "5.2.1",
   "description": "Customizable code snippets for React 17–19, React Native, Redux Toolkit, React Router v6–v8, and modern JavaScript/TypeScript. Components, hooks, imports, tests, plus Next.js, TanStack Query, Zod, Zustand and Vitest on demand.",
   "categories": [
     "Snippets"

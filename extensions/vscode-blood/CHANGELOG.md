@@ -2,19 +2,27 @@
 
 All notable changes to Blood Lang Tools are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-25
+
+### Fixed
+
+- F5 starts your program again after you have debugged one of its tests. In 0.4.0 it could start an older copy, or fail to build.
+- A debugged test runs with the generated input of its last failure, not only with its seed, and the output names that input.
+- **Stop**, **Restart** and **Cancel** end a debugged test without a wrong result, and **Cancel** also works while the test is waiting for a build.
+- Breakpoints, lines, columns and names in messages stay right for tests with a long head and for code in other test files.
+- A test that a debugger cannot run as it is, for example on fibers or with the real system, is refused with the reason. See [Debugging](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-blood/README.md#debugging).
+- CodeLLDB reports the result of a debugged test too.
+- References and definitions of variables work in the files of the standard library, and keep variables of closures, conditions and match arms apart from others with their name.
+- The compiler errors of a failed task also appear when its project is below the opened folder and VS Code does not find the files in time. This needs `bloodTools.lint.onSave`.
+
 ## [0.4.0] - 2026-12-25
 
 ### Added
 
-- Tests can be debugged: right-click the icon beside a test and choose **Debug Test**. The debugger stops at breakpoints and where an `assert` fails. A test that failed for a generated input runs with that input. See [Debugging](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-blood/README.md#debugging) for the limits.
+- Tests can be debugged: right-click the icon beside a test and choose **Debug Test**. The debugger stops at breakpoints and where an `assert` fails. A test that failed for a seed runs with that seed. See [Debugging](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-blood/README.md#debugging) for the limits.
 - **Find All References** works for local variables and parameters, and the editor marks only the places of the variable at the cursor, not others with the same name.
 - Go to definition works for local variables and parameters with Blood 0.0.20 too. Newer versions of Blood know them already.
 - Tasks `bench`, which runs the benchmarks of a project, and `lint --fix`, which repairs what `blood lint` can repair.
-
-### Fixed
-
-- Go to definition works on variables and parameters in the files of the standard library.
-- The compiler errors of a failed task also appear when its project is below the opened folder and VS Code does not find the files in time. This needs `bloodTools.lint.onSave`.
 
 ## [0.3.2] - 2026-12-24
 

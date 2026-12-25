@@ -2,6 +2,15 @@
 
 All notable changes to the **ES7+ React/Redux/React-Native snippets** extension are documented here. This project adheres to [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/) conventions.
 
+## [5.2.1] - 2026-12-25
+
+### Fixed
+
+- `ract`, `rvt`, `rtrsetup`, `rtrla`, `tqp`, `nxpage`, `nxlayout` and `nxerror` appear in `.js` files too, as the other snippets with JSX do.
+- `rroot`, `rtrsetup`, `rtrla` and `tqp` import `React` when `importReactOnTop` is on.
+- `rerrb` declares its props and state in TypeScript files with `type` or `interface`, as you chose in the settings.
+- `tsuas` asks for the type of the state first.
+
 ## [5.2.0] - 2026-12-25
 
 ### Added
@@ -20,8 +29,6 @@ All notable changes to the **ES7+ React/Redux/React-Native snippets** extension 
 ### Fixed
 
 - `rnf`, `rnfs`, `rnfe`, `rnfes`, `tsrnf` and `tsrnfs` have an empty line below the imports again.
-- `ract`, `rvt`, `rtrsetup`, `rtrla`, `tqp`, `nxpage`, `nxlayout` and `nxerror` appear in `.js` files too, as the other snippets with JSX do.
-- `rroot`, `rtrsetup`, `rtrla` and `tqp` import `React` when `importReactOnTop` is on.
 - The example in the README shows what `tsrafce` inserts.
 
 ## [5.1.0] - 2026-12-24

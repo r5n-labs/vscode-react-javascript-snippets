@@ -17,7 +17,7 @@
     },
     "extensions/vscode-blood": {
       "name": "blood-tools",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "devDependencies": {
         "@types/bun": "1.5.0",
         "@types/vscode": "1.100.0",
@@ -28,7 +28,7 @@
     },
     "extensions/vscode-snippets": {
       "name": "es-js-snippets",
-      "version": "5.2.0",
+      "version": "5.2.1",
       "devDependencies": {
         "@r5n/snippets": "workspace:*",
         "@types/vscode": "^1.118.0",
