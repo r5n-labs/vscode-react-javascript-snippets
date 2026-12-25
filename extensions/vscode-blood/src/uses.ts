@@ -173,10 +173,10 @@ const canBePattern = (source: Source, { start, end }: Range): boolean => {
   return isBare && (hasValues || matchedValue(source, start) !== undefined);
 };
 
-/** All words with this name, in code only. */
+/** All words with this name, in code only. The `r` of `r#type` is no word. */
 export const findWords = (code: string, name: string): number[] =>
   Array.from(
-    code.matchAll(new RegExp(`(?<!\\w)${name}(?!\\w)`, 'g')),
+    code.matchAll(new RegExp(`(?<!\\w)(?!r#[A-Za-z_])${name}(?!\\w)`, 'g')),
     ({ index }) => index,
   );
 

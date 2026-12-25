@@ -72,10 +72,10 @@ const TYPE = /\b(?:struct|enum|trait|service|type)[ \t]+(\w+)(?![\w.])/g;
 const TEST_NAME = /[ \t]+"((?:\\.|[^"\\\n])*)"/y;
 /**
  * Lists in a signature that have braces too. In `requires n <= from {` the last
- * word is a parameter.
+ * word is a parameter. `ensures |r| { r > 0 }` is a closure.
  */
 const CLAUSE =
-  /(?:\b(?:needs|fails|requires|ensures|where|provide)|[\w)\]>]\s+from)\s*$/;
+  /(?:\b(?:needs|fails|requires|ensures|where|provide)|[\w)\]>]\s+from|\bensures\s*\|[^|{}]*\|(?:\s*->\s*[\w.]+)?)\s*$/;
 const NEXT_DECLARATION =
   /\n[ \t]*(?:@[\w.]+(?:\([^()\n]*\))?[ \t]+)*(?:(?:pub|priv|suspend|default)[ \t]+)*(?:(?:fn|struct|enum|trait|service|type|const|impl|layer|namespace)[ \t]+[A-Za-z_]|(?:test|prop)[ \t]+")/y;
 
@@ -159,16 +159,16 @@ const CONTINUES_LINE =
   /^(?:\.(?![A-Z{.])|[,:?]|(?:[-+*/%&|^=<>!]|\?\?|&&|\|\|)=?\s|else\b|is\b|=>|->)/;
 /** A `>` directly after a word closes a type: `lines: Vec<Line>`. */
 const EXPECTS_MORE =
-  /(?:[-+*/%&^|=<,:([{]|\s>{1,2}|[-=]>|\?\?|\b(?:else|in|is|return|let))$/;
+  /(?:[-+*/%&^|=<,:([{]|\s>{1,2}|[-=]>|\?\?|\b(?:else|if|in|is|return|let))$/;
 
 /** Where the code before `offset` ends, without the space in between. */
-const codeBefore = (code: string, offset: number): number => {
+export const codeBefore = (code: string, offset: number): number => {
   let end = offset;
   while (end > 0 && /\s/.test(code[end - 1] ?? '')) end -= 1;
   return end;
 };
 
-const codeAfter = (code: string, offset: number): number => {
+export const codeAfter = (code: string, offset: number): number => {
   let start = offset;
   while (/\s/.test(code[start] ?? '')) start += 1;
   return start;
@@ -215,6 +215,19 @@ const otherAngle = (code: string, angle: number): number | undefined => {
   return undefined;
 };
 
+/** Whether the next line has the condition of an arm that starts at `start`. */
+const isBeforeGuard = (
+  code: string,
+  start: number,
+  newline: number,
+): boolean => {
+  const next = codeAfter(code, newline);
+  return (
+    /^if\b/.test(code.slice(next, next + 3)) &&
+    !code.slice(start, newline).includes('=>')
+  );
+};
+
 /** Splits at `;`, at line ends and, for match arms, at commas. */
 export const splitStatements = (
   code: string,
@@ -242,6 +255,8 @@ export const splitStatements = (
     if (character === '<') offset = otherAngle(code, offset) ?? offset;
     if (separators.includes(character)) push(offset);
     if (character !== '\n' || code.slice(first, offset).trim() === '') continue;
+    // Nothing else between commas can go on with an `if`.
+    if (separators === ',' && isBeforeGuard(code, first, offset)) continue;
     if (isStatementEnd(code, offset)) push(offset);
   }
   push(end);
@@ -346,6 +361,12 @@ const blockKind = (code: string, open: number, close: number): BlockKind => {
     (TYPED_CLOSURE.test(line) && !CLAUSE.test(line)) ||
     (isOwnLine && !expectsMore(code, last));
   return { kind: isBlock ? 'statements' : 'other' };
+};
+
+/** What the braces at `open` are the body or the arms of. */
+export const headingAt = (code: string, open: number): Heading | undefined => {
+  const close = closingBracket(code, open);
+  return close === undefined ? undefined : blockKind(code, open, close).heading;
 };
 
 /** The blocks with statements inside a unit. An inner one follows its outer. */

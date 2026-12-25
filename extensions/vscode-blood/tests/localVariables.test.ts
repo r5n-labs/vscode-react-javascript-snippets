@@ -43,6 +43,10 @@ describe('finds the places of', () => {
     ],
     ['a parameter with `r#`', 'fn f(r#‹type›: u64) -> str { "${r#‹type›}" }'],
     [
+      'a parameter `r` beside one with `r#`',
+      'fn f(‹r›: u64, r#type: u64) -> u64 { ‹r› + r#type }',
+    ],
+    [
       'a closure parameter',
       'fn f(xs: Vec<u64>, x: u64) -> u64 { xs.filter { ‹x› => ‹x› > 2 }; x }',
     ],
@@ -59,8 +63,44 @@ describe('finds the places of', () => {
       'fn f(b: u64) -> u64 { xs.sort_by(|a: str, ‹b›: str| -> std.Ordering { a.cmp(‹b›) }); b }',
     ],
     [
+      'a closure parameter without braces after it',
+      'fn f(xs: Vec<u64>, x: u64) -> Vec<u64> { let ys = xs.map(|‹x›| ‹x› + 1); ys.push(x); ys }',
+    ],
+    [
+      'a parameter beside a closure without braces',
+      'fn f(xs: Vec<u64>, ‹x›: u64) -> Vec<u64> { let ys = xs.map(|x| x + 1); ys.push(‹x›); ys }',
+    ],
+    [
+      'a parameter of the second of two closures on lines of their own',
+      'fn f(n: u64) -> u64 {\n  both(\n    |n| n + 1\n    |a, ‹n›| a\n      + ‹n›\n  ) + n\n}',
+    ],
+    [
+      'a closure parameter on a line of its own',
+      'fn f(n: u64) -> u64 {\n  both(|n| n, |\n    a: u64\n    ‹n›: u64\n  | { a + ‹n› }) + n\n}',
+    ],
+    [
+      'a parameter of a closure after a call',
+      'fn f(n: u64) -> u64 {\n  let r = twice() |‹n›: u64| ‹n› + 1\n  r + n\n}',
+    ],
+    [
+      'a parameter of a closure with a loop',
+      'fn f(n: u64) -> u64 { let s: u64 = 0; unit(|‹n›| for i in 0..‹n› { s += i + ‹n› }); s + n }',
+    ],
+    [
+      'a variable in a bitwise or',
+      'fn f(‹n›: u64, m: u64) -> u64 { twice(|x| x | ‹n›) + (‹n› | m | ‹n›) }',
+    ],
+    [
       'the variable of an arm and its condition',
       'fn f(o: Option<u64>, v: u64) -> u64 { match o { .Some(‹v›) if ‹v› > 2 => ‹v›, .Some(v) => { v + 1 }, .None => v } }',
+    ],
+    [
+      'the variable of an arm with its condition on the next line',
+      'fn f(o: Option<u64>, n: u64) -> u64 {\n  match o {\n    .Some(‹n›)\n      if ‹n› > 2 => ‹n›\n    _ => n\n  }\n}',
+    ],
+    [
+      'the variable of an arm with an `if` at the end of a line',
+      'fn f(o: Option<u64>, n: u64) -> u64 {\n  match o {\n    .Some(‹n›) if\n      ‹n› > 2 => ‹n›\n    _ => n\n  }\n}',
     ],
     [
       'the one variable of two patterns',
@@ -87,6 +127,42 @@ describe('finds the places of', () => {
       'fn f(o: Option<u64>, ‹v›: u64) -> bool { let ok = (o is .Some(v) && v > 1) || ‹v› == 3; ok }',
     ],
     [
+      'the variable of a condition after `!(..) ||`',
+      'fn f(o: Option<u64>, v: u64) -> u64 { if !(o is .Some(‹v›)) || ‹v› == 0 && ‹v› < 9 || ‹v› == 2 { v } else { v } }',
+    ],
+    [
+      'a variable after `!(.. && ..) ||`',
+      'fn f(o: Option<u64>, ‹v›: u64) -> bool { !(o is .Some(v) && v > 1) || ‹v› == 0 }',
+    ],
+    [
+      'the variable of a condition beside `==`',
+      'fn f(o: Option<u64>, v: u64) -> bool { o is .Some(‹v›) && 3 == ‹v› && ‹v› != 7 }',
+    ],
+    [
+      'a variable after a condition that is compared',
+      'fn f(o: Option<u64>, ‹v›: u64) -> bool { (o is .Some(v) && v > 1) == (‹v› > 2) && ‹v› > 3 }',
+    ],
+    [
+      'a variable after a condition and a comma',
+      'fn f(o: Option<u64>, ‹v›: u64) -> (bool, u64) { (o is .Some(v) && v > 1, ‹v›) }',
+    ],
+    [
+      'a variable on the line after a condition',
+      'fn f(o: Option<u64>, ‹v›: u64) -> Flag {\n  Flag {\n    on: o is .Some(v) && v > 1\n    n: ‹v›\n  }\n}',
+    ],
+    [
+      'a variable in the body after `a || b is ..`',
+      'fn f(a: bool, o: Option<u64>, ‹v›: u64) -> u64 { if a || o is .Some(v) && v > 1 { ‹v› } else { ‹v› } }',
+    ],
+    [
+      'a variable in an arm after a condition with `is`',
+      'fn f(o: Option<u64>, n: u64, ‹v›: u64) -> u64 { match n { 1 if o is .Some(v) && v > 1 => ‹v›, _ => ‹v› } }',
+    ],
+    [
+      'a variable in the arms of a condition',
+      'fn f(o: Option<u64>, ‹v›: u64) -> u64 { match o is .Some(v) && v > 1 { true => ‹v›, _ => ‹v› + 1 } }',
+    ],
+    [
       'a variable that `else` does not see',
       'fn f(o: Option<u64>, v: u64) -> u64 {\n  let .Some(‹v›) = o else { return v }\n  ‹v›\n}',
     ],
@@ -103,6 +179,14 @@ describe('finds the places of', () => {
       'fn f(x: Vec<u64>) -> Vec<u64> { [‹x› + 1 for ‹x› in x if ‹x› > 1] }',
     ],
     [
+      'the variable of a condition in a list',
+      'fn f(os: Vec<Option<u64>>, v: u64) -> u64 { let xs = [‹v› + 1 for o in os if o is .Some(‹v›)]; xs.len() + v }',
+    ],
+    [
+      'the inner one of two variables in a list',
+      'fn f(vs: Vec<Option<u64>>) -> Vec<u64> { [‹v› for v in vs if v is .Some(‹v›)] }',
+    ],
+    [
       'one of two in a `let`',
       'fn f() -> u64 { let (‹a›, b) = g(a: 1); ‹a› + b }',
     ],
@@ -113,6 +197,18 @@ describe('finds the places of', () => {
     [
       'the result in a contract',
       'fn f() -> u64 ensures { ‹r› => ‹r› > 1 } { 2 }',
+    ],
+    [
+      'the result in a contract between pipes',
+      'fn f(x: u64, n: u64) -> u64 ensures |‹n›| ‹n› >= 1 { x + n }',
+    ],
+    [
+      'the result in a contract between pipes and in braces',
+      'fn f(n: u64) -> u64 ensures |‹n›| { ‹n› > 0 } { n }',
+    ],
+    [
+      'the variable of a condition in a contract',
+      'fn f(o: Option<u64>, v: u64) -> u64 requires o is .Some(‹v›) && ‹v› > 0 { v }',
     ],
     [
       'a parameter in its own type',
@@ -133,6 +229,7 @@ describe('finds the places of', () => {
 test.each([
   ['a field', 'fn f(p: P) -> u64 { p.‹left› }', 'left'],
   ['a type in a `let`', 'fn f() { let a: Vec<‹str›> = [] }', 'str'],
+  ['a type between pipes', 'fn f() { let g: (|‹u64›| -> u64) = h }', 'u64'],
   ['a function', 'fn f() -> u64 { ‹g›() }', 'g'],
   ['a keyword', 'fn f() { g({ ‹mut› w => w }) }', 'mut'],
   ['a variant without a dot', 'fn f(s: S) { match s { ‹Open› => 1 } }', 'Open'],
