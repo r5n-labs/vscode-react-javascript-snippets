@@ -11,9 +11,9 @@ on:
           - vscode-snippets
           - vscode-blood
       version:
-        description: 'Version bump (major/minor/patch) or explicit x.y.z version'
+        description: 'current (the version in package.json), major, minor, patch or x.y.z'
         required: true
-        default: 'patch'
+        default: 'current'
         type: string
       prerelease:
         description: 'Publish this numeric version to the prerelease channel'
@@ -23,7 +23,7 @@ on:
       target:
         description: 'Where to publish'
         required: true
-        default: 'vsce'
+        default: 'both'
         type: choice
         options:
           - both
@@ -58,6 +58,22 @@ jobs:
 
       - name: Install
         run: bun install --frozen-lockfile
+
+      # Both logins are checked before anything is pushed or published.
+      - name: Verify Marketplace credentials
+        if: inputs.target == 'both' || inputs.target == 'vsce'
+        run: |
+          # `vsce verify-pat` has no --oidc, so this calls the login of `vsce publish --oidc`.
+          node -e "
+            const { getOIDCCredential } = require('./node_modules/@vscode/vsce/out/oidc.js');
+            getOIDCCredential('r5n').then(
+              () => console.log('The Marketplace accepts this workflow.'),
+              ({ message }) => {
+                console.error('::error::The r5n publisher needs a Trusted Publishing policy for release.yml. ' + message);
+                process.exit(1);
+              },
+            );
+          "
 
       - name: Verify Open VSX credentials
         if: inputs.target == 'both' || inputs.target == 'ovsx'
@@ -111,14 +127,14 @@ jobs:
             echo "::error::Releases must be dispatched from the develop branch"
             exit 1
           fi
-          if ! [[ "$VERSION_INPUT" =~ ^(major|minor|patch)$ ]] \
+          if ! [[ "$VERSION_INPUT" =~ ^(current|major|minor|patch)$ ]] \
              && ! [[ "$VERSION_INPUT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Invalid version input: $VERSION_INPUT"
             exit 1
           fi
           MANIFEST="${EXTENSION_DIRECTORY}/package.json"
           CURRENT_VERSION=$(jq -r .version "$MANIFEST")
-          if [ "$VERSION_INPUT" != "$CURRENT_VERSION" ]; then
+          if [ "$VERSION_INPUT" != "current" ] && [ "$VERSION_INPUT" != "$CURRENT_VERSION" ]; then
             # npm version rejects the workspace: protocol in dependencies.
             (cd "$EXTENSION_DIRECTORY" && bun pm version "$VERSION_INPUT" --no-git-tag-version)
           fi
@@ -196,6 +212,7 @@ jobs:
           if-no-files-found: error
 
       - name: Push release commit and tag
+        id: push
         if: inputs.target != 'dry-run'
         env:
           BRANCH: ${{ github.ref_name }}
@@ -216,8 +233,9 @@ jobs:
             bunx vsce publish --oidc --packagePath "$VSIX_PATH" --skip-duplicate
           fi
 
+      # A failure of the Marketplace does not stop this step, but still fails the run.
       - name: Publish to Open VSX
-        if: inputs.target == 'both' || inputs.target == 'ovsx'
+        if: ${{ !cancelled() && steps.push.outcome == 'success' && (inputs.target == 'both' || inputs.target == 'ovsx') }}
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
           PRERELEASE_FLAG: ${{ steps.prerelease.outputs.flag }}

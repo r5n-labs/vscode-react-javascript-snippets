@@ -38,10 +38,10 @@ Snippets live in `packages/snippets/src/sourceSnippets`. Write them with single 
 
 Each extension has its own version, tag and GitHub Release. Tags look like `vscode-blood-v0.1.1`; the older `v5.x.y` tags belong to ES JS Snippets.
 
-1. Run the **Release** workflow on `develop`. Pick the extension and `patch`, `minor`, `major` or an explicit version such as `5.0.5`. Marketplace versions cannot have suffixes such as `-beta`.
+1. Set the new version in the `package.json` and the changelog of the extension, and push both to `develop`. Then run the [**Release**](https://github.com/r5n-labs/vscode-snippets/actions/workflows/release.yml) workflow there and pick the extension. The other inputs can stay as they are: `current` releases the version in `package.json`, and `both` publishes to the VS Code Marketplace and to Open VSX. The workflow can also raise the version itself, with `patch`, `minor`, `major` or an explicit version such as `5.0.5`. Marketplace versions cannot have suffixes such as `-beta`.
 2. Use the **prerelease** input for the prerelease channel. Every prerelease needs its own, higher version number.
-3. The workflow runs all checks, packages one VSIX with a SHA-256 checksum, pushes the release commit and tag, publishes that file to the selected registries and creates the GitHub Release. The `dry-run` target stops before anything leaves the runner.
-4. Do not merge into `develop` until the run has finished. If a registry fails, start a **new** run instead of re-running jobs. Enter the version number that was just released, for example `5.0.5`, not `patch`, and keep the other inputs the same; versions that already exist are skipped.
+3. The workflow checks the credentials of the selected registries, runs all checks, packages one VSIX with a SHA-256 checksum, pushes the release commit and tag, publishes that file to the selected registries and creates the GitHub Release. If one registry fails, the other still gets the file. The `dry-run` target stops before anything leaves the runner.
+4. Do not merge into `develop` until the run has finished. If a registry fails, start a **new** run instead of re-running jobs. Leave the version at `current`, not `patch`, and keep the other inputs the same; versions that already exist are skipped.
 
 Credentials:
 
