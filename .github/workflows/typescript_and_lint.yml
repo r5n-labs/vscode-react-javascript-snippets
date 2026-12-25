@@ -98,6 +98,11 @@ jobs:
           "$BINARY" --version
           dirname "$BINARY" >> "$GITHUB_PATH"
 
+      # The job `lint` has no Blood and skips the tests that need a compiler.
+      - name: Test with Blood
+        if: matrix.extension == 'vscode-blood'
+        run: bun test extensions/vscode-blood
+
       - name: Test in VS Code
         run: xvfb-run -a bun run test:vscode ${{ matrix.extension }} ${{ matrix.vscode }}
 
