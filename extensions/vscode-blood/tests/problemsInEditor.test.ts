@@ -1,9 +1,9 @@
 import { beforeAll, expect, mock, test } from 'bun:test';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { Diagnostic, TextDocument, Uri } from 'vscode';
+import type { Diagnostic, Task, TextDocument, Uri } from 'vscode';
 
 import type { BloodSession } from '../src/session';
 
@@ -43,6 +43,24 @@ class FakeDiagnostic {
   ) {}
 }
 
+class FakeProcess {
+  constructor(
+    readonly process: string,
+    readonly args: readonly string[],
+    readonly options: { readonly cwd: string },
+  ) {}
+}
+class FakeTask {
+  constructor(
+    readonly definition: Task['definition'],
+    readonly scope: unknown,
+    readonly name: string,
+    readonly source: string,
+    readonly execution: FakeProcess | undefined,
+    readonly problemMatchers: readonly string[],
+  ) {}
+}
+
 const disposable = { dispose: (): void => undefined };
 const ignore = (): typeof disposable => disposable;
 const fileUri = (fsPath: string): Uri =>
@@ -65,6 +83,7 @@ const openDocuments: TextDocument[] = [];
 /** The errors that the editor shows, by file. */
 const shown = new Map<string, readonly Diagnostic[]>();
 let onOpen: (document: TextDocument) => void = ignore;
+const settings = new Map<string, unknown>();
 
 beforeAll(async () => {
   await mock.module('vscode', () => ({
@@ -92,10 +111,10 @@ beforeAll(async () => {
     },
     Location: Object,
     Position: FakePosition,
-    ProcessExecution: Object,
+    ProcessExecution: FakeProcess,
     Range: rangeOf,
     ShellExecution: Object,
-    Task: Object,
+    Task: FakeTask,
     TaskGroup: {},
     tasks: { onDidEndTaskProcess: ignore },
     TaskScope: {},
@@ -113,7 +132,9 @@ beforeAll(async () => {
         onDidCreate: ignore,
         onDidDelete: ignore,
       }),
-      getConfiguration: () => ({ get: (_: string, value: unknown) => value }),
+      getConfiguration: () => ({
+        get: (name: string, value: unknown) => settings.get(name) ?? value,
+      }),
       onDidChangeConfiguration: ignore,
       onDidChangeWorkspaceFolders: ignore,
       onDidCloseTextDocument: ignore,
@@ -215,4 +236,39 @@ test('an error of a lint has a link and a place for quick fixes', async () => {
   expect([range?.start.character, range?.end.character]).toEqual([16, 19]);
   feature.dispose();
   await rm(root, { recursive: true, force: true });
+});
+
+const createProjects = async (names: readonly string[]): Promise<string> => {
+  const folder = await realpath(await mkdtemp(join(tmpdir(), 'blood-tasks-')));
+  for (const name of names) {
+    // oxlint-disable-next-line no-await-in-loop
+    await mkdir(join(folder, name));
+    // oxlint-disable-next-line no-await-in-loop
+    await writeFile(join(folder, name, 'package.blood'), 'Package {}');
+  }
+  return folder;
+};
+
+test('a task that repairs files does not report what it found before', async () => {
+  const { resolveTask } = await import('../src/tasks');
+  const folder = await createProjects(['app']);
+  const session = { binary: { path: 'blood' } } as unknown as BloodSession;
+  const matchersOf = async (...args: string[]): Promise<unknown> => {
+    const definition = { type: 'blood', command: 'lint', args };
+    const scope = { uri: fileUri(join(folder, 'app')) };
+    const task = new FakeTask(definition, scope, 'a', 'blood', undefined, []);
+    return (await resolveTask(session, task as unknown as Task))
+      ?.problemMatchers;
+  };
+  settings.set('lint.onSave', false);
+  try {
+    expect(await matchersOf('--fix')).toEqual(['$blood']);
+    const all = ['$blood', '$blood-lint'];
+    expect(await matchersOf()).toEqual(all);
+    // These change nothing, so all places stay right.
+    expect(await matchersOf('--fix', '--dry-run')).toEqual(all);
+  } finally {
+    settings.clear();
+    await rm(folder, { recursive: true, force: true });
+  }
 });
