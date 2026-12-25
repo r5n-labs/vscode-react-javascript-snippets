@@ -51,6 +51,10 @@ const uriOf = (fsPath: string) => ({ scheme: 'file', fsPath });
 let base = '';
 let tree = createItems();
 let run: RunHandler | undefined;
+let debug: RunHandler | undefined;
+/** The names of the debug sessions, and the messages for the user. */
+const debugged: string[] = [];
+const messages: string[] = [];
 /** The profiles that VS Code offers for tests on save. */
 const continuous: string[] = [];
 const started: Request[] = [];
@@ -63,6 +67,14 @@ const on = (event: string) => (listener: (value: unknown) => void) => {
 
 void mock.module('vscode', () => ({
   commands: { registerCommand: () => disposable },
+  debug: {
+    registerDebugAdapterTrackerFactory: () => disposable,
+    onDidTerminateDebugSession: () => disposable,
+    startDebugging: (_folder: object, { name }: { name: string }) => {
+      debugged.push(name);
+      return Promise.resolve(false);
+    },
+  },
   // The last one ends everything that `registerTesting` has started.
   Disposable: { from: (...all: unknown[]) => all.at(-1) },
   env: {},
@@ -88,7 +100,7 @@ void mock.module('vscode', () => ({
     joinPath: (uri: { fsPath: string }, name: string) =>
       uriOf(join(uri.fsPath, name)),
   },
-  window: {},
+  window: { showInformationMessage: (text: string) => messages.push(text) },
   tests: {
     createTestController: () => ({
       items: tree,
@@ -105,6 +117,7 @@ void mock.module('vscode', () => ({
         isContinuous: boolean,
       ) => {
         if (label === 'Run') run = handler;
+        if (label === 'Debug') debug = handler;
         if (isContinuous) continuous.push(label);
       },
       createTestRun: (request: Request) => ({
@@ -191,8 +204,8 @@ const open = async (file: string, name: string): Promise<void> => {
   });
 };
 
-const runAll = async (signal?: AbortSignal): Promise<void> =>
-  run?.(
+const runAll = async (signal?: AbortSignal, handler = run): Promise<void> =>
+  handler?.(
     {},
     {
       onCancellationRequested: (cancel: () => void) => {
@@ -215,7 +228,9 @@ beforeEach(async () => {
   looks = 0;
   isBroken = false;
   cones = {};
-  for (const log of [commands, continuous, started]) log.length = 0;
+  for (const log of [commands, continuous, started, debugged, messages]) {
+    log.length = 0;
+  }
   await open('m.blood', 'one');
   const session = {
     output: { info: nothing, error: nothing },
@@ -284,6 +299,38 @@ test('a cancelled run does not wait for the listing', async () => {
 
   listed.resolve();
   await waitFor(() => namesInTree().includes('p.two'));
+});
+
+test('the only test is debugged without a choice', async () => {
+  await runAll(undefined, debug);
+
+  expect(debugged).toEqual(['Debug p.one']);
+  expect(messages).toEqual([]);
+});
+
+test('of several tests one has to be chosen for the debugger', async () => {
+  await open('n.blood', 'two');
+  await runAll(undefined, debug);
+
+  expect(debugged).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining('one test at a time')]);
+});
+
+test('a debugger does not start after its run was cancelled', async () => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  answer = promise;
+  await open('m.blood', 'three');
+  const cancellation = new AbortController();
+  const debugging = runAll(cancellation.signal, debug);
+  await waitFor(() => listings === 2);
+  cancellation.abort();
+  // The listing goes on without the run.
+  await debugging;
+  resolve();
+  await waitFor(() => namesInTree().includes('p.three'));
+
+  expect(debugged).toEqual([]);
+  expect(messages).toEqual([]);
 });
 
 test('files that are moved here during a listing are found', async () => {

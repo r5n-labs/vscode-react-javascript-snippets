@@ -1061,7 +1061,10 @@ export const registerTesting = (
     };
     lifetime.signal.addEventListener('abort', keep, { once: true });
     if (projects.size === 0) await findProjects.join();
-    if (token.isCancellationRequested || lifetime.signal.aborted) return;
+    if (token.isCancellationRequested || lifetime.signal.aborted) {
+      lifetime.signal.removeEventListener('abort', keep);
+      return;
+    }
     const selected = new Map<string, Selection>();
 
     /** Tells whether it is certain which tests of a project are chosen. */
@@ -1174,6 +1177,8 @@ export const registerTesting = (
     const stop = (): void => {
       listener.dispose();
       onSave.stop();
+      lifetime.signal.removeEventListener('abort', keep);
+      lifetime.signal.removeEventListener('abort', stop);
     };
     token.onCancellationRequested(stop);
     lifetime.signal.addEventListener('abort', stop, { once: true });
@@ -1267,14 +1272,16 @@ export const registerTesting = (
     }
   }
 
-  /** The input with which a test failed last, so that it fails again. */
+  /** The smallest input with which a test failed last, so that it fails again. */
   const failedInput = (
     item: TestItem,
   ): { seed: string; draws: readonly string[] } | undefined => {
     const last = [...(failures.get(item)?.values() ?? [])].findLast(
       ({ replay }) => replay,
     );
-    return last?.replay && decodeToken(last.replay.token);
+    if (!last?.replay) return undefined;
+    const { smallest, token } = last.replay;
+    return decodeToken(smallest ?? token);
   };
 
   const debugItem = async (
@@ -1343,20 +1350,30 @@ export const registerTesting = (
     if (token.isCancellationRequested) cancel();
     const signal = AbortSignal.any([lifetime.signal, cancellation.signal]);
     try {
-      const chosen = await untilAborted(signal, prepare(run, request, signal));
-      if (!chosen || signal.aborted) return;
-      const selections = await select(chosen, request.exclude, PLAIN_RUN);
+      const selections = await untilAborted(
+        signal,
+        prepare(run, request, signal).then((chosen) =>
+          select(chosen, request.exclude, PLAIN_RUN),
+        ),
+      );
+      if (!selections || signal.aborted) return;
       const [first, ...others] = selections.flatMap(({ project, items }) =>
         [...items.values()].map((item) => ({ project, item })),
       );
       if (!first?.item.uri) {
-        const refused = selections.find(
-          ({ project }) => project.state === 'Refused',
-        )?.project.item;
-        if (refused) {
-          run.errored(refused, new TestMessage(refused.error ?? NO_TESTS));
+        const refused = selections
+          .map(({ project }) => project.item)
+          .find(({ error }) => error !== undefined);
+        // The item of the only project is not in the tree.
+        if (refused?.error !== undefined && !isFlat) {
+          run.errored(refused, new TestMessage(refused.error));
+          return;
         }
-        void window.showInformationMessage(NO_TESTS);
+        void window.showInformationMessage(
+          typeof refused?.error === 'string'
+            ? `Blood cannot list the tests: ${refused.error}`
+            : NO_TESTS,
+        );
         return;
       }
       if (others.length > 0) {
