@@ -125,9 +125,12 @@ You see the values of variables if Blood describes them to the debugger. Blood 0
 To debug a test, right-click its icon beside the line and choose **Debug Test**, or use the debug button in the Testing view. The debugger stops at your breakpoints and where an `assert` fails. Blood builds only functions for a debugger, so the extension builds the test as a function in a private copy of the project. This has some limits:
 
 - You debug one test at a time.
-- A test with a `seed: u64`, and a `std.Tape` after it, runs with one seed: that of its last failure, or 0. Tests with other generated parameters cannot be debugged.
+- A test with a `seed: u64`, and a `std.Tape` after it, runs with one input: that of its last failure, or the seed 0. The extension forgets failures when the window reloads, so run the test again first. A `prop`, or a test with other generated parameters, cannot be debugged.
+- A test that provides a part of the real system, such as `std.sys.SystemFs` or `std.sys.Host`, cannot be debugged. Blood allows that only in a test and in `main`.
+- A test that runs tasks on fibers or on `std.tasks.SimClock` cannot be debugged, because only the virtual machine of `blood test` has them.
+- The copy has only Blood files, the lock file and the fetched packages. No test of a package with C files or libraries of its own can be debugged.
 - An error that leaves the test with `?` does not stop the debugger. The Debug Console shows it.
-- The copy has only Blood files, the lock file and the fetched packages. A test that needs other files to compile, such as C code, does not build.
+- If you stop the debugger before the test ends, the test has no result.
 
 Debugging needs `lldb-dap`. On macOS it comes with Xcode or its Command Line Tools (`xcode-select --install`), on Linux with LLDB 18 or newer. For Windows, see [Windows](#windows). Without it, the extension uses [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) if that is installed.
 

@@ -40,6 +40,7 @@ import {
   type DebugConfiguration,
   type DebugSession,
   type Memento,
+  type TestRun,
   type TextDocument,
   type Uri,
   type WorkspaceFolder,
@@ -49,19 +50,27 @@ import { MINIMUM_VERSION } from './binary';
 import { WHOLE_FOLDER } from './files';
 import { findVariable } from './localVariables';
 import { pathStart, wordAt } from './nameText';
-import { createMirror, withoutFolder, type Mirror } from './mirror';
+import {
+  createMirror,
+  projectPath,
+  withoutFolder,
+  type Mirror,
+} from './mirror';
 import { requireCompiler, type FindCompiler } from './newProject';
 import { runProcess, type ProcessResult } from './process';
 import { findProjectRoot, parseEntry, parsePackageName } from './roots';
 import { findNamespaces, maskSkipped, scanDeclarations } from './scan';
 import type { BloodSession } from './session';
-import { isOwnSource, listBloodFiles } from './sources';
+import { isOwnSource, isReadByBlood, listBloodFiles } from './sources';
 import type { Range as TextRange } from './statements';
 import {
   copiedTestFile,
   decodeTest,
   encodeTest,
+  explainRefusal,
   missingFailures,
+  readListedTest,
+  withRealNames,
   writeTestProgram,
   type DebuggedTest,
   type TestLines,
@@ -112,6 +121,18 @@ export type LaunchRequest = {
   /** From the test explorer. */
   readonly test: DebuggedTest | undefined;
 };
+
+/** What a debug session has to know about the run of its test. */
+export type TestSession = {
+  readonly run: TestRun;
+  /** Aborts when the user cancels the run. */
+  readonly signal: AbortSignal;
+  /** Set when CodeLLDB takes over. Tells whether that session has started. */
+  codeLldb?: Promise<boolean>;
+};
+
+/** By `testSession` in the launch configuration. */
+export const testSessions = new Map<unknown, TestSession>();
 
 type Adapter =
   | { readonly _tag: 'LldbDap'; readonly path: string }
@@ -300,12 +321,12 @@ export const lldbCommands = (program: string): string[] => [
 ];
 
 /**
- * A failed `assert` ends a test at once, without a trap. An error that leaves
- * the test ends it later, when nothing of the test is on the stack any more,
- * so it is no reason to stop.
+ * A failed `assert` ends a test at once with status 1, without a trap. An error
+ * that leaves the test ends it later in the same way, when nothing of the test
+ * is on the stack any more, so it is no reason to stop.
  */
 export const LLDB_TEST_COMMANDS: readonly string[] = [
-  'breakpoint set --name _exit --condition "(int)$arg1 != 0" --breakpoint-name bloodAssert',
+  'breakpoint set --name _exit --condition "(int)$arg1 == 1" --breakpoint-name bloodAssert',
   'breakpoint set --name __blood_fail_report --auto-continue true --command "breakpoint disable bloodAssert"',
 ];
 
@@ -397,6 +418,10 @@ export const correctMessage = (
     body['output'] = `${explainNoVariables(version)}\n`;
   }
 
+  if (test && message['event'] === 'output' && isText(body['output'])) {
+    body['output'] = withRealNames(body['output'], test.name);
+  }
+
   if (message['command'] !== 'stackTrace' || !Array.isArray(stackFrames)) {
     return;
   }
@@ -414,6 +439,10 @@ export const correctMessage = (
     const isStart = isInTest && line > test.end;
     if (isInTest && line >= test.first && line <= test.last) {
       frame['name'] = test.name;
+    }
+    if (isInTest && line === test.shift.line) {
+      const column = Number(frame['column']) - test.shift.columns;
+      frame['column'] = Math.max(1, column);
     }
     if (!isObject(source) || !isText(source['path'])) continue;
     if (!isStart && (source['sourceReference'] || fileExists(source['path']))) {
@@ -597,6 +626,32 @@ const mapSources = async (
 };
 
 /**
+ * The test files of a package whose code a test can use, with their place in
+ * the copy. A build leaves all of them out.
+ */
+const listHelpers = async (
+  { root, file }: DebuggedTest,
+  directory: string,
+): Promise<{ path: string; copied: string; text: string }[]> => {
+  const inProject = projectPath(root, directory);
+  const files = await listBloodFiles(directory, isReadByBlood);
+  const helpers = await Promise.all(
+    files.map(async (found) => {
+      const path = projectPath(root, found);
+      const copied = copiedTestFile(path, inProject);
+      const isOther = path === file || copied === path;
+      if (isOther || packageFolder(found, root) !== directory) return [];
+      const text = await readFile(found, 'utf8').catch(() => '');
+      const isUseful = scanDeclarations(text).some(
+        ({ kind }) => kind !== 'test' && kind !== 'prop',
+      );
+      return isUseful ? [{ path, copied, text }] : [];
+    }),
+  );
+  return helpers.flat();
+};
+
+/**
  * Says why nothing can be debugged while there is no compiler. VS Code asks
  * every provider in turn, and without one it shows an error of its own.
  */
@@ -704,6 +759,21 @@ export const registerDebugging = (
     return runProcess(session.binary.path, args, { cwd, signal });
   };
 
+  /** What `blood test` knows about a test and a build does not. */
+  const listTest = async (
+    { root, name }: DebuggedTest,
+    signal: AbortSignal,
+  ): Promise<ReturnType<typeof readListedTest>> => {
+    const args = ['test', '--list', '--json', '-k', name, '--exact'];
+    const store = join(folderOf(root), 'list-store');
+    const result = await runProcess(
+      session.binary.path,
+      [...args, '--db', store],
+      { cwd: root, signal },
+    );
+    return readListedTest(result._tag === 'Exited' ? result.stdout : '', name);
+  };
+
   /**
    * Builds a test in a copy of its project. A function has to name every error
    * that can leave it, and blood tells the next missing one after each build.
@@ -713,46 +783,78 @@ export const registerDebugging = (
     test: DebuggedTest,
     signal: AbortSignal,
   ): Promise<ProcessResult | string> => {
-    const { root, file } = test;
+    const { root, file, name } = test;
     const mirror = mirrorOf(root);
-    const text = await readFile(join(root, file), 'utf8');
+    const text = await readFile(join(root, file), 'utf8').catch(() => '');
+    const directory = projectPath(root, program.directory);
     const failures: string[] = [];
+    let helpers: Awaited<ReturnType<typeof listHelpers>> | undefined;
     for (;;) {
       const written = writeTestProgram(text, test, failures);
       if (written._tag === 'NoTestProgram') return written.reason;
       testLines.set(encodeTest(test), written.lines);
       const copied = await mirror.update(
-        // Without this, a renamed copy would stand beside its original.
+        // Without the empty texts, a copy would stand beside its original.
         new Map([
           [file, ''],
-          [copiedTestFile(file), written.text],
+          [copiedTestFile(file, directory), written.text],
+          ...(helpers ?? []).flatMap((helper): [string, string][] => [
+            [helper.path, ''],
+            [helper.copied, helper.text],
+          ]),
         ]),
       );
       if (!copied) return 'the project is too big to copy';
       const result = await runBuild(
         program,
         written.entry,
-        join(mirror.folder, relative(root, program.directory)),
-        join(folderOf(root), 'store'),
+        join(mirror.folder, directory),
+        // blood binds a store to the folder that used it first. The program of
+        // the project has another one, or it would be built from this copy.
+        join(folderOf(root), 'test-store'),
         signal,
       );
       if (result._tag !== 'Exited' || result.code === 0) return result;
       const missing = missingFailures(result.stderr).filter(
-        (name) => !failures.includes(name),
+        (failure) => !failures.includes(failure),
       );
       if (missing.length > 0) {
         failures.push(...missing);
         continue;
       }
-      if (result.stderr.includes('exactly one build entry')) {
-        return `${file} is in a batch of ${PACKAGE_MANIFEST} that no program can use`;
+      if (!helpers && result.stderr.includes('rejected unbound_name')) {
+        // Only now, because a mistake in another test file would stop a build
+        // that works without it.
+        helpers = await listHelpers(test, program.directory);
+        if (helpers.length > 0) continue;
       }
       const stderr = withoutFolder(result.stderr, mirror.folder);
-      return {
-        ...result,
-        stderr: stderr.replaceAll(copiedTestFile(file), file),
-      };
+      return (
+        explainRefusal(stderr) ?? {
+          ...result,
+          stderr: withRealNames(stderr, name),
+        }
+      );
     }
+  };
+
+  const prepareTest = async (
+    program: Program,
+    test: DebuggedTest,
+    signal: AbortSignal,
+  ): Promise<ProcessResult | string> => {
+    const [result, { isOnFibers, refusal }] = await Promise.all([
+      buildTest(program, test, signal),
+      listTest(test, signal),
+    ]);
+    if (!isText(result) && result._tag === 'Cancelled') return result;
+    if (isOnFibers) {
+      return 'it runs on fibers and a clock that only the virtual machine of `blood test` has. In a debugger it would give another result';
+    }
+    const isBuilt =
+      !isText(result) && result._tag === 'Exited' && result.code === 0;
+    // A mistake in another test file stops `blood test`, but not a build.
+    return isBuilt && refusal !== undefined ? refusal : result;
   };
 
   const compile = (
@@ -766,12 +868,15 @@ export const registerDebugging = (
     // session, where a long test run could hold it up.
     return enqueue(folder, () =>
       test
-        ? buildTest(program, test, signal)
+        ? prepareTest(program, test, signal)
         : runBuild(program, entry, directory, join(folder, 'store'), signal),
     );
   };
 
-  const build = async (program: Program): Promise<Build> => {
+  const build = async (
+    program: Program,
+    stopped?: AbortSignal,
+  ): Promise<Build> => {
     const { directory, entry, isManifestEntry, test } = program;
     const result = await window.withProgress(
       {
@@ -782,7 +887,10 @@ export const registerDebugging = (
       (_progress, token) => {
         const abort = new AbortController();
         token.onCancellationRequested(() => abort.abort());
-        return compile(program, abort.signal);
+        return compile(
+          program,
+          stopped ? AbortSignal.any([abort.signal, stopped]) : abort.signal,
+        );
       },
     );
     if (isText(result)) return { _tag: 'Failed', reason: result };
@@ -838,35 +946,46 @@ export const registerDebugging = (
     });
   };
 
+  /** Tells whether the program runs in CodeLLDB. */
   const startCodeLldb = async (
     folder: WorkspaceFolder | undefined,
     configuration: DebugConfiguration,
     program: Program,
-  ): Promise<void> => {
-    const built = await build(program);
-    if (built._tag === 'Cancelled') return;
+    own: TestSession | undefined,
+  ): Promise<boolean> => {
+    const built = await build(program, own?.signal);
+    if (built._tag === 'Cancelled') return false;
     if (built._tag === 'Failed') {
-      await refuse(`blood cannot build ${program.entry}: ${built.reason}`);
-      return;
+      // The run of a test must not wait until the user closes the message.
+      void refuse(`blood cannot build ${program.entry}: ${built.reason}`);
+      return false;
     }
     lent.add(programPath(program));
     // A new start lets CodeLLDB complete the configuration in its own way.
-    await debug.startDebugging(folder, configuration, {
+    return debug.startDebugging(folder, configuration, {
       noDebug: configuration['noDebug'] === true,
+      ...(own ? { testRun: own.run } : {}),
     });
   };
 
   /** The debug information of a test names the files of the copy. */
-  const mapTestSources = async ({
-    root,
-    file,
-  }: DebuggedTest): Promise<(readonly [string, string])[]> => {
+  const mapTestSources = async (
+    test: DebuggedTest,
+    directory: string,
+  ): Promise<(readonly [string, string])[]> => {
+    const { root, file } = test;
     const { folder } = mirrorOf(root);
     await mkdir(folder, { recursive: true });
     const copy = await realpath(folder);
-    // lldb takes the first that fits.
+    const copied = copiedTestFile(file, projectPath(root, directory));
+    // lldb takes the first that fits. The build tells only later whether the
+    // test uses code of the other test files.
     return [
-      [join(copy, copiedTestFile(file)), join(root, file)],
+      [join(copy, copied), join(root, file)],
+      ...(await listHelpers(test, directory)).map(
+        (helper) =>
+          [join(copy, helper.copied), join(root, helper.path)] as const,
+      ),
       [copy, root],
     ];
   };
@@ -902,7 +1021,7 @@ export const registerDebugging = (
     const { directory, entry, isManifestEntry, test } = choice;
     const program = programPath(choice);
     const sources = test
-      ? await mapTestSources(test)
+      ? await mapTestSources(test, directory)
       : await mapSources(directory);
     const lldb =
       configuration['noDebug'] === true
@@ -940,7 +1059,8 @@ export const registerDebugging = (
         preRunCommands: lldb.map((command) => `?${command}`),
       };
     }
-    void startCodeLldb(
+    const own = testSessions.get(configuration['testSession']);
+    const started = startCodeLldb(
       folder,
       {
         ...launch,
@@ -951,7 +1071,12 @@ export const registerDebugging = (
         preRunCommands: lldb,
       },
       choice,
-    ).catch((error: unknown) => output.error(String(error)));
+      own,
+    ).catch((error: unknown) => {
+      output.error(String(error));
+      return false;
+    });
+    if (own) own.codeLldb = started;
     return undefined;
   };
 
@@ -997,7 +1122,8 @@ export const registerDebugging = (
       ...(test ? { test } : {}),
     };
     running.set(id, program);
-    const built = await build(program);
+    const own = testSessions.get(configuration['testSession']);
+    const built = await build(program, own?.signal);
     const adapter = built._tag === 'Built' ? await findAdapter() : undefined;
     if (adapter?._tag === 'LldbDap') {
       return new DebugAdapterExecutable(adapter.path);

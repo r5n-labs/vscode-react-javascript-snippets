@@ -24,6 +24,7 @@ import {
   type TextDocument,
 } from 'vscode';
 
+import { untilAborted } from './abort';
 import { readSettings } from './config';
 import { debugTest } from './debugTest';
 import { projectPath } from './mirror';
@@ -177,20 +178,6 @@ const readOpenSignatures = async (
   );
 };
 
-/** Resolves early, with undefined, when the signal aborts. */
-const untilAborted = <T>(
-  signal: AbortSignal,
-  task: Promise<T>,
-): Promise<T | undefined> =>
-  new Promise((settle, fail) => {
-    const stop = (): void => settle(undefined);
-    if (signal.aborted) stop();
-    signal.addEventListener('abort', stop, { once: true });
-    task
-      .then(settle, fail)
-      .finally(() => signal.removeEventListener('abort', stop));
-  });
-
 const unsavedText = (path: string): string | undefined =>
   workspace.textDocuments
     .find(
@@ -233,6 +220,8 @@ const coalesce = (action: () => Promise<void>): Coalesced => {
     join: () => next ?? current ?? start(),
   };
 };
+
+const NO_TESTS = 'There is no test here that Blood can debug.';
 
 /** The parameters of each test at the last look at its file. */
 const inputsOf = new WeakMap<TestItem, TestInputs>();
@@ -848,6 +837,8 @@ export const registerTesting = (
       message.contextValue = actionsFor(failure).join(' ');
       if (item) {
         const known = failures.get(item) ?? new Map<string, TestFailure>();
+        // The last one has to be at the end, also when it is not new.
+        known.delete(text);
         failures.set(item, known.set(text, failure));
       }
       return message;
@@ -1276,10 +1267,65 @@ export const registerTesting = (
     }
   }
 
-  /** The seed with which a test failed last, so that it fails again. */
-  const seedOf = (item: TestItem): string => {
-    const last = [...(failures.get(item)?.values() ?? [])].at(-1)?.replay;
-    return (last && decodeToken(last.token)?.seed) ?? '0';
+  /** The input with which a test failed last, so that it fails again. */
+  const failedInput = (
+    item: TestItem,
+  ): { seed: string; draws: readonly string[] } | undefined => {
+    const last = [...(failures.get(item)?.values() ?? [])].findLast(
+      ({ replay }) => replay,
+    );
+    return last?.replay && decodeToken(last.replay.token);
+  };
+
+  const debugItem = async (
+    run: TestRun,
+    { root }: Project,
+    item: TestItem,
+    file: string,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    const failed = failedInput(item);
+    const { seed, draws } = failed ?? { seed: '0', draws: [] };
+    const isSeeded = inputsOf.get(item)?.isSeeded === true;
+    if (isSeeded) {
+      const input = [
+        `seed ${seed}`,
+        ...(draws.length > 0 ? [`draws ${draws.join(', ')}`] : []),
+      ].join(', ');
+      run.appendOutput(
+        toTerminalText(
+          failed
+            ? `Debugging the last failure of this test: ${input}\n`
+            : `Debugging this test with ${input}. To debug a failure with another seed, run the test first.\n`,
+        ),
+        undefined,
+        item,
+      );
+    }
+    run.started(item);
+    const ended = await debugTest(
+      {
+        root,
+        file: projectPath(root, file),
+        name: item.id,
+        seed,
+        draws,
+      },
+      run,
+      signal,
+    );
+    if (ended._tag !== 'Exited') return run.skipped(item);
+    if (ended.code !== 0) {
+      return run.failed(
+        item,
+        new TestMessage(
+          `The test failed in the debugger (exit status ${ended.code}). The debug console has its output.`,
+        ),
+      );
+    }
+    // One seed says nothing about the others.
+    if (isSeeded) run.skipped(item);
+    else run.passed(item);
   };
 
   const debugSelected = async (
@@ -1287,13 +1333,32 @@ export const registerTesting = (
     token: CancellationToken,
   ): Promise<void> => {
     const run = controller.createTestRun(request, 'Debug');
+    const cancellation = new AbortController();
+    const cancel = (): void => cancellation.abort();
+    const listeners = Disposable.from(
+      token.onCancellationRequested(cancel),
+      // Stop and Restart of the debugger cancel only the run.
+      run.token.onCancellationRequested(cancel),
+    );
+    if (token.isCancellationRequested) cancel();
+    const signal = AbortSignal.any([lifetime.signal, cancellation.signal]);
     try {
-      const chosen = await prepare(run, request, lifetime.signal);
+      const chosen = await untilAborted(signal, prepare(run, request, signal));
+      if (!chosen || signal.aborted) return;
       const selections = await select(chosen, request.exclude, PLAIN_RUN);
       const [first, ...others] = selections.flatMap(({ project, items }) =>
         [...items.values()].map((item) => ({ project, item })),
       );
-      if (!first?.item.uri || token.isCancellationRequested) return;
+      if (!first?.item.uri) {
+        const refused = selections.find(
+          ({ project }) => project.state === 'Refused',
+        )?.project.item;
+        if (refused) {
+          run.errored(refused, new TestMessage(refused.error ?? NO_TESTS));
+        }
+        void window.showInformationMessage(NO_TESTS);
+        return;
+      }
       if (others.length > 0) {
         void window.showInformationMessage(
           'Blood debugs one test at a time. Choose a single test.',
@@ -1301,29 +1366,9 @@ export const registerTesting = (
         return;
       }
       const { project, item } = first;
-      run.started(item);
-      const ended = await debugTest(
-        {
-          root: project.root,
-          file: projectPath(project.root, first.item.uri.fsPath),
-          name: item.id,
-          seed: seedOf(item),
-        },
-        run,
-      );
-      if (ended._tag !== 'Exited') return run.skipped(item);
-      if (ended.code !== 0) {
-        return run.failed(
-          item,
-          new TestMessage(
-            `The test failed in the debugger (exit status ${ended.code}). The debug console has its output.`,
-          ),
-        );
-      }
-      // One seed says nothing about the others.
-      if (inputsOf.get(item)?.isSeeded) run.skipped(item);
-      else run.passed(item);
+      await debugItem(run, project, item, first.item.uri.fsPath, signal);
     } finally {
+      listeners.dispose();
       run.end();
     }
   };

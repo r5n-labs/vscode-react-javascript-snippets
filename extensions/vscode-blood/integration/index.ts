@@ -178,6 +178,7 @@ type Debugged = {
     depth: number,
   ) => Promise<{ readonly reason: string; readonly frames: unknown[] }>;
   readonly resume: () => Thenable<unknown>;
+  readonly restart: () => Promise<void>;
   readonly end: () => Promise<unknown>;
 };
 
@@ -224,9 +225,11 @@ const withDebugger = async (
     }),
     debug.onDidStartDebugSession((started) => {
       session = started;
+      hasEnded = false;
     }),
-    debug.onDidTerminateDebugSession(() => {
-      hasEnded = true;
+    debug.onDidTerminateDebugSession(({ id }) => {
+      // After a restart, the first session can end during the second one.
+      hasEnded ||= id === session?.id;
     }),
   ];
   let stops = 0;
@@ -263,7 +266,15 @@ const withDebugger = async (
     await follow({
       session: started,
       nextStop,
-      resume: () => started.customRequest('continue', { threadId }),
+      resume: () =>
+        (session ?? started).customRequest('continue', { threadId }),
+      restart: async () => {
+        const { id } = session ?? started;
+        await commands.executeCommand('workbench.action.debug.restart');
+        await eventually('the session after a restart', () =>
+          session?.id === id ? undefined : session,
+        );
+      },
       end: () =>
         eventually('the end of the session', () => hasEnded || undefined),
     });
@@ -319,12 +330,14 @@ test "doubles" {
     let twice = probes.double(4)?
     assert twice == 9
 }
+
+test "small"(seed: u64) { assert probes.double(seed % 9)? < 9 }
 `;
 
-/** Debugs a test from the line where it is, up to its failed assert. */
-const debugOneTest = async (): Promise<void | Skipped> => {
+/** Puts the cursor into a test of a small package. */
+const openProbe = async (line: number): Promise<void> => {
   const folder = file('probes').fsPath;
-  await mkdir(folder);
+  await mkdir(folder, { recursive: true });
   await writeFile(
     join(folder, 'package.blood'),
     'Package {\n    name: "probes"\n    version: "0.1.0"\n}\n',
@@ -332,12 +345,16 @@ const debugOneTest = async (): Promise<void | Skipped> => {
   await writeFile(join(folder, 'math.blood'), PROBES);
   await writeFile(join(folder, 'math_tests.blood'), PROBES_TESTS);
   const tests = await open('probes/math_tests.blood');
-  await testsIn(tests.uri, 1);
+  await testsIn(tests.uri, 2);
   const editor = await window.showTextDocument(tests);
-  const inTest = new Position(4, 0);
+  const inTest = new Position(line, 0);
   editor.selection = new Selection(inTest, inTest);
+};
 
-  return withDebugger(
+const debugProbe = (
+  follow: (debugged: Debugged) => Promise<void>,
+): Promise<void | Skipped> =>
+  withDebugger(
     new SourceBreakpoint(
       // The last line of `double`.
       new Location(file('probes/math.blood'), new Position(6, 0)),
@@ -347,25 +364,67 @@ const debugOneTest = async (): Promise<void | Skipped> => {
       void commands.executeCommand('testing.debugAtCursor');
       return Promise.resolve();
     },
-    async ({ nextStop, resume, end }) => {
-      assertEqual(await nextStop(3), {
-        reason: 'breakpoint',
-        frames: [
-          ['probes.double', 7, 'math.blood'],
-          ['probes.math_tests.doubles', 5, 'math_tests.blood'],
-        ],
-      });
-      const results = await resultsAfter(async () => {
-        await resume();
-        assertEqual((await nextStop(1)).frames, [
-          ['probes.math_tests.doubles', 6, 'math_tests.blood'],
-        ]);
-        await resume();
-        await end();
-      });
-      assertEqual(results, { doubles: FAILED });
-    },
+    follow,
   );
+
+const IN_DOUBLE = {
+  reason: 'breakpoint',
+  frames: [
+    ['probes.double', 7, 'math.blood'],
+    ['probes.math_tests.doubles', 5, 'math_tests.blood'],
+  ],
+};
+
+/** Debugs a test from the line where it is, up to its failed assert. */
+const debugOneTest = async (): Promise<void | Skipped> => {
+  await openProbe(4);
+  return debugProbe(async ({ nextStop, resume, end }) => {
+    assertEqual(await nextStop(3), IN_DOUBLE);
+    const results = await resultsAfter(async () => {
+      await resume();
+      assertEqual((await nextStop(1)).frames, [
+        ['probes.math_tests.doubles', 6, 'math_tests.blood'],
+      ]);
+      await resume();
+      await end();
+    });
+    assertEqual(results, { doubles: FAILED });
+  });
+};
+
+/** A test that is stopped has no result, and a cancelled run ends its session. */
+const stopDebuggedTest = async (): Promise<void | Skipped> => {
+  await openProbe(4);
+  return debugProbe(async ({ nextStop, restart, end }) => {
+    assertEqual(await nextStop(3), IN_DOUBLE);
+    await restart();
+    assertEqual(await nextStop(3), IN_DOUBLE);
+    const results = await resultsAfter(async () => {
+      await commands.executeCommand('testing.cancelRun');
+      await end();
+    });
+    assertEqual(results, {});
+  });
+};
+
+/** The debugger repeats the input that has failed, not the first one. */
+const debugFailedInput = async (): Promise<void | Skipped> => {
+  await openProbe(9);
+  assertEqual(await runTests('testing.runAtCursor'), { small: FAILED });
+  return debugProbe(async ({ nextStop, resume, end }) => {
+    assertEqual((await nextStop(1)).frames, [
+      ['probes.double', 7, 'math.blood'],
+    ]);
+    const results = await resultsAfter(async () => {
+      await resume();
+      assertEqual((await nextStop(1)).frames, [
+        ['probes.math_tests.small', 10, 'math_tests.blood'],
+      ]);
+      await resume();
+      await end();
+    });
+    assertEqual(results, { small: FAILED });
+  });
 };
 
 const definitionsAt = async (
@@ -897,6 +956,14 @@ export const run = (): Promise<void> =>
     {
       name: 'debugs a test up to its failed assert',
       run: debugOneTest,
+    },
+    {
+      name: 'restarts a debugged test and stops it without a result',
+      run: stopDebuggedTest,
+    },
+    {
+      name: 'debugs a test with the input that failed',
+      run: debugFailedInput,
     },
     {
       name: 'offers to run a program and runs it',

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
-import type { DebugConfiguration, Memento, Uri } from 'vscode';
+import type { DebugConfiguration, Memento, TestRun, Uri } from 'vscode';
 
 import type { BloodSession } from '../src/session';
 import { encodeTest } from '../src/testProgram';
@@ -37,9 +37,12 @@ type Factory = {
   ) => Promise<unknown>;
 };
 type TrackerFactory = {
-  readonly createDebugAdapterTracker: (
-    session: DebugSession,
-  ) => { readonly onDidSendMessage?: (message: unknown) => void } | undefined;
+  readonly createDebugAdapterTracker: (session: DebugSession) =>
+    | {
+        readonly onDidSendMessage?: (message: unknown) => void;
+        readonly onWillReceiveMessage?: (message: unknown) => void;
+      }
+    | undefined;
 };
 
 /** What the module under test registers in VS Code. */
@@ -49,10 +52,21 @@ const editor: {
   factory?: Factory;
   tracker?: TrackerFactory;
   end?: (session: DebugSession) => void;
+  /** Starts a debug session, for a test that is debugged. */
+  start: (
+    configuration: DebugConfiguration,
+    options: { readonly testRun?: TestRun },
+  ) => Promise<boolean>;
+  /** Every tracker and every listener for the end of a session. */
+  readonly trackers: {
+    readonly type: string;
+    readonly tracker: TrackerFactory;
+  }[];
+  readonly ends: ((session: DebugSession) => void)[];
   /** Presses Cancel in the last notification. */
   cancel?: () => void;
   readonly errors: string[];
-} = { errors: [] };
+} = { errors: [], trackers: [], ends: [], start: () => Promise.resolve(false) };
 
 const nothing = { dispose: () => undefined };
 
@@ -74,16 +88,22 @@ await mock.module('vscode', () => ({
       return nothing;
     },
     registerDebugAdapterTrackerFactory: (
-      _type: string,
+      type: string,
       tracker: TrackerFactory,
     ) => {
       editor.tracker ??= tracker;
+      editor.trackers.push({ type, tracker });
       return nothing;
     },
-    onDidTerminateDebugSession: (listener: typeof editor.end) => {
+    onDidTerminateDebugSession: (listener: (typeof editor.ends)[number]) => {
       editor.end = listener;
+      editor.ends.push(listener);
       return nothing;
     },
+    startDebugging: (
+      _folder: unknown,
+      ...values: Parameters<typeof editor.start>
+    ) => editor.start(...values),
   },
   DebugAdapterExecutable: class {
     constructor(readonly command: string) {}
@@ -93,6 +113,7 @@ await mock.module('vscode', () => ({
   extensions: { getExtension: () => undefined },
   languages: { registerEvaluatableExpressionProvider: () => nothing },
   ProgressLocation: { Notification: 15 },
+  Uri: { file: (fsPath: string) => ({ fsPath }) },
   window: {
     activeTextEditor: undefined,
     showErrorMessage: (message: string) => {
@@ -131,8 +152,10 @@ const {
   readLaunch,
   registerDebugCheck,
   registerDebugging,
+  testSessions,
   variableAt,
 } = await import('../src/debugging');
+const { debugTest } = await import('../src/debugTest');
 
 test('names the main function of a file by its namespace', () => {
   expect(mainOf('// namespace old\nnamespace app.tool;\nfn main() {}')).toBe(
@@ -348,6 +371,16 @@ const failureOf = (id: string, configuration: DebugConfiguration) =>
     (error: unknown) => error,
   );
 
+const silent = {
+  debug: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+};
+
+/** Where the body of the test in the third line starts. */
+const bodyColumn = (file: string) =>
+  (file.split('\n')[2] ?? '').indexOf('{ f()');
+
 /**
  * Builds `app.main`, never finishes `app.slow` and refuses every other entry.
  * The arguments are those of `blood build ENTRY --dev --symbols -o OUT --db DB`.
@@ -417,11 +450,7 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
     await writeFile(join(folder, 'lldb-dap'), '', { mode: 0o755 });
     process.env['PATH'] = [folder, searchPath].join(delimiter);
     const session = {
-      output: {
-        debug: () => undefined,
-        warn: () => undefined,
-        error: () => undefined,
-      },
+      output: silent,
       binary: { path: join(folder, 'blood') },
       // The project is busy, for example with a long test run.
       run: () => new Promise(() => undefined),
@@ -486,6 +515,7 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
         file: 'cart_tests.blood',
         name: 'app.cart_tests.adds ${x}',
         seed: '0',
+        draws: [],
       }),
     });
     if (!configuration) throw new Error(editor.errors.at(-1));
@@ -511,6 +541,7 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
         stackFrames: [3, 8].map((line) => ({
           name: 'app.cart_tests.blood_too',
           line,
+          column: 93,
           source: { path: join(root, 'cart_tests.blood') },
         })),
       },
@@ -522,11 +553,14 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
       {
         name: 'app.cart_tests.adds ${x}',
         line: 3,
+        // The head is longer than the one in the real file.
+        column: 93 - bodyColumn(built) + bodyColumn(text),
         source: { path: join(root, 'cart_tests.blood') },
       },
       {
         name: 'app.cart_tests.blood_too',
         line: 8,
+        column: 93,
         presentationHint: 'subtle',
       },
     ]);
@@ -622,5 +656,263 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
     await feature.dispose();
 
     expect(existsSync(project)).toBeFalse();
+  });
+});
+
+const blood = Bun.which('blood');
+
+/** A small package whose tests are all correct for `blood test`. */
+const SHOP = {
+  'package.blood':
+    'Package {\n    name: "shop"\n    version: "0.1.0"\n    entry: "shop.main"\n}\n',
+  'shop.blood':
+    'namespace shop\n\npub fn main() -> u8 { 3u8 }\npub fn double(n: u64) -> u64 { n * 2 }\n',
+  'help_tests.blood':
+    'namespace shop.help_tests\n\npub fn four() -> u64 { 4 }\ntest "own" { assert four() == 4 }\n',
+  'tests/shop_spec.blood': `namespace shop.spec
+
+test "adds" { assert shop.double(2) == 5 }
+test "helped" { assert shop.double(2) == shop.help_tests.four() }
+test "real" { provide { std.sys.SystemFs } { assert std.sys.Fs.exists("package.blood")? } }
+test "whole" { provide { std.sys.Host } { assert std.sys.Clock.now() > 0 } }
+test "race" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock } {
+        let first = race { { std.tasks.sleep(std.time.seconds(5))?; 1u64 }, { std.tasks.sleep(std.time.millis(1))?; 2u64 } }
+        assert first == 2
+    }
+}
+`,
+} as const;
+
+describe.skipIf(!blood || process.platform === 'win32')('the compiler', () => {
+  const searchPath = process.env['PATH'];
+  let folder = '';
+  let feature: ReturnType<typeof registerDebugging>;
+
+  beforeAll(async () => {
+    folder = await realpath(await mkdtemp(join(tmpdir(), 'blood-debug-')));
+    await mkdir(join(folder, 'tests'));
+    for (const [name, text] of Object.entries(SHOP)) {
+      await writeFile(join(folder, name), text);
+    }
+    const tools = join(folder, '.tools');
+    await mkdir(tools);
+    await writeFile(join(tools, 'lldb-dap'), '', { mode: 0o755 });
+    process.env['PATH'] = [tools, searchPath].join(delimiter);
+    delete editor.resolve;
+    delete editor.factory;
+    feature = registerDebugging(
+      {
+        output: silent,
+        binary: { path: blood },
+      } as unknown as BloodSession,
+      { fsPath: join(folder, '.storage') } as Uri,
+      { get: () => true } as unknown as Memento,
+    );
+  });
+  afterAll(async () => {
+    process.env['PATH'] = searchPath;
+    await feature.dispose();
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  /** Builds as a debug session does, and runs the program without one. */
+  const run = async (
+    id: string,
+    own: Partial<DebugConfiguration>,
+  ): Promise<{
+    code: number | null;
+    output: string;
+    configuration: DebugConfiguration;
+  }> => {
+    const configuration = await editor.resolve?.(undefined, {
+      type: 'blood',
+      name: 'x',
+      request: 'launch',
+      ...own,
+    });
+    if (!configuration) throw new Error(editor.errors.at(-1));
+    await start(id, configuration);
+    const { exitCode, stderr } = Bun.spawnSync(
+      [String(configuration['program'])],
+      { cwd: folder },
+    );
+    return { code: exitCode, output: stderr.toString(), configuration };
+  };
+  const runTest = (title: string, module = 'spec', file = 'shop_spec') =>
+    run(title, {
+      test: encodeTest({
+        root: folder,
+        file: `tests/${file}.blood`,
+        name: `shop.${module}.${title}`,
+        seed: '0',
+        draws: [],
+      }),
+    });
+  const refusal = (...chosen: Parameters<typeof runTest>): Promise<string> =>
+    runTest(...chosen).then(
+      () => 'built',
+      (error: unknown) => String(error),
+    );
+
+  test('a program is built from the project, also after a test', async () => {
+    const program = () => run('main', { root: folder });
+
+    expect((await runTest('adds')).code).toBe(1);
+    expect((await program()).code).toBe(3);
+    await writeFile(
+      join(folder, 'shop.blood'),
+      SHOP['shop.blood'].replace('3u8', '4u8'),
+    );
+    expect((await program()).code).toBe(4);
+    expect((await runTest('adds')).code).toBe(1);
+  }, 60_000);
+
+  test('a test can use code of another test file', async () => {
+    const { code, configuration } = await runTest('helped');
+
+    expect(code).toBe(0);
+    expect(configuration['sourceMap']).toContainEqual([
+      expect.stringMatching(/\/project\/help_tests_debugged\.blood$/),
+      join(folder, 'help_tests.blood'),
+    ]);
+  }, 60_000);
+
+  test.each([
+    ['real', 'a part of the real system'],
+    ['whole', 'a part of the real system'],
+    ['race', 'fibers and a clock'],
+  ])(
+    'says why the correct test %s cannot be debugged',
+    async (title, reason) => {
+      expect(await refusal(title)).toContain(reason);
+    },
+    60_000,
+  );
+
+  test('names the real file of a mistake', async () => {
+    const wrong = join(folder, 'tests', 'wrong_tests.blood');
+    const text = 'namespace shop.wrong\n\ntest "wrong" { missing }\n';
+    const mistake = /missing.*tests\/wrong_tests\.blood:3/;
+    await writeFile(wrong, text);
+
+    expect(await refusal('wrong', 'wrong', 'wrong_tests')).toMatch(mistake);
+    // Now `blood test` runs no test of the package, but a build would work.
+    expect(await refusal('adds')).toMatch(mistake);
+    await rm(wrong);
+  }, 60_000);
+});
+
+describe('the session of a debugged test', () => {
+  const debugged = {
+    root: '/app',
+    file: 'a_tests.blood',
+    name: 'app.adds',
+    seed: '0',
+    draws: [],
+  };
+  const run = {} as TestRun;
+
+  /** Starts a session, and stands in for the debugger that it runs in. */
+  const debugOne = async (signal = new AbortController().signal) => {
+    editor.trackers.length = 0;
+    editor.ends.length = 0;
+    const started = Promise.withResolvers<DebugSession>();
+    editor.start = (configuration, { testRun }) => {
+      expect(testRun).toBe(run);
+      started.resolve({ id: 'x', configuration });
+      return Promise.resolve(true);
+    };
+    const ended = debugTest(debugged, run, signal);
+    const session = await started.promise;
+    const [tracker] = editor.trackers.flatMap(
+      (each) => each.tracker.createDebugAdapterTracker(session) ?? [],
+    );
+    const ends = [...editor.ends];
+    return {
+      ended,
+      session,
+      ask: (command: string) => tracker?.onWillReceiveMessage?.({ command }),
+      exit: (exitCode: number) =>
+        tracker?.onDidSendMessage?.({ event: 'exited', body: { exitCode } }),
+      end: (other = session) => {
+        for (const listener of ends) listener(other);
+      },
+    };
+  };
+
+  test('ends with the exit code of the program', async () => {
+    const { ended, ask, exit, end } = await debugOne();
+    ask('continue');
+    exit(1);
+    ask('disconnect');
+    end();
+
+    expect(await ended).toEqual({ _tag: 'Exited', code: 1 });
+    expect(testSessions.size).toBe(0);
+  });
+
+  test.each(['disconnect', 'terminate'])(
+    'takes no exit code of a program that %s kills',
+    async (command) => {
+      const { ended, ask, exit, end } = await debugOne();
+      ask(command);
+      exit(9);
+      end();
+
+      expect(await ended).toEqual({ _tag: 'Stopped' });
+    },
+  );
+
+  test('goes on when an older session of the same test ends', async () => {
+    const older = await debugOne();
+    const newer = await debugOne();
+    expect(older.session.configuration['test']).toBe(
+      newer.session.configuration['test'],
+    );
+    newer.end(older.session);
+    newer.exit(0);
+    newer.end();
+    older.end();
+
+    expect(await newer.ended).toEqual({ _tag: 'Exited', code: 0 });
+    expect(await older.ended).toEqual({ _tag: 'Stopped' });
+  });
+
+  test('does not wait for the debugger once the run is cancelled', async () => {
+    const cancellation = new AbortController();
+    const { ended } = await debugOne(cancellation.signal);
+    cancellation.abort();
+
+    expect(await ended).toEqual({ _tag: 'Stopped' });
+  });
+
+  test('goes on in the session of CodeLLDB', async () => {
+    editor.trackers.length = 0;
+    editor.ends.length = 0;
+    const own = { configuration: {} as DebugConfiguration };
+    editor.start = (configuration) => {
+      own.configuration = configuration;
+      const session = testSessions.get(String(configuration['testSession']));
+      if (session) session.codeLldb = Promise.resolve(true);
+      return Promise.resolve(false);
+    };
+    const ended = debugTest(debugged, run, new AbortController().signal);
+    const session = { id: 'y', configuration: own.configuration };
+    const forCodeLldb = editor.trackers.find(({ type }) => type === 'lldb');
+    forCodeLldb?.tracker
+      .createDebugAdapterTracker(session)
+      ?.onDidSendMessage?.({ event: 'exited', body: { exitCode: 1 } });
+    for (const listener of editor.ends) listener(session);
+
+    expect(await ended).toEqual({ _tag: 'Exited', code: 1 });
+  });
+
+  test('has not started when no debugger takes it', async () => {
+    editor.start = () => Promise.resolve(false);
+
+    expect(
+      await debugTest(debugged, run, new AbortController().signal),
+    ).toEqual({ _tag: 'NotStarted' });
   });
 });

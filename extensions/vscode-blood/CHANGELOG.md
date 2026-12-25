@@ -6,7 +6,7 @@ All notable changes to Blood Lang Tools are listed here. The format follows [Kee
 
 ### Added
 
-- Tests can be debugged: right-click the icon beside a test and choose **Debug Test**. The debugger stops at breakpoints and where an `assert` fails. A test that failed for a seed runs with that seed. See [Debugging](README.md#debugging) for the limits.
+- Tests can be debugged: right-click the icon beside a test and choose **Debug Test**. The debugger stops at breakpoints and where an `assert` fails. A test that failed for a generated input runs with that input. See [Debugging](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-blood/README.md#debugging) for the limits.
 - **Find All References** works for local variables and parameters, and the editor marks only the places of the variable at the cursor, not others with the same name.
 - Go to definition works for local variables and parameters with Blood 0.0.20 too. Newer versions of Blood know them already.
 - Tasks `bench`, which runs the benchmarks of a project, and `lint --fix`, which repairs what `blood lint` can repair.

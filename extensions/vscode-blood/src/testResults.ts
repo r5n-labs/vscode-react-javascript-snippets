@@ -178,7 +178,7 @@ const scanTests = (
   text: string,
 ): { readonly fullName: string; readonly declaration: Declaration }[] => {
   const declarations = scanDeclarations(text).filter(
-    ({ kind }) => kind === 'test',
+    ({ kind }) => kind === 'test' || kind === 'prop',
   );
   if (declarations.length === 0) return [];
   const namespaces = text.split('\n').flatMap((content, line) => {

@@ -87,7 +87,7 @@ export const readParameters = (code: string, nameEnd: number): Parameter[] => {
   if (end === undefined) return [];
   return splitStatements(code, { start: open + 1, end }, ',').flatMap(
     (range) => {
-      const match = /^(?:(mut|move)\s+)?(\w+)\s*:\s*(\S.*)$/s.exec(
+      const match = /^(?:(mut|move)\s+)?((?:r#)?\w+)\s*:\s*(\S.*)$/s.exec(
         code.slice(range.start, range.end),
       );
       if (!match) return [];
