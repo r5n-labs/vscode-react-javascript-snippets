@@ -269,7 +269,7 @@
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "markdownDescription": "Run `blood lint` for a project when you open it, when you save a Blood file, after changes on disk and after a failed task in a project that is not the opened folder, and show its findings as problems. It also finds the errors of closed files."
+          "markdownDescription": "Run `blood lint` for a project when you open it, when you save a Blood file, after changes on disk and after a failed task in a project below the opened folder, and show its findings as problems. It also finds the errors of closed files."
         },
         "bloodTools.testing.enabled": {
           "type": "boolean",
