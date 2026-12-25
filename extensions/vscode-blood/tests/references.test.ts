@@ -41,8 +41,14 @@ type Highlighter = {
     ...values: readonly unknown[]
   ) => Promise<Highlight[] | undefined>;
 };
+type Definer = {
+  readonly provideDefinition: (
+    ...values: readonly unknown[]
+  ) => Promise<Location[] | undefined>;
+};
 let provider: Provider | undefined;
 let highlighter: Highlighter | undefined;
+let libraryDefiner: Definer | undefined;
 let messages: string[] = [];
 /** Clicks the button of the first message. */
 let click: () => void = () => undefined;
@@ -53,10 +59,31 @@ const TOKEN = {
   onCancellationRequested: () => ({ dispose: () => undefined }),
 };
 
+const nothing = { dispose: (): void => undefined };
+const subscribe = (): typeof nothing => nothing;
+
 void mock.module('vscode', () => ({
   Position,
   Range,
   Location,
+  CancellationTokenSource: Object,
+  CompletionItem: Object,
+  CompletionItemKind: {},
+  CompletionList: Object,
+  CompletionTriggerKind: {},
+  DocumentSymbol: Object,
+  EventEmitter: Object,
+  FilePermission: {},
+  FileSystemError: {},
+  FileType: {},
+  Hover: Object,
+  LanguageStatusSeverity: {},
+  MarkdownString: Object,
+  ParameterInformation: Object,
+  SignatureHelp: Object,
+  SignatureInformation: Object,
+  SymbolKind: {},
+  WorkspaceEdit: Object,
   Disposable: { from: () => ({ dispose: () => undefined }) },
   DocumentHighlight: class {
     constructor(
@@ -67,12 +94,34 @@ void mock.module('vscode', () => ({
   DocumentHighlightKind: { Text: 0, Read: 1, Write: 2 },
   ProgressLocation: {},
   Uri: { file: (path: string) => ({ fsPath: path }) },
-  workspace: {},
+  workspace: {
+    textDocuments: [],
+    onDidOpenTextDocument: subscribe,
+    createFileSystemWatcher: () => ({
+      onDidChange: subscribe,
+      onDidCreate: subscribe,
+      onDidDelete: subscribe,
+    }),
+    onDidChangeTextDocument: subscribe,
+    registerFileSystemProvider: subscribe,
+  },
   commands: {
+    registerCommand: subscribe,
     executeCommand: (_: string, ...values: readonly unknown[]) =>
       shown(values.at(-1) as Location[]),
   },
   languages: {
+    registerCompletionItemProvider: subscribe,
+    registerDocumentSymbolProvider: subscribe,
+    registerHoverProvider: subscribe,
+    registerImplementationProvider: subscribe,
+    registerRenameProvider: subscribe,
+    registerSignatureHelpProvider: subscribe,
+    registerTypeDefinitionProvider: subscribe,
+    registerDefinitionProvider: (_: unknown, value: Definer) => {
+      libraryDefiner = value;
+      return nothing;
+    },
     registerReferenceProvider: (_: unknown, value: Provider) => {
       provider = value;
       return { dispose: () => undefined };
@@ -208,6 +257,31 @@ test('a list that is shown later fits the text of that time', async () => {
   expect(await copies()).toEqual([]);
 });
 
+/** An open file, as far as the providers ask about it. */
+const documentOf = (text: string, uri: object = {}) => {
+  const lines = text.split('\n');
+  const offsetAt = ({ line, character }: Position): number =>
+    lines.slice(0, line).join('\n').length + (line > 0 ? 1 : 0) + character;
+  return {
+    uri,
+    version: 1,
+    offsetAt,
+    positionAt: (offset: number) => {
+      const before = text.slice(0, offset).split('\n');
+      return new Position(before.length - 1, before.at(-1)?.length ?? 0);
+    },
+    getText: (range?: Range) =>
+      range ? text.slice(offsetAt(range.start), offsetAt(range.end)) : text,
+    getWordRangeAtPosition: ({ line, character }: Position) => {
+      const word = /^\w*/.exec(lines[line]?.slice(character) ?? '')?.[0] ?? '';
+      return new Range(
+        new Position(line, character),
+        new Position(line, character + word.length),
+      );
+    },
+  };
+};
+
 test('a variable has its own places, not those of others with its name', async () => {
   const { registerReferences } = await import('../src/references');
   const text = `namespace app
@@ -218,33 +292,18 @@ fn f(n: u64, l: Line) -> u64 {
     let twice = if n > 2 { let n = 5; n } else { n }
     twice + n + l.n
 }
+
+fn g(l: Line) -> u64 {
+    let Line { n } = l
+    n
+}
 `;
   const source = readSource(text);
   const context = {
     source,
     table: createSymbolTable(scanSymbols(source, FILE)),
   };
-  const lines = text.split('\n');
-  const offsetAt = ({ line, character }: Position): number =>
-    lines.slice(0, line).join('\n').length + (line > 0 ? 1 : 0) + character;
-  const document = {
-    uri: {},
-    version: 1,
-    offsetAt,
-    positionAt: (offset: number) => {
-      const before = text.slice(0, offset).split('\n');
-      return new Position(before.length - 1, before.at(-1)?.length ?? 0);
-    },
-    getText: ({ start, end }: Range) =>
-      text.slice(offsetAt(start), offsetAt(end)),
-    getWordRangeAtPosition: ({ line, character }: Position) => {
-      const word = /^\w*/.exec(lines[line]?.slice(character) ?? '')?.[0] ?? '';
-      return new Range(
-        new Position(line, character),
-        new Position(line, character + word.length),
-      );
-    },
-  };
+  const document = documentOf(text);
   registerReferences(
     { prepare: () => undefined } as unknown as UseSearch,
     {
@@ -272,6 +331,11 @@ fn f(n: u64, l: Line) -> u64 {
 
   expect(await placesAt(parameter, true)).toEqual([[4, 5], ...uses]);
   expect(await placesAt(parameter, false)).toEqual(uses);
+  // In a short pattern the name of the field is the variable too.
+  expect(await placesAt(new Position(10, 15), true)).toEqual([
+    [10, 15],
+    [11, 4],
+  ]);
   // The field is a name of the project.
   expect(await placesAt(new Position(6, 18), true)).toBeUndefined();
 
@@ -294,4 +358,40 @@ fn f(n: u64, l: Line) -> u64 {
       TOKEN,
     ),
   ).toBeUndefined();
+});
+
+test('a variable in a file of the standard library leads to its declaration', async () => {
+  const { registerNames } = await import('../src/names');
+  const session = {
+    binary: { path: 'blood', version: '0.0.22' },
+    output: { warn: (text: string) => messages.push(text) },
+    run: (_: string, [command]: readonly string[]) =>
+      Promise.resolve({
+        _tag: 'Exited',
+        code: 0,
+        stdout:
+          command === 'map'
+            ? '[{"name":"std.max","kind":"fn","file":"std/max.blood","sig":"pub fn std.max(a: u64) -> u64"}]'
+            : '{"items":[]}',
+        stderr: '',
+      }),
+  } as unknown as BloodSession;
+  const folder = { fsPath: storage } as never;
+  const names = registerNames(
+    session,
+    { shared: folder, own: folder },
+    undefined,
+    () => false,
+  );
+  const uri = { scheme: 'blood-std', path: '/0.0.22/std/max.blood' };
+  const found = await libraryDefiner?.provideDefinition(
+    documentOf('namespace std\n\npub fn max(a: u64) -> u64 { a }\n', uri),
+    new Position(2, 28),
+    TOKEN,
+  );
+  await names.dispose();
+  expect(messages).toEqual([]);
+  expect(found).toEqual([
+    new Location(uri, new Range(new Position(2, 11), new Position(2, 12))),
+  ]);
 });

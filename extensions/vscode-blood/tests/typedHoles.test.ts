@@ -216,6 +216,12 @@ test('a type at the end of a line ends a field, and its comma does not', () => {
   ]);
 });
 
+test('parameters on lines of their own need no comma', () => {
+  const code = 'a: u64\nmove b: Vec<u64>\nc: str';
+  const parameters = splitStatements(code, { start: 0, end: code.length }, ',');
+  expect(parameters).toHaveLength(3);
+});
+
 describe('the value before a dot', () => {
   test.each([
     ['let a = pair.1|.', 'pair.1'],

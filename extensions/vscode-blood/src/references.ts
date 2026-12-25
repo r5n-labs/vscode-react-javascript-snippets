@@ -12,11 +12,7 @@ import {
   type TextDocument,
 } from 'vscode';
 
-import {
-  findVariable,
-  isShortField,
-  type LocalVariable,
-} from './localVariables';
+import { findVariable, type LocalVariable } from './localVariables';
 import { locationOf, type NameContext, type NameLookup } from './nameLookup';
 import type { ServerOffers } from './serverHooks';
 import { targetName } from './uses';
@@ -30,15 +26,17 @@ const OWN_FILES = { language: 'blood', scheme: 'file' };
  */
 export const variableIn = (
   document: TextDocument,
-  { source, table }: Pick<NameContext, 'source' | 'table'>,
+  { source }: Pick<NameContext, 'source'>,
   position: Position,
 ): LocalVariable | undefined => {
   const word = document.getWordRangeAtPosition(position, /[A-Za-z_]\w*/);
   if (!word) return undefined;
-  const start = document.offsetAt(word.start);
-  const variable = findVariable(source, start, document.getText(word));
-  // `Point { x }` names a field too, and that one is known in other files.
-  return variable && !isShortField(source, start, table) ? variable : undefined;
+  // `Point { x }` names a field too, but only the variable can be found there.
+  return findVariable(
+    source,
+    document.offsetAt(word.start),
+    document.getText(word),
+  );
 };
 
 /** The range of a variable at one of its places. */

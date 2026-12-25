@@ -178,10 +178,8 @@ export const registerNames = (
         hover(document, position, undefined, token),
     }),
     languages.registerDefinitionProvider(inLibrary, {
-      provideDefinition: async (document, position, token) => {
-        const found = await definition(document, position, askNothing, token);
-        return Array.isArray(found) ? undefined : found;
-      },
+      provideDefinition: (document, position, token) =>
+        definition(document, position, askNothing, token),
     }),
     languages.registerDocumentSymbolProvider(inLibrary, {
       provideDocumentSymbols: outline,

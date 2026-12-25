@@ -7,7 +7,13 @@ import { nameStart } from './nameText';
 import {
   bracketAround,
   closingBracket,
+  codeAfter,
+  codeBefore,
   findBlocks,
+  headingAt,
+  isFinished,
+  openingBracket,
+  startsStatement,
   type Block,
   type CodeUnit,
   type Range,
@@ -43,6 +49,10 @@ const isAfterDot = (code: string, start: number): boolean =>
 const after = (code: string, start: number, name: string): string =>
   code.slice(start + name.length, start + name.length + 200);
 
+/** Whether a statement, or an argument without a comma, ends with this line. */
+const isLineEnd = (code: string, at: number): boolean =>
+  code[at] === '\n' && isFinished(code, { start: at, end: at + 1 });
+
 const wordsIn = (code: string, { start, end }: Range, name: string): number[] =>
   findWords(code.slice(start, end), name).map((at) => start + at);
 
@@ -61,6 +71,7 @@ const typesIn = (code: string, { start, end }: Range): Range[] => {
     let last = at + 1;
     while (last < end && (depth > 0 || !/[,)\]}]/.test(code[last] ?? ''))) {
       const character = code[last] ?? '';
+      if (depth === 0 && isLineEnd(code, last)) break;
       if ('([{<'.includes(character)) depth += 1;
       const isArrow = character === '>' && /[-=]/.test(code[last - 1] ?? '');
       if (')]}>'.includes(character) && !isArrow) depth -= 1;
@@ -190,25 +201,141 @@ const blockScopes = (code: string, block: Block, name: string): Scope[] => {
   return scopes;
 };
 
-const PIPES = /\|([^|{}\n]*)\|\s*(?:->[^{}\n]*)?\{/g;
+/** Words that end a value before them without a comma. */
+const AFTER_VALUE = /^(?:ensures|for|requires)\b/;
 
-/** `|a: str, b: str| -> bool { a < b }` */
-const pipeScopes = (code: string, { body }: CodeUnit, name: string): Scope[] =>
-  Array.from(
-    code.slice(body.start, body.end).matchAll(PIPES),
-    ({ 0: head, 1: parameters = '', index }) => {
-      const start = body.start + index + 1;
-      const brace = body.start + index + head.length - 1;
-      const pattern = { start, end: start + parameters.length };
-      const end = closingBracket(code, brace) ?? body.end;
-      return {
-        declared: boundIn(code, pattern, name),
-        visible: [{ start: brace, end }],
-      };
-    },
+/**
+ * Where a value ends that goes on at `start`. Its statement or condition starts
+ * before `from`, so the braces of an `if` from there are not a part of it.
+ */
+const valueEnd = (
+  code: string,
+  { body }: CodeUnit,
+  from: number,
+  start: number,
+): number => {
+  for (let at = start; at < body.end; at += 1) {
+    const character = code[at] ?? '';
+    if (character === '{') {
+      const heading = headingAt(code, at);
+      if (at + 1 === body.start || (heading && heading.offset < from)) {
+        return at;
+      }
+    }
+    if ('([{'.includes(character)) {
+      at = closingBracket(code, at) ?? body.end;
+      continue;
+    }
+    if (/[,;)\]}]/.test(character) || code.startsWith('=>', at)) return at;
+    if (
+      isLineEnd(code, at) &&
+      !/[)\]}]/.test(code[codeAfter(code, at)] ?? '')
+    ) {
+      return at;
+    }
+    if (!/[a-z]/.test(character) || /[\w.#]/.test(code[at - 1] ?? '')) continue;
+    // `|n| for i in 0..n { .. }` starts with that word instead.
+    const isAfterValue = /[\w)\]}"?]/.test(
+      code[codeBefore(code, at) - 1] ?? '',
+    );
+    if (isAfterValue && AFTER_VALUE.test(code.slice(at, at + 9))) return at;
+  }
+  return body.end;
+};
+
+/**
+ * Whether the parameters of a closure start at a bar. Blood takes a closure
+ * only as an argument or after `ensures`; other bars are a bitwise or.
+ */
+const opensClosure = (code: string, bar: number): boolean => {
+  const last = codeBefore(code, bar);
+  const next = code.slice(bar, bar + 200);
+  if (/(?:[(,]|\bensures)$/.test(code.slice(Math.max(0, last - 8), last))) {
+    return true;
+  }
+  // `retry() |count: u64| { .. }`, where only the type makes the difference.
+  if (/^\|[ \t]*(?:(?:mut|move)[ \t]+)?(?:r#)?\w+[ \t]*:(?!:)/.test(next)) {
+    return true;
+  }
+  // An argument on a line of its own needs no comma before it.
+  const isOnOwnLine = code.slice(last, bar).includes('\n');
+  return isOnOwnLine && /^\|\w[^|\n]*\|(?!\|)/.test(next);
+};
+
+/** The bar after the parameters of a closure. */
+const closingBar = (code: string, open: number): number | undefined => {
+  for (let at = open + 1; at < code.length; at += 1) {
+    const character = code[at] ?? '';
+    if ('([{'.includes(character)) at = closingBracket(code, at) ?? code.length;
+    if (/[;=)\]}]/.test(character)) return undefined;
+    if (character !== '|') continue;
+    // The type of a parameter can have bars too: `|f: |u64| -> u64| f(1)`.
+    if (code[codeBefore(code, at) - 1] !== ':') return at;
+    at = code.indexOf('|', at + 1);
+    if (at < 0) return undefined;
+  }
+  return undefined;
+};
+
+/** Where the conditions of a function start, which can have closures too. */
+const contractStart = (code: string, { start, body }: CodeUnit): number => {
+  const word = /(?<![\w.])(?:ensures|requires)\b/.exec(
+    code.slice(start, body.start),
   );
+  return word ? start + word.index : body.start;
+};
 
-/** `[x + 1 for x in xs if x > 2]`: the list `xs` does not see the variable. */
+/** `|a: str, b: str| -> bool { a < b }` and `|x| x + 1` */
+const pipeScopes = (code: string, unit: CodeUnit, name: string): Scope[] => {
+  const scopes: Scope[] = [];
+  for (let at = contractStart(code, unit); at < unit.body.end; at += 1) {
+    if (code[at] !== '|') continue;
+    if (/[|=]/.test(code[at + 1] ?? '')) {
+      at += 1;
+      continue;
+    }
+    const close = opensClosure(code, at) ? closingBar(code, at) : undefined;
+    if (close === undefined) continue;
+    const value = {
+      start: close + 1,
+      end: valueEnd(code, unit, at, close + 1),
+    };
+    // The type `(|u64| -> u64)` has nothing after its result.
+    const isType = /^\s*->\s*\S*\s*$/.test(code.slice(value.start, value.end));
+    if (!isType) {
+      const parameters = { start: at + 1, end: close };
+      const declared = boundIn(code, parameters, name);
+      scopes.push({ declared, visible: [value] });
+    }
+    at = close;
+  }
+  return scopes;
+};
+
+type List = {
+  readonly item: Range;
+  readonly pattern: Range;
+  readonly condition: Range;
+};
+
+/** The parts of `[x + 1 for x in xs if x > 2]`. */
+const listAt = (code: string, open: number): List | undefined => {
+  const inside = { start: open + 1, end: closingBracket(code, open) ?? open };
+  const start = wordOutside(code, inside, FOR);
+  if (start === undefined) return undefined;
+  const rest = { start, end: inside.end };
+  const end = wordOutside(code, rest, IN) ?? start;
+  return {
+    item: { start: inside.start, end: start },
+    pattern: { start: start + 'for'.length, end },
+    condition: {
+      start: wordOutside(code, rest, IF) ?? inside.end,
+      end: inside.end,
+    },
+  };
+};
+
+/** The values of a list do not see the variable, only its item does. */
 const listScopes = (
   code: string,
   { body }: CodeUnit,
@@ -216,114 +343,168 @@ const listScopes = (
 ): Scope[] => {
   const scopes: Scope[] = [];
   for (let open = body.start; open < body.end; open += 1) {
-    if (code[open] !== '[') continue;
-    const inside = { start: open + 1, end: closingBracket(code, open) ?? open };
-    const start = wordOutside(code, inside, FOR);
-    if (start === undefined) continue;
-    const rest = { start, end: inside.end };
-    const end = wordOutside(code, rest, IN) ?? start;
-    const condition = wordOutside(code, rest, IF) ?? inside.end;
+    const list = code[open] === '[' ? listAt(code, open) : undefined;
+    if (!list) continue;
     scopes.push({
-      declared: boundIn(code, { start: start + 'for'.length, end }, name),
-      visible: [
-        { start: inside.start, end: start },
-        { start: condition, end: inside.end },
-      ],
+      declared: boundIn(code, list.pattern, name),
+      visible: [list.item, list.condition],
     });
   }
   return scopes;
 };
 
-/** Where the pattern after `is` ends: at the next part of the condition. */
-const patternEnd = (
-  code: string,
-  start: number,
-  end: number,
-  bodies: ReadonlySet<number>,
-): number => {
-  for (let at = start; at < end; at += 1) {
-    const character = code[at] ?? '';
-    if ('([{'.includes(character)) {
-      if (bodies.has(at + 1)) return at;
-      at = closingBracket(code, at) ?? end;
-      continue;
-    }
-    if (/^(?:&&|\|\||\?\?|[=!]=|=>|[)\]},;\n])/.test(code.slice(at, at + 2))) {
-      return at;
-    }
-  }
-  return end;
-};
-
-/** After `||` nothing is known about the pattern before it. */
-const alternativeStart = (
+/** The first of some operators outside the brackets of a range. */
+const operatorIn = (
   code: string,
   { start, end }: Range,
+  operator: RegExp,
 ): number | undefined => {
   for (let at = start; at < end; at += 1) {
     if ('([{'.includes(code[at] ?? '')) at = closingBracket(code, at) ?? end;
-    else if (code.startsWith('||', at)) return at;
+    else if (operator.test(code.slice(at, at + 2))) return at;
   }
   return undefined;
 };
 
-/** The bracket around a condition, but not `(` in `(x is .Some(v)) && v > 1`. */
-const conditionBracket = (
-  code: string,
-  body: Range,
-  offset: number,
-): number => {
-  const open = bracketAround(code, body.start, offset);
-  if (open === undefined) return body.start - 1;
-  const isGroup =
-    code[open] === '(' && /(?:^|[\s(])$/.test(code.slice(0, open));
-  return isGroup ? conditionBracket(code, body, open) : open;
+type Before = {
+  /** The bracket around the operand, if nothing else ends the way to it. */
+  readonly open: number | undefined;
+  readonly hasAnd: boolean;
+  readonly hasOr: boolean;
+};
+
+/** What stands before an operand in its condition. */
+const readBefore = (code: string, start: number, operand: number): Before => {
+  let hasAnd = false;
+  let hasOr = false;
+  for (let at = operand - 1; at >= start; at -= 1) {
+    const character = code[at] ?? '';
+    if (')]}'.includes(character)) {
+      at = openingBracket(code, at) ?? start;
+      continue;
+    }
+    if ('([{'.includes(character)) return { open: at, hasAnd, hasOr };
+    const pair = code.slice(at - 1, at + 1);
+    if (/[,;]/.test(character) || pair === '=>' || isLineEnd(code, at)) break;
+    if (
+      /(?<![\w.])(?:if|match|while)$/.test(
+        code.slice(Math.max(0, at - 6), at + 1),
+      )
+    ) {
+      break;
+    }
+    hasAnd ||= pair === '&&';
+    hasOr ||= pair === '||';
+  }
+  return { open: undefined, hasAnd, hasOr };
+};
+
+/** What can stand before a condition, but not `==` or the name of a call. */
+const BEFORE_CONDITION =
+  /(?:[([{,;:|&]|=>|(?<![=!<>])=|(?<![\w.])(?:assert|break|ensures|if|in|match|requires|return|while))$/;
+
+const startsCondition = (code: string, offset: number): boolean => {
+  const last = codeBefore(code, offset);
+  const isOnOwnLine = code.slice(last, offset).includes('\n');
+  return (
+    BEFORE_CONDITION.test(code.slice(Math.max(0, last - 12), last)) ||
+    (isOnOwnLine && startsStatement(code, offset))
+  );
+};
+
+/**
+ * Where the pattern after an `is` is known to fit: up to the next `||`, and
+ * out of brackets too, as in `(x is .Some(v)) && v > 1`. After `!(..) ||` it
+ * fits as well, because the other side is only read when it does.
+ */
+const matchedRanges = (code: string, unit: CodeUnit, test: Range): Range[] => {
+  let { start: first, end: last } = test;
+  let isNegated = false;
+  // Whether the operand is this one test, without `&&` beside it.
+  let isAlone = true;
+  let from: number | undefined = last;
+  let until = last;
+  const seen = (): Range[] =>
+    from === undefined ? [] : [{ start: from, end: until }];
+
+  for (;;) {
+    const end = valueEnd(code, unit, test.start, last);
+    const next = Math.min(codeAfter(code, last), end);
+    const operator = next < end ? code.slice(next, next + 2) : undefined;
+    const before = readBefore(code, unit.start, first);
+    if (isNegated) {
+      if (operator !== undefined && operator !== '||') return seen();
+      if (code.startsWith('&&', codeBefore(code, first) - 2)) return seen();
+      if (operator !== undefined) {
+        from ??= next;
+        until = end;
+      }
+    } else {
+      if (operator !== undefined && !/^(?:&&|\|\|)$/.test(operator)) {
+        return seen();
+      }
+      const or = operatorIn(code, { start: last, end }, /^\|\|/);
+      until = or ?? end;
+      if (or !== undefined || before.hasOr) return seen();
+      isAlone &&= operator === undefined && !before.hasAnd;
+    }
+
+    const { open } = before;
+    const isGroup =
+      open !== undefined &&
+      code[open] === '(' &&
+      closingBracket(code, open) === end;
+    if (!isGroup) {
+      if (isNegated) return seen();
+      const heading = code[end] === '{' ? headingAt(code, end) : undefined;
+      if (/^(?:if|while)$/.test(heading?.word ?? '')) {
+        until = closingBracket(code, end) ?? end;
+      }
+      const around = bracketAround(code, unit.start, first);
+      const list =
+        code[end] === ']' && around !== undefined
+          ? listAt(code, around)
+          : undefined;
+      const isFilter = list !== undefined && contains(list.condition, first);
+      return isFilter ? [...seen(), list.item] : seen();
+    }
+    const bang = codeBefore(code, open) - 1;
+    const isNot = code[bang] === '!';
+    if (!startsCondition(code, isNot ? bang : open)) return seen();
+    if (isNot) {
+      if (isNegated || !isAlone) return seen();
+      isNegated = true;
+      from = undefined;
+    }
+    first = isNot ? bang : open;
+    last = end + 1;
+  }
 };
 
 /** `if x is .Some(v) && v > 1 { v }` */
 const conditionScopes = (
   code: string,
-  { body }: CodeUnit,
-  blocks: readonly Block[],
+  unit: CodeUnit,
   name: string,
 ): Scope[] => {
-  const bodies = new Set(blocks.map(({ start }) => start));
-  const starts = Array.from(
-    code.slice(body.start, body.end).matchAll(/(?<![\w.])is\b/g),
-    ({ index }) => body.start + index + 'is'.length,
+  const start = contractStart(code, unit);
+  return Array.from(
+    code.slice(start, unit.body.end).matchAll(/(?<![\w.])is\b/g),
+    ({ index }) => {
+      const word = start + index;
+      const from = word + 'is'.length;
+      const value = { start: from, end: valueEnd(code, unit, word, from) };
+      const end =
+        operatorIn(code, value, /^(?:&&|\|\||\?\?|[=!]=)/) ?? value.end;
+      const declared = boundIn(code, { start: from, end }, name);
+      const isBound = declared.length > 0;
+      const test = { start: word, end };
+      return {
+        declared,
+        visible: isBound ? matchedRanges(code, unit, test) : [],
+      };
+    },
   );
-  return starts.map((start) => {
-    const open = conditionBracket(code, body, start);
-    const close = closingBracket(code, open) ?? body.end;
-    const conditional = blocks.find(
-      ({ heading, start: bodyStart }) =>
-        heading !== undefined &&
-        /^(?:if|while)$/.test(heading.word) &&
-        heading.offset > open &&
-        heading.offset < start &&
-        start < bodyStart &&
-        bodyStart < close,
-    );
-    const arm = blocks.find(
-      ({ header }) => header !== undefined && contains(header, start),
-    );
-    const statement = blocks
-      .flatMap(({ statements }) => statements)
-      .findLast((range) => contains(range, start));
-    const last = conditional?.end ?? arm?.end ?? statement?.end ?? close;
-    const pattern = {
-      start,
-      end: patternEnd(code, start, Math.min(close, last), bodies),
-    };
-    const condition = {
-      start: pattern.end,
-      end: conditional ? conditional.start - 1 : last,
-    };
-    const alternative = alternativeStart(code, condition) ?? last;
-    const end = Math.min(close, last, alternative);
-    const declared = boundIn(code, pattern, name);
-    return { declared, visible: [{ start: pattern.end, end }] };
-  });
 };
 
 /** Whether a word can stand for a variable at all. */
@@ -362,7 +543,7 @@ export const findVariable = (
     ...blocks.flatMap((block) => blockScopes(code, block, name)),
     ...pipeScopes(code, unit, name),
     ...listScopes(code, unit, name),
-    ...conditionScopes(code, unit, blocks, name),
+    ...conditionScopes(code, unit, name),
   ].filter(({ declared }) => declared.length > 0);
   const all = new Set(scopes.flatMap(({ declared }) => declared));
 
@@ -372,7 +553,9 @@ export const findVariable = (
     for (const scope of scopes) {
       if (scope.declared.includes(start)) return scope;
       const range = scope.visible.find((item) => contains(item, start));
-      if (all.has(start) || !range || range.start <= from) continue;
+      // Of two with the same start, such as `[v for v in xs if v is .Some(v)]`,
+      // the inner one comes later.
+      if (all.has(start) || !range || range.start < from) continue;
       best = scope;
       from = range.start;
     }
