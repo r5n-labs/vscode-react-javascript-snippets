@@ -21,6 +21,7 @@ All notable changes to the **ES7+ React/Redux/React-Native snippets** extension 
 
 - `rnf`, `rnfs`, `rnfe`, `rnfes`, `tsrnf` and `tsrnfs` have an empty line below the imports again.
 - `ract`, `rvt`, `rtrsetup`, `rtrla`, `tqp`, `nxpage`, `nxlayout` and `nxerror` appear in `.js` files too, as the other snippets with JSX do.
+- `rroot`, `rtrsetup`, `rtrla` and `tqp` import `React` when `importReactOnTop` is on.
 - The example in the README shows what `tsrafce` inserts.
 
 ## [5.1.0] - 2026-12-24

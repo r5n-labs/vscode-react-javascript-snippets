@@ -244,6 +244,7 @@ const routeWithLoaderActionTypescript: TypescriptSnippet = {
   prefix: 'rtrla',
   scope: 'typescriptreact',
   body: [
+    ...react,
     "import { useLoaderData } from 'react-router';",
     "import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';",
     '',

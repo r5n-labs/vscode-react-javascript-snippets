@@ -430,6 +430,7 @@ const createBrowserRouterSetup: OthersSnippet = {
   key: 'createBrowserRouterSetup',
   prefix: 'rtrsetup',
   body: [
+    "import React from 'react';",
     "import { createBrowserRouter } from 'react-router';",
     "import { RouterProvider } from 'react-router/dom';",
     '',
@@ -461,6 +462,7 @@ const routeWithLoaderAction: OthersSnippet = {
   key: 'routeWithLoaderAction',
   prefix: 'rtrla',
   body: [
+    "import React from 'react';",
     "import { useLoaderData } from 'react-router';",
     '',
     `async function loader({ request, params }) {`,

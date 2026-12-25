@@ -67,6 +67,7 @@ const provider: TanstackQuerySnippet = {
   key: 'tanstackQueryProvider',
   prefix: 'tqp',
   body: [
+    "import React from 'react';",
     "import { QueryClient, QueryClientProvider } from '@tanstack/react-query';",
     '',
     'const queryClient = new QueryClient();',

@@ -416,6 +416,24 @@ describe('snippet compiler', () => {
     ]);
   });
 
+  test('imports React in every file with JSX when the setting is on', () => {
+    const withoutReact = Object.values(
+      buildWith({ importReactOnTop: true, libraries: SNIPPET_LIBRARIES }),
+    )
+      .filter(({ body }) => {
+        const code = body.join('\n');
+        return (
+          /^import /m.test(code) &&
+          /<\/|\/>/.test(code) &&
+          !/^import React\b/m.test(code)
+        );
+      })
+      .map(({ prefix }) => prefix);
+
+    // React 19 and Next.js do not need the import.
+    expect(withoutReact).toEqual(['tsrafref', 'nxlayout']);
+  });
+
   test('applies directory-derived names to every component scaffold', () => {
     const snippets = parseGeneratedSnippets(
       buildSnippets({

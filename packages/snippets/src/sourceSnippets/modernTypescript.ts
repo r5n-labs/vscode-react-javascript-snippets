@@ -145,7 +145,7 @@ const reactRoot: ModernTypescriptSnippet = {
   key: 'reactRootTypescript',
   prefix: 'rroot',
   body: [
-    "import { StrictMode } from 'react';",
+    "import React, { StrictMode } from 'react';",
     "import { createRoot } from 'react-dom/client';",
     '',
     `import ${Placeholders.FirstTab} from './${Placeholders.FirstTab}';`,
