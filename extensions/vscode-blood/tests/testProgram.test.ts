@@ -166,12 +166,14 @@ test('the output names the test, not the function that runs it', () => {
   expect(
     withRealNames(
       `assert failed in shop:shop.cart_tests.blood_tools_test#3decb8cb#5e67b8 (cart_tests_debugged.blood:5)
-shop_shop.cart_tests.blood_tools_test_3decb8 + 12`,
+shop_shop.cart_tests.blood_tools_test_3decb8 + 12
+blood$shop_shop.cart_tests.blood_tools_test_3decb8$0123456789abcdef0123456789abcdef:`,
       'shop.cart_tests.costs $& more',
     ),
   )
     .toBe(`assert failed in shop:shop.cart_tests.costs $& more (cart_tests.blood:5)
-shop.cart_tests.costs $& more + 12`);
+shop.cart_tests.costs $& more + 12
+shop.cart_tests.costs $& more:`);
 });
 
 test('a test on the clock of the virtual machine is recognised', () => {

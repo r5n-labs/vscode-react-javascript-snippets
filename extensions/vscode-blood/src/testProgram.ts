@@ -33,8 +33,12 @@ export type TestLines = {
   readonly last: number;
   /** What starts the test stands below the last line of the real file. */
   readonly end: number;
-  /** The code behind the head of the test is moved by this many columns. */
-  readonly shift: { readonly line: number; readonly columns: number };
+  /** From this column on, the code behind the head of the test has moved. */
+  readonly shift: {
+    readonly line: number;
+    readonly from: number;
+    readonly columns: number;
+  };
 };
 
 export type TestProgram = {
@@ -128,7 +132,8 @@ export const withRealNames = (text: string, name: string): string => {
   );
   if (!files.includes(TEST_FUNCTION)) return files;
   return files.replaceAll(
-    /(?<![\w.#])[\w.#]*\bblood_tools_test(?:[#_][\da-f]+)*/g,
+    // The linker writes `blood$app_app.blood_tools_test$` and a hash.
+    /(?<![\w.#$])(?:blood\$)?[\w.#]*\bblood_tools_test(?:[#_][\da-f]+)*(?:\$[\da-f]{32})?/g,
     // A title can contain `$&`.
     () => name,
   );
@@ -238,6 +243,7 @@ export const writeTestProgram = (
       end: lineAt(text, text.length),
       shift: {
         line: lineAt(text, headEnd),
+        from: columnAt(head, head.length),
         columns: columnAt(head, head.length) - columnAt(text, headEnd),
       },
     },

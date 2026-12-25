@@ -46,6 +46,7 @@ import {
   type WorkspaceFolder,
 } from 'vscode';
 
+import { untilAborted } from './abort';
 import { MINIMUM_VERSION } from './binary';
 import { WHOLE_FOLDER } from './files';
 import { findVariable } from './localVariables';
@@ -440,9 +441,14 @@ export const correctMessage = (
     if (isInTest && line >= test.first && line <= test.last) {
       frame['name'] = test.name;
     }
-    if (isInTest && line === test.shift.line) {
-      const column = Number(frame['column']) - test.shift.columns;
-      frame['column'] = Math.max(1, column);
+    const column = Number(frame['column']);
+    if (
+      isInTest &&
+      line === test.shift.line &&
+      // Without a column, or in the head, nothing has moved.
+      column >= test.shift.from
+    ) {
+      frame['column'] = column - test.shift.columns;
     }
     if (!isObject(source) || !isText(source['path'])) continue;
     if (!isStart && (source['sourceReference'] || fileExists(source['path']))) {
@@ -792,7 +798,6 @@ export const registerDebugging = (
     for (;;) {
       const written = writeTestProgram(text, test, failures);
       if (written._tag === 'NoTestProgram') return written.reason;
-      testLines.set(encodeTest(test), written.lines);
       const copied = await mirror.update(
         // Without the empty texts, a copy would stand beside its original.
         new Map([
@@ -814,7 +819,15 @@ export const registerDebugging = (
         join(folderOf(root), 'test-store'),
         signal,
       );
-      if (result._tag !== 'Exited' || result.code === 0) return result;
+      if (result._tag !== 'Exited') return result;
+      const stderr = withRealNames(
+        withoutFolder(result.stderr, mirror.folder),
+        name,
+      );
+      if (result.code === 0) {
+        testLines.set(encodeTest(test), written.lines);
+        return { ...result, stderr };
+      }
       const missing = missingFailures(result.stderr).filter(
         (failure) => !failures.includes(failure),
       );
@@ -828,13 +841,7 @@ export const registerDebugging = (
         helpers = await listHelpers(test, program.directory);
         if (helpers.length > 0) continue;
       }
-      const stderr = withoutFolder(result.stderr, mirror.folder);
-      return (
-        explainRefusal(stderr) ?? {
-          ...result,
-          stderr: withRealNames(stderr, name),
-        }
-      );
+      return explainRefusal(stderr) ?? { ...result, stderr };
     }
   };
 
@@ -847,6 +854,8 @@ export const registerDebugging = (
       buildTest(program, test, signal),
       listTest(test, signal),
     ]);
+    // Without an answer from the list, nothing is known about the test.
+    if (signal.aborted) return { _tag: 'Cancelled' };
     if (!isText(result) && result._tag === 'Cancelled') return result;
     if (isOnFibers) {
       return 'it runs on fibers and a clock that only the virtual machine of `blood test` has. In a debugger it would give another result';
@@ -857,7 +866,7 @@ export const registerDebugging = (
     return isBuilt && refusal !== undefined ? refusal : result;
   };
 
-  const compile = (
+  const compile = async (
     program: Program,
     cancel: AbortSignal,
   ): Promise<ProcessResult | string> => {
@@ -866,11 +875,15 @@ export const registerDebugging = (
     const signal = AbortSignal.any([cancel, lifetime.signal]);
     // With a store of its own, the build need not wait in the queue of the
     // session, where a long test run could hold it up.
-    return enqueue(folder, () =>
-      test
+    const step = async (): Promise<ProcessResult | string> => {
+      if (signal.aborted) return { _tag: 'Cancelled' };
+      return test
         ? prepareTest(program, test, signal)
-        : runBuild(program, entry, directory, join(folder, 'store'), signal),
-    );
+        : runBuild(program, entry, directory, join(folder, 'store'), signal);
+    };
+    // Another build of the queue can take long.
+    const result = await untilAborted(signal, enqueue(folder, step));
+    return result ?? { _tag: 'Cancelled' };
   };
 
   const build = async (
@@ -1128,7 +1141,8 @@ export const registerDebugging = (
     if (adapter?._tag === 'LldbDap') {
       return new DebugAdapterExecutable(adapter.path);
     }
-    await release(id);
+    // The removal waits for other builds, and the user should not.
+    void release(id);
     if (built._tag === 'Cancelled') throw new CancellationError();
     // VS Code shows the text of this error.
     throw new Error(
@@ -1150,8 +1164,10 @@ export const registerDebugging = (
     createDebugAdapterTracker: ({
       id,
       configuration,
-    }: Pick<DebugSession, 'id' | 'configuration'>) =>
-      isOurs(configuration)
+    }: Pick<DebugSession, 'id' | 'configuration'>) => {
+      // Another build of the same test can move its lines during this session.
+      const shown = shownTest(configuration['test']);
+      return isOurs(configuration)
         ? {
             onWillReceiveMessage: (message: unknown) => {
               if (configuration.type === DEBUG_TYPE) correctRequest(message);
@@ -1166,11 +1182,12 @@ export const registerDebugging = (
                 session.binary.version,
                 existsSync,
                 readPackageName,
-                shownTest(configuration['test']),
+                shown,
               );
             },
           }
-        : undefined,
+        : undefined;
+    },
   };
 
   const subscriptions = Disposable.from(

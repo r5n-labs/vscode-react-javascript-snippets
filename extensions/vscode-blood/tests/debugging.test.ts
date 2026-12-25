@@ -640,6 +640,18 @@ describe.skipIf(process.platform === 'win32')('programs', () => {
     expect(await slow).toBeInstanceOf(CancellationError);
   });
 
+  test('Cancel does not wait for another build of the project', async () => {
+    const configuration = await launch();
+    const slow = failureOf('slow', { ...configuration, entry: 'app.slow' });
+    const { cancel: cancelSlow } = editor;
+    const queued = failureOf('queued', configuration);
+    editor.cancel?.();
+    expect(await queued).toBeInstanceOf(CancellationError);
+
+    cancelSlow?.();
+    expect(await slow).toBeInstanceOf(CancellationError);
+  });
+
   test.each(['hostile', 'parent', 'option'])(
     'the entry of a manifest must be a name: %s',
     async (name) => {
@@ -766,6 +778,38 @@ describe.skipIf(!blood || process.platform === 'win32')('the compiler', () => {
     );
     expect((await program()).code).toBe(4);
     expect((await runTest('adds')).code).toBe(1);
+  }, 60_000);
+
+  test('each package of a workspace has tests to debug', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'blood-ws-')));
+    await writeFile(
+      join(root, 'workspace.blood'),
+      'Workspace {\n    members: ["one", "two"]\n}\n',
+    );
+    for (const name of ['one', 'two']) {
+      await mkdir(join(root, name));
+      await writeFile(
+        join(root, name, 'package.blood'),
+        `Package {\n    name: "${name}"\n    version: "0.1.0"\n}\n`,
+      );
+      await writeFile(
+        join(root, name, 'a_tests.blood'),
+        `namespace ${name}.a_tests\n\ntest "adds" { assert "${name}" == "x" }\n`,
+      );
+    }
+    for (const name of ['one', 'two', 'one']) {
+      const { output } = await run(name, {
+        test: encodeTest({
+          root,
+          file: `${name}/a_tests.blood`,
+          name: `${name}.a_tests.adds`,
+          seed: '0',
+          draws: [],
+        }),
+      });
+      expect(output).toContain(`assert failed in ${name}`);
+    }
+    await rm(root, { recursive: true });
   }, 60_000);
 
   test('a test can use code of another test file', async () => {
