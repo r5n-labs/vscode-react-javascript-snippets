@@ -13,7 +13,9 @@ import {
   headingAt,
   isFinished,
   openingBracket,
+  otherAngle,
   startsStatement,
+  typeEnd,
   type Block,
   type CodeUnit,
   type Range,
@@ -238,6 +240,8 @@ const valueEnd = (
       at = closingBracket(code, at) ?? body.end;
       continue;
     }
+    // The comma in `|x: u64| -> Result<u64, str> { .. }` ends nothing.
+    if (character === '<') at = otherAngle(code, at) ?? at;
     if (/[,;)\]}]/.test(character) || code.startsWith('=>', at)) return at;
     if (
       isLineEnd(code, at) &&
@@ -313,7 +317,10 @@ const pipeScopes = (code: string, unit: CodeUnit, name: string): Scope[] => {
       end: valueEnd(code, unit, at, close + 1),
     };
     // The type `(|u64| -> u64)` has nothing after its result.
-    const isType = /^\s*->\s*\S*\s*$/.test(code.slice(value.start, value.end));
+    const first = codeAfter(code, value.start);
+    const isType =
+      code.startsWith('->', first) &&
+      codeAfter(code, typeEnd(code, first + 2)) >= value.end;
     if (!isType) {
       const parameters = { start: at + 1, end: close };
       const declared = boundIn(code, parameters, name);
@@ -392,10 +399,14 @@ const readBefore = (code: string, start: number, operand: number): Before => {
   for (let at = operand - 1; at >= start; at -= 1) {
     const character = code[at] ?? '';
     if (')]}'.includes(character)) {
-      at = openingBracket(code, at) ?? start;
+      const open = openingBracket(code, at) ?? start;
+      // `if a { b } else { c } && d` starts with a whole `if`.
+      const heading = character === '}' ? headingAt(code, open) : undefined;
+      at = heading?.offset ?? open;
       continue;
     }
     if ('([{'.includes(character)) return { open: at, hasAnd, hasOr };
+    if (character === '>') at = otherAngle(code, at) ?? at;
     const pair = code.slice(at - 1, at + 1);
     if (/[,;]/.test(character) || pair === '=>' || isLineEnd(code, at)) break;
     if (
