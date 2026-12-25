@@ -569,6 +569,16 @@ describe('snippet compiler', () => {
     expect(prefixesFor('typescript')).not.toContain('rsus');
   });
 
+  test('says when a call needs an import that the snippet leaves out', () => {
+    const snippets = defaultSnippets();
+
+    for (const key of ['createContext', 'createRef', 'reactViewTransition']) {
+      expect(requireSnippet(snippets, key).description).toContain(
+        'import from react',
+      );
+    }
+  });
+
   test('says that React 19 ignores PropTypes wherever they appear', () => {
     const silent = Object.values(defaultSnippets())
       .filter(

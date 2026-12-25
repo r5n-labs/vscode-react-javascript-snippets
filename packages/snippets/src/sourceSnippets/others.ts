@@ -317,14 +317,15 @@ const createContext: OthersSnippet = {
   body: [
     `const ${Placeholders.FirstTab} = createContext(${Placeholders.SecondTab});`,
   ],
-  description: 'Creates a context with a default value',
+  description: 'Creates a context with a default value (import from react)',
 };
 
 const createRef: OthersSnippet = {
   key: 'createRef',
   prefix: 'cref',
   body: [`this.${Placeholders.FirstTab}Ref = createRef();`],
-  description: 'Creates a ref in the constructor of a class component',
+  description:
+    'Creates a ref in the constructor of a class component (import from react)',
 };
 
 const componentSetStateObject: OthersSnippet = {

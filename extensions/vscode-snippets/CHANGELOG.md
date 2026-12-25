@@ -14,7 +14,7 @@ All notable changes to the **ES7+ React/Redux/React-Native snippets** extension 
 
 - Snippets with types, such as `tsrafce`, `exptp` and `expint`, appear only in TypeScript files. In JavaScript files they inserted a syntax error.
 - `rxselect` imports `createSelector` from `@reduxjs/toolkit`, so you do not need `reselect` as a dependency.
-- `rcontext` inserts `createContext` with a default value, and `cref` inserts `createRef`. Before, both needed an import of `React`.
+- `rcontext` inserts `createContext` with a default value, and `cref` inserts `createRef`. Import both from `react` by name; before, they were `React.createContext` and `React.createRef`.
 - The descriptions of all PropTypes snippets say that React 19 ignores PropTypes.
 
 ### Fixed

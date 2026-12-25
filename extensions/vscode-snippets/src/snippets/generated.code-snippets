@@ -2546,7 +2546,7 @@
     "body": [
       "const ${2:first} = createContext(${3:second})"
     ],
-    "description": "Creates a context with a default value",
+    "description": "Creates a context with a default value (import from react)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "createRef": {
@@ -2554,7 +2554,7 @@
     "body": [
       "this.${2:first}Ref = createRef()"
     ],
-    "description": "Creates a ref in the constructor of a class component",
+    "description": "Creates a ref in the constructor of a class component (import from react)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "componentSetStateObject": {
