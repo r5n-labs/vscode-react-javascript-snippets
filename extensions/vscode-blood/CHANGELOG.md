@@ -11,6 +11,10 @@ All notable changes to Blood Lang Tools are listed here. The format follows [Kee
 - Go to definition works for local variables and parameters with Blood 0.0.20 too. Newer versions of Blood know them already.
 - Tasks `bench`, which runs the benchmarks of a project, and `lint --fix`, which repairs what `blood lint` can repair.
 
+### Fixed
+
+- The compiler errors of a failed task also appear when its project is not the opened folder and VS Code does not find the files in time. This needs `bloodTools.lint.onSave`.
+
 ## [0.3.2] - 2026-12-24
 
 ### Fixed
