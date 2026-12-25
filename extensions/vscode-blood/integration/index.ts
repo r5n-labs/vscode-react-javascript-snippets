@@ -40,6 +40,7 @@ import {
   type LocationLink,
   type SignatureHelp,
   type Task,
+  type TaskProcessEndEvent,
   type TextDocument,
 } from 'vscode';
 
@@ -484,15 +485,77 @@ const bloodTask = async (command: string, folder: string): Promise<Task> => {
 };
 
 const runTask = async (task: Task): Promise<number | undefined> => {
-  const finished = new Promise<number | undefined>((resolve) => {
-    const subscription = tasks.onDidEndTaskProcess((event) => {
-      if (event.execution.task.name !== task.name) return;
-      subscription.dispose();
-      resolve(event.exitCode);
-    });
+  const ended: TaskProcessEndEvent[] = [];
+  const subscription = tasks.onDidEndTaskProcess((event) => {
+    ended.push(event);
   });
-  await tasks.executeTask(task);
-  return finished;
+  try {
+    const execution = await tasks.executeTask(task);
+    // Other tasks can have the same name, and so has an earlier run.
+    const { exitCode } = await eventually(`the end of ${task.name}`, () =>
+      ended.find((event) => event.execution === execution),
+    );
+    return exitCode;
+  } finally {
+    subscription.dispose();
+  }
+};
+
+/** Waits for something among the errors of a file. A failure names them all. */
+const amongErrors = async <Value>(
+  what: string,
+  uri: Uri,
+  read: (errors: readonly Diagnostic[]) => Value | undefined,
+  timeoutMs?: number,
+): Promise<Value> => {
+  try {
+    return await eventually(
+      what,
+      () => read(diagnosticsFrom(uri, 'blood')),
+      timeoutMs,
+    );
+  } catch (error) {
+    const found = languages.getDiagnostics(uri).map((diagnostic) => {
+      const link = typeof diagnostic.code === 'object' ? ' with a link' : '';
+      return `\n  ${diagnostic.source} ${codeOf(diagnostic)}${link}: ${diagnostic.message}`;
+    });
+    throw new Error(
+      `${String(error)}. ${basename(uri.fsPath)} has ${found.length} diagnostics${found.join('')}`,
+      { cause: error },
+    );
+  }
+};
+
+/**
+ * Runs a task that has to fail, and waits for the error that its matcher finds.
+ *
+ * VS Code drops an error if it has not found the file a third of a second after
+ * the task, which can happen on a busy computer. So the task gets a second run.
+ * A wrong matcher or path fails in that one too.
+ */
+const errorOfTask = async (
+  task: Task,
+  uri: Uri,
+  runs = 2,
+): Promise<Diagnostic> => {
+  const exitCode = await runTask(task);
+  // On Windows the terminal can close before VS Code knows the exit code. It
+  // says 0 then, and only the error shows that the task has failed.
+  const isUnknown = process.platform === 'win32' && exitCode === 0;
+  if (!isUnknown) assertEqual(exitCode, 1);
+  try {
+    return await amongErrors(
+      `the error of ${task.name} with ${task.problemMatchers.join(', ') || 'no matcher'} after exit code ${exitCode}`,
+      uri,
+      // The errors of the extension have a link to their explanation.
+      (errors) => errors.find(({ code }) => typeof code !== 'object'),
+      10_000,
+    );
+  } catch (error) {
+    if (runs === 1) throw error;
+    console.warn(`        ${String(error)}`);
+    return errorOfTask(task, uri, runs - 1);
+  }
 };
 
 // The numbers that VS Code stores for the state of a test.
@@ -1415,18 +1478,21 @@ pub fn open() -> bool {
         assertEqual(await runTask(await bloodTask('check', 'demo')), 0);
         // The language server reports the same error while the file is open.
         const { uri: broken } = await open('second/broken.blood');
-        await eventually('the error of the language server', () =>
-          diagnosticsFrom(broken, 'blood').length === 1 ? true : undefined,
+        const shown = await amongErrors(
+          'the error of the language server',
+          broken,
+          (errors) => (errors.length === 1 ? errors[0] : undefined),
         );
-        assertEqual(await runTask(await bloodTask('check', 'second')), 1);
-        const [first, second] = await eventually(
-          'the error of the task',
-          () => {
-            const found = diagnosticsFrom(broken, 'blood');
-            return found.length === 2 ? found : undefined;
-          },
+        const task = await bloodTask('check', 'second');
+        const error = await errorOfTask(task, broken);
+        assertEqual(codeOf(error), 'type_mismatch');
+        assertEqual(error.range.start, shown.range.start);
+        // The errors of closed files do not come on top of these two.
+        await amongErrors(
+          'one error of each',
+          broken,
+          ({ length }) => length === 2 || undefined,
         );
-        assertEqual(first?.range.start, second?.range.start);
       },
     },
     {
@@ -1465,15 +1531,14 @@ pub fn open() -> bool {
                 ({ name }) => name === task.label,
               ),
           );
-          await eventually('the error of the language server', () =>
-            diagnosticsFrom(wrong, 'blood').length === 1 ? true : undefined,
+          await amongErrors(
+            'the error of the language server',
+            wrong,
+            nonEmpty,
           );
-          assertEqual(await runTask(configured), 1);
-          await eventually(
-            'the error of the task',
-            () => diagnosticsFrom(wrong, 'blood').length === 2 || undefined,
-            10_000,
-          );
+          const error = await errorOfTask(configured, wrong);
+          assertEqual(codeOf(error), 'type_mismatch');
+          assertEqual(error.range.start.line, 2);
         } finally {
           await rm(settings.fsPath, { recursive: true });
         }

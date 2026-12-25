@@ -111,13 +111,20 @@ const readRequest = (definition: TaskDefinition): TaskRequest | undefined => {
 export const taskDirectory = ({ execution }: Task): string | undefined =>
   execution instanceof ProcessExecution ? execution.options?.cwd : undefined;
 
-/** `blood run file.blood` compiles the file as a package of its own. */
-const runsScript = ({ command, args }: TaskRequest): boolean => {
+/** The arguments for blood itself. Those after `--` are for the program. */
+const ownArguments = (args: readonly string[]): readonly string[] => {
   const end = args.indexOf('--');
-  return (
-    command === 'run' &&
-    (end < 0 ? args : args.slice(0, end)).some((arg) => arg.endsWith('.blood'))
-  );
+  return end < 0 ? args : args.slice(0, end);
+};
+
+/** `blood run file.blood` compiles the file as a package of its own. */
+const runsScript = ({ command, args }: TaskRequest): boolean =>
+  command === 'run' && ownArguments(args).some((arg) => arg.endsWith('.blood'));
+
+/** Whether blood changes the files after it has printed what it found. */
+const repairsFiles = ({ args }: TaskRequest): boolean => {
+  const own = ownArguments(args);
+  return own.includes('--fix') && !own.includes('--dry-run');
 };
 
 const listSearched: ListFolder = (folder) =>
@@ -181,8 +188,11 @@ const matchersFor = (
   // Errors in a script are reported in a `main.blood` that does not exist.
   if (suffix === undefined || runsScript(request)) return [];
   // With lint on save, src/lint.ts publishes the findings of a lint task, also
-  // those without a position. A matcher would show the others twice.
-  return request.command === 'lint' && !readSettings().lintOnSave
+  // those without a position. A matcher would show the others twice. After a
+  // repair it would show what is gone, and the rest at its old lines.
+  return request.command === 'lint' &&
+    !repairsFiles(request) &&
+    !readSettings().lintOnSave
     ? [`$blood${suffix}`, `$blood-lint${suffix}`]
     : [`$blood${suffix}`];
 };
@@ -195,9 +205,9 @@ const matchedArguments = (
   args: readonly string[],
   matchers: readonly string[],
 ): readonly string[] => {
-  const end = args.indexOf('--');
-  const own = end < 0 ? args : args.slice(0, end);
-  const isChosen = own.some((arg) => /^--(?:format(?:=.*)?|json)$/.test(arg));
+  const isChosen = ownArguments(args).some((arg) =>
+    /^--(?:format(?:=.*)?|json)$/.test(arg),
+  );
   return matchers.length === 0 || isChosen
     ? args
     : ['--format=compact', ...args];
