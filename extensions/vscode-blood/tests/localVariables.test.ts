@@ -83,6 +83,26 @@ describe('finds the places of', () => {
       'fn f(n: u64) -> u64 {\n  let r = twice() |‹n›: u64| ‹n› + 1\n  r + n\n}',
     ],
     [
+      'a parameter of a closure with a comma in its result',
+      'fn f(n: u64) -> u64 { run(|‹n›: u64| -> Result<u64, str> { .Ok(‹n› * 4) }) + n }',
+    ],
+    [
+      'a parameter of a closure with a result on several lines',
+      'fn f(n: u64) -> u64 {\n  run(|‹n›: u64| -> Result<\n    u64,\n    str,\n  > { .Ok(‹n› * 4) }) + n\n}',
+    ],
+    [
+      'a parameter of a closure after a complete `if`',
+      'fn f(n: u64) -> u64 { let r = if n > 1 { 1 } else { 2 } + last(n) |‹n›: u64| { ‹n› + 1 }; r + n }',
+    ],
+    [
+      'a variable in a closure after a complete `match`',
+      'fn f(n: u64) -> u64 { let r = match n { 1 => 1, _ => 2 } + last(n) |x: u64| -> u64 { let ‹n› = x; ‹n› + x }; r + n }',
+    ],
+    [
+      'a parameter of a closure without bars after a complete `if`',
+      'fn f(n: u64) -> u64 { let r = if n > 1 { 1 } else { 2 } + last(n) { ‹n› => ‹n› + 1 }; r + n }',
+    ],
+    [
       'a parameter of a closure with a loop',
       'fn f(n: u64) -> u64 { let s: u64 = 0; unit(|‹n›| for i in 0..‹n› { s += i + ‹n› }); s + n }',
     ],
@@ -103,6 +123,14 @@ describe('finds the places of', () => {
       'fn f(o: Option<u64>, n: u64) -> u64 {\n  match o {\n    .Some(‹n›) if\n      ‹n› > 2 => ‹n›\n    _ => n\n  }\n}',
     ],
     [
+      'the variable of an arm in a condition that goes on',
+      'fn f(o: Option<u64>, v: u64) -> bool { match o { .Some(‹v›) => ‹v› > 1, _ => false } && v > 2 }',
+    ],
+    [
+      'the variable of an arm after a `catch`',
+      'fn f(v: u64) -> u64 { match try { g(v)? } catch { _ => Option<u64>.None } { .Some(‹v›) => ‹v›, _ => v } }',
+    ],
+    [
       'the one variable of two patterns',
       'fn f(t: W) -> u64 { match t { .A { ‹x› } | .B { ‹x› } => ‹x›, .C => 0 } }',
     ],
@@ -121,6 +149,30 @@ describe('finds the places of', () => {
     [
       'the variable of a condition in brackets',
       'fn f(o: Option<u64>, v: u64) -> u64 { if (o is .Some(‹v›)) && ‹v› > 2 { return ‹v› }; v }',
+    ],
+    [
+      'the variable of a condition after a call with two types',
+      'fn f(move o: Option<u64>, v: u64) -> bool { (first<u64, str>(move o, "a") is .Some(‹v›)) && ‹v› > 1 || v == 3 }',
+    ],
+    [
+      'the variable of a condition before a call with two types',
+      'fn f(move o: Option<u64>, p: Option<u64>, v: u64) -> u64 { if p is .Some(‹v›) && first<u64, str>(move o, "a") is .Some(_) { ‹v› } else { v } }',
+    ],
+    [
+      'the variable of a condition with a block',
+      'fn f(o: Option<u64>, v: u64) -> u64 { if o is .Some(‹v›) && { let k = ‹v›; k > 1 } { ‹v› } else { v } }',
+    ],
+    [
+      'the variable of a condition in brackets after a complete `if`',
+      'fn f(o: Option<u64>, a: bool, v: u64) -> bool { (if a { v > 3 } else { v > 4 } && o is .Some(‹v›) && ‹v› > 1) && ‹v› < 9 || v == 7 }',
+    ],
+    [
+      'the variable of a pattern before a body on its own line',
+      'fn f(s: Shape, x: u64) -> u64 {\n  if x > 3\n    && s is .Cut { ‹x› }\n  {\n    return ‹x›\n  }\n  x\n}',
+    ],
+    [
+      'the variable of a condition with two patterns before a body on its own line',
+      'fn f(s: Shape, o: Option<u64>, x: u64) -> u64 {\n  if o is .Some(‹x›) && s is .Cut { x: 1 } | .Dot { .. }\n  {\n    return ‹x›\n  }\n  x\n}',
     ],
     [
       'a variable after `||`',
@@ -145,6 +197,10 @@ describe('finds the places of', () => {
     [
       'a variable after a condition and a comma',
       'fn f(o: Option<u64>, ‹v›: u64) -> (bool, u64) { (o is .Some(v) && v > 1, ‹v›) }',
+    ],
+    [
+      'a variable after a comma between comparisons without spaces',
+      'fn f(o: Option<u64>, ‹v›: u64, w: u64) -> bool { small(o is .Some(v) && v<w, ‹v›>w) }',
     ],
     [
       'a variable on the line after a condition',
@@ -185,6 +241,22 @@ describe('finds the places of', () => {
     [
       'the inner one of two variables in a list',
       'fn f(vs: Vec<Option<u64>>) -> Vec<u64> { [‹v› for v in vs if v is .Some(‹v›)] }',
+    ],
+    [
+      'the variable of a pattern with braces in a list',
+      'fn f(ss: Vec<Shape>, x: u64) -> u64 { let xs = [‹x› for s in ss if s is .Cut { ‹x› }]; xs.len() + x }',
+    ],
+    [
+      'the variable of a pattern with braces in a list on several lines',
+      'fn f(ss: Vec<Shape>, k: u64, x: u64) -> Vec<u64> {\n  [\n    ‹x› + 1\n    for s in ss\n    if k > 1 && s is .Dot { ‹x›, .. }\n  ]\n}',
+    ],
+    [
+      'a closure parameter in the condition of a list',
+      'fn f(ns: Vec<u64>, k: u64) -> Vec<u64> { [n + k for n in ns if check { ‹k› => ‹k› > 1 }] }',
+    ],
+    [
+      'a variable in the values of a list',
+      'fn f(‹n›: u64) -> Vec<u64> { [n + 1 for n in upto(‹n›) { k => k + ‹n› }] }',
     ],
     [
       'one of two in a `let`',
@@ -230,6 +302,11 @@ test.each([
   ['a field', 'fn f(p: P) -> u64 { p.‹left› }', 'left'],
   ['a type in a `let`', 'fn f() { let a: Vec<‹str›> = [] }', 'str'],
   ['a type between pipes', 'fn f() { let g: (|‹u64›| -> u64) = h }', 'u64'],
+  [
+    'a type between pipes before one with a comma',
+    'fn f() { let g: (|‹u64›| -> Result<u64, str>) = h }',
+    'u64',
+  ],
   ['a function', 'fn f() -> u64 { ‹g›() }', 'g'],
   ['a keyword', 'fn f() { g({ ‹mut› w => w }) }', 'mut'],
   ['a variant without a dot', 'fn f(s: S) { match s { ‹Open› => 1 } }', 'Open'],

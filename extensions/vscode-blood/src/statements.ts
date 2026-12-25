@@ -199,20 +199,41 @@ const TYPE_LIST = /[\w\s.,;<>()[\]?:&-]/;
 
 /**
  * The other end of the types in `Map<str, u64>`, from one of the two angles.
- * A comparison has none: its angles have space around them.
+ * A comparison has none: its angles have space around them, or a word directly
+ * after them, as in `a<b, c>d`.
  */
-const otherAngle = (code: string, angle: number): number | undefined => {
+export const otherAngle = (code: string, angle: number): number | undefined => {
   const step = code[angle] === '<' ? 1 : -1;
   let depth = 0;
   for (let at = angle; TYPE_LIST.test(code[at] ?? ''); at += step) {
     const character = code[at];
     const before = code[at - 1] ?? '';
     if (character !== '<' && (character !== '>' || before === '-')) continue;
-    if (/\s/.test(before)) return undefined;
+    // Only a list of types can end with a comma: `<\n  A,\n  B,\n>`.
+    const isAfterComma =
+      character === '>' && code[codeBefore(code, at) - 1] === ',';
+    if (/\s/.test(before) && !isAfterComma) return undefined;
     depth += character === '<' ? step : -step;
-    if (depth === 0) return at;
+    if (depth !== 0) continue;
+    const close = Math.max(at, angle);
+    return /\w/.test(code[close + 1] ?? '') ? undefined : at;
   }
   return undefined;
+};
+
+/** Where the type after a `->` ends, such as `view str` or `Map<str, u64>`. */
+export const typeEnd = (code: string, start: number): number => {
+  const first = codeAfter(code, start);
+  const name = /^(?:(?:view|dyn)\s+)*[\w.#]*/.exec(
+    code.slice(first, first + 200),
+  );
+  const end = first + (name?.[0].length ?? 0);
+  const close = /[([]/.test(code[end] ?? '')
+    ? closingBracket(code, end)
+    : code[end] === '<'
+      ? otherAngle(code, end)
+      : undefined;
+  return close === undefined ? end : close + 1;
 };
 
 /** Whether the next line has the condition of an arm that starts at `start`. */
@@ -266,6 +287,14 @@ export const splitStatements = (
 /** Words with a body of their own directly after them. */
 const TAKES_BODY = /\b(?:else|try|catch|loop)$/;
 
+/** `is .Item` and `is .Item { count: 1 } | .Line`, up to the next brace. */
+const BEFORE_FIELDS =
+  /(?<![\w.#])is\s(?:[\w.#\s]|\|(?!\|)|[({][^(){}]*[)}])*(?<!\w)[A-Z]\w*\s*$/;
+
+/** Whether the braces at `open` can be the fields of a pattern. */
+const canBePattern = (code: string, open: number): boolean =>
+  BEFORE_FIELDS.test(code.slice(Math.max(0, open - 200), open));
+
 /**
  * Whether braces after a name belong to a pattern or a value in a heading, as
  * in `if line is .Item { count } && count > 1 {`, and are not its body.
@@ -273,13 +302,33 @@ const TAKES_BODY = /\b(?:else|try|catch|loop)$/;
 const isInHeading = (code: string, open: number, close: number): boolean => {
   const last = codeBefore(code, open);
   const before = code.slice(Math.max(0, last - 12), last);
-  return (
-    /[\w>]$/.test(before) &&
-    !TAKES_BODY.test(before) &&
-    /^(?:[ \t]*\{|\s*(?:&&|\|\|?|[=!]=|is\b|in\b))/.test(
-      code.slice(close + 1, close + 200),
-    )
-  );
+  if (!/[\w>]$/.test(before) || TAKES_BODY.test(before)) return false;
+  const next = code.slice(close + 1, close + 200);
+  if (/^(?:[ \t]*\{|\s*(?:&&|\|\|?|[=!]=|is\b|in\b))/.test(next)) return true;
+  // The compiler takes them for a pattern even if the body is on the next line.
+  return /^\s*\{/.test(next) && canBePattern(code, open);
+};
+
+/** Whether the braces have arms, or the parameters of a closure. */
+const hasArrow = (code: string, open: number, close: number): boolean => {
+  for (let at = open + 1; at < close; at += 1) {
+    if (code.startsWith('=>', at)) return true;
+    if (!OPENERS.includes(code[at] ?? '')) continue;
+    at = closingBracket(code, at) ?? close;
+  }
+  return false;
+};
+
+/** Whether a `for` or an `if` belongs to a list: `[x for x in xs if x > 2]`. */
+const isInList = (code: string, { word, offset }: Heading): boolean => {
+  if (!startsStatement(code, offset)) return false;
+  const around = bracketAround(code, 0, offset);
+  if (around === undefined || code[around] !== '[') return false;
+  const start = around + 1;
+  return Array.from(
+    code.slice(start, offset + word.length).matchAll(/(?<![\w.#])for\b/g),
+    ({ index }) => start + index,
+  ).some((at) => bracketAround(code, start, at) === undefined);
 };
 
 /**
@@ -288,8 +337,13 @@ const isInHeading = (code: string, open: number, close: number): boolean => {
  */
 const headingOf = (code: string, open: number): Heading | undefined => {
   const last = codeBefore(code, open);
+  const before = code.slice(Math.max(0, last - 12), last);
+  // After an operator they are a value: `if a && { b } {` and `|x| { x }`.
+  if (expectsMore(code, last) && !TAKES_BODY.test(before)) return undefined;
   let offset = last;
   let hasIn = false;
+  // Words whose bodies are complete: `if a { 1 } else { 2 } + b { .. }`.
+  const complete: string[] = [];
   while (offset > 0) {
     const character = code[offset - 1] ?? '';
     if (CLOSERS.includes(character)) {
@@ -303,13 +357,25 @@ const headingOf = (code: string, open: number): Heading | undefined => {
           return { word: 'provide', offset: start - provide[0].length };
         }
         // On a line of their own after a body they are a new block.
-        if (code.slice(last, open).includes('\n')) return undefined;
+        const isOwnLine = code.slice(last, open).includes('\n');
+        if (isOwnLine && !canBePattern(code, start)) return undefined;
       }
+      const hasArms = character === '}' && hasArrow(code, start, offset - 1);
+      // The arms in `match try { a } catch { _ => b } {` are not its own.
+      const isCatch = /\bcatch\s*$/.test(
+        code.slice(Math.max(0, start - 20), start),
+      );
+      if (hasArms && !isCatch) complete.push('match');
       offset = start;
       continue;
     }
     if (/[([{;,]/.test(character)) return undefined;
     if (character === '>' && code[offset - 2] === '=') return undefined;
+    // The body of a closure: `|x: u64| -> u64 { x }`.
+    const isResult = character === '>' && code[offset - 2] === '-';
+    if (isResult && codeAfter(code, typeEnd(code, offset)) === open) {
+      return undefined;
+    }
     if (character === '>') offset = otherAngle(code, offset - 1) ?? offset;
     if (character === '\n' && isStatementEnd(code, offset - 1)) {
       return undefined;
@@ -321,18 +387,25 @@ const headingOf = (code: string, open: number): Heading | undefined => {
     if (/[.#]/.test(code[offset - 1] ?? '')) continue;
     const word = code.slice(offset, end);
     if (word === 'in') hasIn = true;
+    if (word === 'else' && end !== last) complete.push('if');
     const isHeading =
       end === last
         ? TAKES_BODY.test(word)
         : /^(?:if|while|match|loop)$/.test(word) || (word === 'for' && hasIn);
-    if (isHeading) return { word, offset };
+    if (!isHeading) continue;
+    if (complete.at(-1) === word) {
+      complete.pop();
+      continue;
+    }
+    const heading = { word, offset };
+    return isInList(code, heading) ? undefined : heading;
   }
   return undefined;
 };
 
 /** Where a value can start, `{` opens a block; after a name it lists fields. */
 const STARTS_VALUE =
-  /(?:^|[^\w\s.>"[]|=>|\s>{1,2}|\b(?:scope|fork|defer|errdefer|return|break))$/;
+  /(?:^|[^\w\s.>"[]|=>|\s>{1,2}|\b(?:scope|fork|defer|errdefer|return|break|if|in|match|while))$/;
 
 /** `|item: u64| -> u64`, a closure that writes the type of its value. */
 const TYPED_CLOSURE = /\|\s*->\s*[\w\s.,;<>()[\]?&]+$/;
@@ -346,8 +419,10 @@ type BlockKind = {
 const blockKind = (code: string, open: number, close: number): BlockKind => {
   const heading = headingOf(code, open);
   if (heading) {
-    if (isInHeading(code, open, close)) return { kind: 'other' };
     const hasArms = heading.word === 'match' || heading.word === 'catch';
+    // `match o { .Some(n) => n > 1, _ => false } && b` goes on after its arms.
+    const isBody = hasArms && hasArrow(code, open, close);
+    if (!isBody && isInHeading(code, open, close)) return { kind: 'other' };
     return { kind: hasArms ? 'arms' : 'statements', heading };
   }
   if (/^\s*[^{}\n]*?=>/.test(code.slice(open + 1, close))) {
