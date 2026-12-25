@@ -13,6 +13,7 @@ All notable changes to Blood Lang Tools are listed here. The format follows [Kee
 
 ### Fixed
 
+- Go to definition works on variables and parameters in the files of the standard library.
 - The compiler errors of a failed task also appear when its project is below the opened folder and VS Code does not find the files in time. This needs `bloodTools.lint.onSave`.
 
 ## [0.3.2] - 2026-12-24
