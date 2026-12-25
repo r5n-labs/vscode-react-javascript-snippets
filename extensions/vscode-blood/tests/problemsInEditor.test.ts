@@ -287,7 +287,8 @@ test('a task that repairs files does not report what it found before', async () 
 
 test('a lint shows the errors of a task that VS Code can lose', async () => {
   const { registerLint } = await import('../src/lint');
-  const folder = await createProjects(['good', 'near', 'far', 'last']);
+  const names = ['good', 'near', 'around', 'far', 'last'];
+  const folder = await createProjects(names);
   const linted: string[] = [];
   const session = {
     output: { info: ignore, warn: ignore, error: ignore },
@@ -325,6 +326,8 @@ test('a lint shows the errors of a task that VS Code can lose', async () => {
   end('good', 0);
   // VS Code does not search for files if the project is the opened folder.
   end('near', 1, join(folder, 'near'));
+  // Nobody would report a repair outside of the opened folder.
+  end('around', 1, join(folder, 'around', 'src'));
   end('far', 2);
   expect(await errorsIn('far')).toHaveLength(1);
   expect(linted).toEqual(['far']);

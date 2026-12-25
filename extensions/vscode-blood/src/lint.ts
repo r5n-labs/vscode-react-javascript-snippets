@@ -62,6 +62,7 @@ import {
   isManifest,
   TASK_TYPE,
   taskDirectory,
+  taskFolder,
 } from './tasks';
 import { toUtf16Column } from './testResults';
 import { readSource, type Source } from './typedHoles';
@@ -875,21 +876,23 @@ export const registerLint = (
       if (root !== undefined) schedule(root);
     }),
     tasks.onDidEndTaskProcess(async ({ execution: { task }, exitCode }) => {
-      const { definition, scope } = task;
+      const { definition } = task;
       const directory = taskDirectory(task);
       if (definition['type'] !== TASK_TYPE || !directory) return;
       const root = await findProjectRoot(directory);
       if (root === undefined) return;
       // A lint task has no matcher for its findings while lint on save is on.
       const isLint = definition['command'] === 'lint';
-      // If the project is not the opened folder, VS Code searches that folder
-      // for each file with an error. It loses all that it has not found a third
-      // of a second after the task. Later errors come from the lint after each
-      // change, so one run is enough.
-      const isElsewhere =
-        typeof scope !== 'object' || scope.uri.fsPath !== root;
+      // For a project in a folder below the opened one, VS Code searches for
+      // each file with an error. It loses all that it has not found a third of
+      // a second after the task. Later errors come from the lint after each
+      // change, so one run is enough. Above the opened folder it searches for
+      // nothing, and an error would stay, because no change there is reported.
+      const folder = taskFolder(task)?.uri.fsPath;
+      const isSearched =
+        folder !== undefined && root.startsWith(`${folder}${sep}`);
       const mayMissErrors =
-        Boolean(exitCode) && isElsewhere && !planned.has(root);
+        Boolean(exitCode) && isSearched && !planned.has(root);
       if (isLint || mayMissErrors) schedule(root);
     }),
   );
