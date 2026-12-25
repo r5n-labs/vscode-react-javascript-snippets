@@ -85,6 +85,9 @@ export const Placeholders = {
   TypeProps: '«typeProps»',
   TypeState: '«typeState»',
   ComponentProps: '«componentProps»',
+  DeclareProps: '«declareProps»',
+  DeclareState: '«declareState»',
+  DeclareEnd: '«declareEnd»',
   ComponentWrapper: '«componentWrapper»',
   FourthTabCapitalize: '«fourthTabCapitalize»',
 } as const;

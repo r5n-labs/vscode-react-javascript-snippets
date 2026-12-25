@@ -11,6 +11,20 @@ const propsPlaceholders = {
   },
 } as const;
 
+// The parts around the members of a declaration that is not empty.
+const declarationPlaceholders = {
+  type: {
+    props: `type ${Placeholders.ComponentProps} =`,
+    state: 'type State =',
+    end: ';',
+  },
+  interface: {
+    props: `interface ${Placeholders.ComponentProps}`,
+    state: 'interface State',
+    end: '',
+  },
+} as const;
+
 const componentNamePlaceholders = {
   filename: Mappings.ComponentFileName,
   directoryForIndex: Mappings.ComponentDirectoryNameForIndex,
@@ -40,6 +54,7 @@ export const replaceSnippetPlaceholders = (
   } = settings;
   const propsPlaceholder =
     propsPlaceholders[typescriptPropsNaming][typescriptPropsStatePrefix];
+  const declaration = declarationPlaceholders[typescriptPropsStatePrefix];
   const componentNamePlaceholder =
     componentNamePlaceholders[componentNameSource];
   const propsName =
@@ -59,6 +74,9 @@ export const replaceSnippetPlaceholders = (
   return snippetString
     .replaceAll(Placeholders.TypeProps, () => propsPlaceholder)
     .replaceAll(Placeholders.TypeState, () => statePlaceholder)
+    .replaceAll(Placeholders.DeclareProps, () => declaration.props)
+    .replaceAll(Placeholders.DeclareState, () => declaration.state)
+    .replaceAll(Placeholders.DeclareEnd, () => declaration.end)
     .replaceAll(Placeholders.ComponentProps, () => propsName)
     .replaceAll(
       Placeholders.ComponentWrapper,

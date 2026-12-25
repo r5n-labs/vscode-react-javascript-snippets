@@ -118,10 +118,10 @@ const errorBoundary: ModernTypescriptSnippet = {
   body: [
     "import { Component, type ErrorInfo, type ReactNode } from 'react';",
     '',
-    'type Props = { children: ReactNode; fallback: ReactNode };',
-    'type State = { hasError: boolean };',
+    `${Placeholders.DeclareProps} { children: ReactNode; fallback: ReactNode }${Placeholders.DeclareEnd}`,
+    `${Placeholders.DeclareState} { hasError: boolean }${Placeholders.DeclareEnd}`,
     '',
-    `export class ${Placeholders.ComponentName} extends Component<Props, State> {`,
+    `export class ${Placeholders.ComponentName} extends Component<${Placeholders.ComponentProps}, State> {`,
     '  state: State = { hasError: false };',
     '',
     '  static getDerivedStateFromError(): State {',

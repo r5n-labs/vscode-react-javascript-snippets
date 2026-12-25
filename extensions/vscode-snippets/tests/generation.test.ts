@@ -185,6 +185,14 @@ const transformPattern = (mapping: string, variable: string): RegExp => {
   return new RegExp(pattern.replaceAll('\\/', '/'));
 };
 
+const errorBoundaryDeclarations = (
+  settings: Partial<GenerationSettings>,
+): string[] =>
+  requireSnippet(
+    buildWith({ ...settings, semicolons: true }),
+    'reactErrorBoundaryTypescript',
+  ).body.filter((line) => /^(?:type|interface|export class) /.test(line));
+
 const bodies = (catalog: GeneratedSnippetCatalog) =>
   Object.entries(catalog).map(([key, { body }]) => ({ body, key }));
 
@@ -388,6 +396,24 @@ describe('snippet compiler', () => {
       requireSnippet(directoryNamedComponents, 'reactNativeFunctionalComponent')
         .body,
     ).toContain(`export default function ${directoryNameForIndex}() {`);
+  });
+
+  test('declares the props and state of an error boundary as configured', () => {
+    expect(errorBoundaryDeclarations({})).toEqual([
+      'type Props = { children: ReactNode; fallback: ReactNode };',
+      'type State = { hasError: boolean };',
+      `export class ${componentName} extends Component<Props, State> {`,
+    ]);
+    expect(
+      errorBoundaryDeclarations({
+        typescriptPropsNaming: 'component',
+        typescriptPropsStatePrefix: 'interface',
+      }),
+    ).toEqual([
+      `interface ${componentName}Props { children: ReactNode; fallback: ReactNode }`,
+      'interface State { hasError: boolean }',
+      `export class ${componentName} extends Component<${componentName}Props, State> {`,
+    ]);
   });
 
   test('applies directory-derived names to every component scaffold', () => {
