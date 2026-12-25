@@ -111,6 +111,10 @@ const readRequest = (definition: TaskDefinition): TaskRequest | undefined => {
 export const taskDirectory = ({ execution }: Task): string | undefined =>
   execution instanceof ProcessExecution ? execution.options?.cwd : undefined;
 
+/** The folder from which the `root` and the matchers of a task start. */
+export const taskFolder = ({ scope }: Task): WorkspaceFolder | undefined =>
+  typeof scope === 'object' ? scope : workspace.workspaceFolders?.[0];
+
 /** The arguments for blood itself. Those after `--` are for the program. */
 const ownArguments = (args: readonly string[]): readonly string[] => {
   const end = args.indexOf('--');
@@ -420,10 +424,7 @@ export const resolveTask = async (
   const request = readRequest(task.definition);
   if (!request) return undefined;
 
-  const folder =
-    typeof task.scope === 'object'
-      ? task.scope
-      : workspace.workspaceFolders?.[0];
+  const folder = taskFolder(task);
   const base = folder?.uri.fsPath;
   // VS Code expands variables in `cwd`, but not in a custom property.
   const root = expandFolders(request.root ?? '.', base);
