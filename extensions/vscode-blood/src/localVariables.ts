@@ -53,8 +53,20 @@ const after = (code: string, start: number, name: string): string =>
 const isLineEnd = (code: string, at: number): boolean =>
   code[at] === '\n' && isFinished(code, { start: at, end: at + 1 });
 
+/** Without `r#` these cannot name a variable. Words such as `from` can. */
+const KEYWORDS = new Set(
+  'break const continue else ensures false fn for if let loop match move mut namespace provide region requires return self struct test true try while'.split(
+    ' ',
+  ),
+);
+
+const isKeyword = (code: string, start: number, name: string): boolean =>
+  KEYWORDS.has(name) && nameStart(code, start) === start;
+
 const wordsIn = (code: string, { start, end }: Range, name: string): number[] =>
-  findWords(code.slice(start, end), name).map((at) => start + at);
+  findWords(code.slice(start, end), name)
+    .map((at) => start + at)
+    .filter((at) => !isKeyword(code, at, name));
 
 /**
  * The types in `(a: Vec<u8>, b: u8) -> bool`. In braces a colon stands between
@@ -110,9 +122,9 @@ const wordOutside = (
     ({ index }) => start + index,
   ).find((at) => bracketAround(code, start, at) === undefined);
 
-const FOR = /(?<![\w.])for\b/g;
-const IN = /(?<![\w.])in\b/g;
-const IF = /(?<![\w.])if\b/g;
+const FOR = /(?<![\w.#])for\b/g;
+const IN = /(?<![\w.#])in\b/g;
+const IF = /(?<![\w.#])if\b/g;
 
 const parameterScope = (
   code: string,
@@ -489,7 +501,7 @@ const conditionScopes = (
 ): Scope[] => {
   const start = contractStart(code, unit);
   return Array.from(
-    code.slice(start, unit.body.end).matchAll(/(?<![\w.])is\b/g),
+    code.slice(start, unit.body.end).matchAll(/(?<![\w.#])is\b/g),
     ({ index }) => {
       const word = start + index;
       const from = word + 'is'.length;
@@ -507,20 +519,32 @@ const conditionScopes = (
   );
 };
 
+/** Types that start with a small letter, as a variable does. */
+const SMALL_TYPE = /^(?:bool|char|str|[fiu]\d+)$/;
+
+/** Whether `str` is the type in `text: str`, `-> str` or `Vec<str>`. */
+const isSmallType = (code: string, start: number, name: string): boolean => {
+  if (!SMALL_TYPE.test(name)) return false;
+  const before = code.slice(Math.max(0, start - 1000), start);
+  if (/->\s*$|\w<(?:[\w.<>\s]*,\s*)?$/.test(before)) return true;
+  if (/\blet\s+(?:r#)?\w+\s*:\s*$/.test(before)) return true;
+  if (/\|(?:[^|{}=]*,)?\s*(?:\w+\s+)?(?:r#)?\w+\s*:\s*$/.test(before)) {
+    return true;
+  }
+  // In braces, `Line { text: str }` has the variable behind the colon.
+  const open = bracketAround(before, 0, before.length);
+  return (
+    open !== undefined && before[open] === '(' && /\w\s*:\s*$/.test(before)
+  );
+};
+
 /** Whether a word can stand for a variable at all. */
 const isValue = (code: string, start: number, name: string): boolean => {
-  if (isAfterDot(code, start)) return false;
+  if (isAfterDot(code, start) || isSmallType(code, start, name)) return false;
   const next = after(code, start, name);
   // A label or the start of a type, as in `shop.Line { count: 1 }`.
   return !/^\s*:(?!:)|^\.[A-Z]/.test(next);
 };
-
-/** Without `r#` these cannot name a variable. Words such as `from` can. */
-const KEYWORDS = new Set(
-  'break const continue else ensures false fn for if let loop match move mut namespace provide region requires return self struct test true try while'.split(
-    ' ',
-  ),
-);
 
 /** The variable that the word at `offset` stands for. */
 export const findVariable = (
@@ -530,9 +554,7 @@ export const findVariable = (
 ): LocalVariable | undefined => {
   // What starts with a capital can be a variant, which no error tells apart.
   if (!/^[a-z_]/.test(name) || name === '_') return undefined;
-  if (KEYWORDS.has(name) && nameStart(code, offset) === offset) {
-    return undefined;
-  }
+  if (isKeyword(code, offset, name)) return undefined;
   const unit = units.find((candidate) => contains(candidate, offset));
   if (!unit) return undefined;
   const blocks = findBlocks(code, unit);

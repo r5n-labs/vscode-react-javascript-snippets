@@ -390,11 +390,11 @@ export const findBlocks = (code: string, { body }: CodeUnit): Block[] => {
       if (arrow < 0 || arrow >= arm.end) continue;
       const start = arrow + 2 + code.slice(arrow + 2, arm.end).search(/\S/);
       const header = { start: arm.start, end: arrow };
-      if (code[start] !== '{') {
-        add({ start, end: arm.end }, { header, isBare: true });
-      } else if (closingBracket(code, start) === arm.end - 1) {
-        add({ start: start + 1, end: arm.end - 1 }, { header });
-      }
+      // `.Some(n) => { n + 1 } * 2` is a value that starts with a block.
+      const isBlock =
+        code[start] === '{' && closingBracket(code, start) === arm.end - 1;
+      if (isBlock) add({ start: start + 1, end: arm.end - 1 }, { header });
+      else add({ start, end: arm.end }, { header, isBare: true });
     }
   };
   add(body);

@@ -43,6 +43,26 @@ describe('finds the places of', () => {
     ],
     ['a parameter with `r#`', 'fn f(r#‹type›: u64) -> str { "${r#‹type›}" }'],
     [
+      'a parameter with the name of its type',
+      'fn f(‹str›: str) -> str {\n  let copy: str = ‹str›\n  let l = Line { text: ‹str› }\n  g(|a: u8, b: str| b.len(), ‹str›)\n}',
+    ],
+    [
+      'a parameter with the name of a type in a list',
+      'fn f(‹bool›: bool) -> bool {\n  let x: Vec<bool> = [‹bool›]\n  ‹bool› && x[0]\n}',
+    ],
+    [
+      'a parameter with the name of a keyword',
+      'fn f(r#‹if›: u64) -> u64 {\n  if r#‹if› > 0 { r#‹if› } else { 0 }\n}',
+    ],
+    [
+      'a loop variable with the name of a keyword',
+      'fn f(xs: Vec<u64>) -> u64 {\n  let n = 0u64\n  for r#‹in› in xs { n += r#‹in› }\n  n\n}',
+    ],
+    [
+      'a variable of an arm that goes on after its block',
+      'fn f(o: Option<u64>, v: u64) -> u64 {\n  match o { .Some(‹v›) => { ‹v› + 1 } + 2, .None => v }\n}',
+    ],
+    [
       'a parameter `r` beside one with `r#`',
       'fn f(‹r›: u64, r#type: u64) -> u64 { ‹r› + r#type }',
     ],
