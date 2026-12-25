@@ -185,6 +185,14 @@ const transformPattern = (mapping: string, variable: string): RegExp => {
   return new RegExp(pattern.replaceAll('\\/', '/'));
 };
 
+const errorBoundaryDeclarations = (
+  settings: Partial<GenerationSettings>,
+): string[] =>
+  requireSnippet(
+    buildWith({ ...settings, semicolons: true }),
+    'reactErrorBoundaryTypescript',
+  ).body.filter((line) => /^(?:type|interface|export class) /.test(line));
+
 const bodies = (catalog: GeneratedSnippetCatalog) =>
   Object.entries(catalog).map(([key, { body }]) => ({ body, key }));
 
@@ -390,6 +398,42 @@ describe('snippet compiler', () => {
     ).toContain(`export default function ${directoryNameForIndex}() {`);
   });
 
+  test('declares the props and state of an error boundary as configured', () => {
+    expect(errorBoundaryDeclarations({})).toEqual([
+      'type Props = { children: ReactNode; fallback: ReactNode };',
+      'type State = { hasError: boolean };',
+      `export class ${componentName} extends Component<Props, State> {`,
+    ]);
+    expect(
+      errorBoundaryDeclarations({
+        typescriptPropsNaming: 'component',
+        typescriptPropsStatePrefix: 'interface',
+      }),
+    ).toEqual([
+      `interface ${componentName}Props { children: ReactNode; fallback: ReactNode }`,
+      'interface State { hasError: boolean }',
+      `export class ${componentName} extends Component<${componentName}Props, State> {`,
+    ]);
+  });
+
+  test('imports React in every file with JSX when the setting is on', () => {
+    const withoutReact = Object.values(
+      buildWith({ importReactOnTop: true, libraries: SNIPPET_LIBRARIES }),
+    )
+      .filter(({ body }) => {
+        const code = body.join('\n');
+        return (
+          /^import /m.test(code) &&
+          /<\/|\/>/.test(code) &&
+          !/^import React\b/m.test(code)
+        );
+      })
+      .map(({ prefix }) => prefix);
+
+    // React 19 and Next.js do not need the import.
+    expect(withoutReact).toEqual(['tsrafref', 'nxlayout']);
+  });
+
   test('applies directory-derived names to every component scaffold', () => {
     const snippets = parseGeneratedSnippets(
       buildSnippets({
@@ -496,7 +540,7 @@ describe('snippet compiler', () => {
       'export const { use${4/(.*)/${1:/capitalize}/}Query } = ${2:first}Api',
     );
     expect(reduxSlice).toContain('  ${2:first},\n  status:');
-    expect(javascriptRoute.scope).toBe('javascriptreact');
+    expect(javascriptRoute.scope).toBe('javascript,javascriptreact');
     expect(typescriptRoute.scope).toBe('typescriptreact');
     expect(typescriptRoute.body.join('\n')).toContain(': LoaderFunctionArgs');
     expect(typescriptRoute.body.join('\n')).toContain(': ActionFunctionArgs');
@@ -527,6 +571,30 @@ describe('snippet compiler', () => {
       .map(({ prefix }) => prefix);
 
     expect(typed).toEqual([]);
+  });
+
+  test('offers the same snippets in .js files as in .jsx files', () => {
+    const snippets = Object.values(buildWith({ libraries: SNIPPET_LIBRARIES }));
+    const prefixesFor = (languageId: string): string[] =>
+      snippets
+        .filter((snippet) =>
+          isGeneratedSnippetAvailableForLanguage(snippet, languageId),
+        )
+        .map(({ prefix }) => prefix);
+
+    // VS Code gives `.js` files the language `javascript`, also with JSX.
+    expect(prefixesFor('javascript')).toEqual(prefixesFor('javascriptreact'));
+    expect(prefixesFor('typescript')).not.toContain('rsus');
+  });
+
+  test('says when a call needs an import that the snippet leaves out', () => {
+    const snippets = defaultSnippets();
+
+    for (const key of ['createContext', 'createRef', 'reactViewTransition']) {
+      expect(requireSnippet(snippets, key).description).toContain(
+        'import from react',
+      );
+    }
   });
 
   test('says that React 19 ignores PropTypes wherever they appear', () => {

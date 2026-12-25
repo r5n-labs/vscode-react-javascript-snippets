@@ -421,10 +421,10 @@
     "prefix": "tsuas",
     "body": [
       "const [state, submitAction, isPending] = useActionState(",
-      "  async (previousState: ${3:second}, formData: FormData): Promise<${3:second}> => {",
-      "    ${2:first}",
+      "  async (previousState: ${2:first}, formData: FormData): Promise<${2:first}> => {",
+      "    ${4:third}",
       "  },",
-      "  ${4:third},",
+      "  ${3:second},",
       ")"
     ],
     "description": "useActionState for a form, with types (React 19+)",
@@ -2217,7 +2217,7 @@
       "</Activity>"
     ],
     "description": "Hides children and keeps their state (React 19.2+)",
-    "scope": "typescriptreact,javascriptreact"
+    "scope": "typescriptreact,javascript,javascriptreact"
   },
   "reactArrowFunctionComponentWithRef": {
     "prefix": "rafref",
@@ -2289,7 +2289,7 @@
       "</Suspense>"
     ],
     "description": "Shows a fallback until its children have loaded",
-    "scope": "typescriptreact,javascriptreact"
+    "scope": "typescriptreact,javascript,javascriptreact"
   },
   "reactViewTransition": {
     "prefix": "rvt",
@@ -2299,7 +2299,7 @@
       "</ViewTransition>"
     ],
     "description": "Animates children in a transition (React 19.3+, import from react)",
-    "scope": "typescriptreact,javascriptreact"
+    "scope": "typescriptreact,javascript,javascriptreact"
   },
   "exportDefault": {
     "prefix": "exp",
@@ -2546,7 +2546,7 @@
     "body": [
       "const ${2:first} = createContext(${3:second})"
     ],
-    "description": "Creates a context with a default value",
+    "description": "Creates a context with a default value (import from react)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "createRef": {
@@ -2554,7 +2554,7 @@
     "body": [
       "this.${2:first}Ref = createRef()"
     ],
-    "description": "Creates a ref in the constructor of a class component",
+    "description": "Creates a ref in the constructor of a class component (import from react)",
     "scope": "typescript,typescriptreact,javascript,javascriptreact"
   },
   "componentSetStateObject": {
@@ -2682,7 +2682,7 @@
       "export default App"
     ],
     "description": "React Router v6.4+ createBrowserRouter setup",
-    "scope": "typescriptreact,javascriptreact",
+    "scope": "typescriptreact,javascript,javascriptreact",
     "isFileTemplate": true
   },
   "routeWithLoaderAction": {
@@ -2711,7 +2711,7 @@
       "export default ${1:${TM_FILENAME_BASE/(.*)/${1:/pascalcase}/}}"
     ],
     "description": "React Router v6.4+ JavaScript route with loader and action",
-    "scope": "javascriptreact",
+    "scope": "javascript,javascriptreact",
     "isFileTemplate": true
   },
   "useClient": {

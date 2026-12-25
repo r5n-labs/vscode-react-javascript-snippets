@@ -1,4 +1,9 @@
-import { JAVASCRIPT_SCOPE, Placeholders, SnippetMapping } from '../types';
+import {
+  JAVASCRIPT_SCOPE,
+  JSX_SCOPE,
+  Placeholders,
+  SnippetMapping,
+} from '../types';
 
 type ModernReactMapping = {
   importCreateRoot: 'imrdc';
@@ -13,8 +18,6 @@ type ModernReactMapping = {
 
 export type ModernReactSnippet = SnippetMapping<ModernReactMapping>;
 
-const JSX_SCOPE = 'javascriptreact,typescriptreact';
-
 const importCreateRoot: ModernReactSnippet = {
   key: 'importCreateRoot',
   prefix: 'imrdc',
@@ -26,7 +29,7 @@ const reactRoot: ModernReactSnippet = {
   key: 'reactRoot',
   prefix: 'rroot',
   body: [
-    "import { StrictMode } from 'react';",
+    "import React, { StrictMode } from 'react';",
     "import { createRoot } from 'react-dom/client';",
     '',
     `import ${Placeholders.FirstTab} from './${Placeholders.FirstTab}';`,

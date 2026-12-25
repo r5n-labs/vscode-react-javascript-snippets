@@ -88,7 +88,7 @@
         },
         "reactSnippets.settings.typescript": {
           "type": "boolean",
-          "markdownDescription": "Controls whether TypeScript-specific snippets (`ts*`, `exptp`, and `expint`) are included.",
+          "markdownDescription": "Controls whether snippets with types, such as `ts*`, `exptp` and `expint`, are included in TypeScript files.",
           "default": true,
           "scope": "application"
         },

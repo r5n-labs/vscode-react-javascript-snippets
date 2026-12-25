@@ -401,7 +401,7 @@ export default class FileName extends Component {
 }
 ```
 
-> **React 19:** Function-component `propTypes` checks were removed. The `rfcp`, `rafcp`, `rmcp`, `hoc`, `hocredux`, and deprecated `rfcreduxp` snippets target React 17-18; prefer TypeScript for React 19 prop validation.
+> **React 19:** React ignores the `propTypes` of all components. The `rcep`, `rpcp`, `rccp`, `rfcp`, `rafcp`, `rmcp`, `hoc`, `hocredux`, `rcreduxp` and deprecated `rfcreduxp` snippets target React 17-18; prefer TypeScript for React 19 prop validation.
 
 ### `rfcp`
 

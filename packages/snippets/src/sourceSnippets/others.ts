@@ -1,4 +1,9 @@
-import { Placeholders, SnippetMapping } from '../types';
+import {
+  JAVASCRIPT_SCOPE,
+  JSX_SCOPE,
+  Placeholders,
+  SnippetMapping,
+} from '../types';
 
 type OthersMapping = {
   commentBigBlock: 'cmmb';
@@ -312,14 +317,15 @@ const createContext: OthersSnippet = {
   body: [
     `const ${Placeholders.FirstTab} = createContext(${Placeholders.SecondTab});`,
   ],
-  description: 'Creates a context with a default value',
+  description: 'Creates a context with a default value (import from react)',
 };
 
 const createRef: OthersSnippet = {
   key: 'createRef',
   prefix: 'cref',
   body: [`this.${Placeholders.FirstTab}Ref = createRef();`],
-  description: 'Creates a ref in the constructor of a class component',
+  description:
+    'Creates a ref in the constructor of a class component (import from react)',
 };
 
 const componentSetStateObject: OthersSnippet = {
@@ -424,6 +430,7 @@ const createBrowserRouterSetup: OthersSnippet = {
   key: 'createBrowserRouterSetup',
   prefix: 'rtrsetup',
   body: [
+    "import React from 'react';",
     "import { createBrowserRouter } from 'react-router';",
     "import { RouterProvider } from 'react-router/dom';",
     '',
@@ -447,7 +454,7 @@ const createBrowserRouterSetup: OthersSnippet = {
     'export default App;',
   ],
   description: 'React Router v6.4+ createBrowserRouter setup',
-  scope: 'javascriptreact,typescriptreact',
+  scope: JSX_SCOPE,
   isFileTemplate: true,
 };
 
@@ -455,6 +462,7 @@ const routeWithLoaderAction: OthersSnippet = {
   key: 'routeWithLoaderAction',
   prefix: 'rtrla',
   body: [
+    "import React from 'react';",
     "import { useLoaderData } from 'react-router';",
     '',
     `async function loader({ request, params }) {`,
@@ -478,7 +486,7 @@ const routeWithLoaderAction: OthersSnippet = {
     `export default ${Placeholders.ComponentName};`,
   ],
   description: 'React Router v6.4+ JavaScript route with loader and action',
-  scope: 'javascriptreact',
+  scope: JAVASCRIPT_SCOPE,
 };
 
 const useClient: OthersSnippet = {
