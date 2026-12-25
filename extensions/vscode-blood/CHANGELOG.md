@@ -12,7 +12,8 @@ All notable changes to Blood Lang Tools are listed here. The format follows [Kee
 - Breakpoints, lines, columns and names in messages stay right for tests with a long head and for code in other test files.
 - A test that a debugger cannot run as it is, for example on fibers or with the real system, is refused with the reason. See [Debugging](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-blood/README.md#debugging).
 - CodeLLDB reports the result of a debugged test too.
-- References and definitions of variables work in the files of the standard library, and keep variables of closures, conditions and match arms apart from others with their name.
+- Go to definition works on variables and parameters in the files of the standard library.
+- Go to definition, references, highlights and rename keep the variables of closures, conditions, lists and match arms apart from others with their name.
 - The compiler errors of a failed task also appear when its project is below the opened folder and VS Code does not find the files in time. This needs `bloodTools.lint.onSave`.
 
 ## [0.4.0] - 2026-12-25
