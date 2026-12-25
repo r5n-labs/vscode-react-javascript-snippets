@@ -421,10 +421,10 @@
     "prefix": "tsuas",
     "body": [
       "const [state, submitAction, isPending] = useActionState(",
-      "  async (previousState: ${3:second}, formData: FormData): Promise<${3:second}> => {",
-      "    ${2:first}",
+      "  async (previousState: ${2:first}, formData: FormData): Promise<${2:first}> => {",
+      "    ${4:third}",
       "  },",
-      "  ${4:third},",
+      "  ${3:second},",
       ")"
     ],
     "description": "useActionState for a form, with types (React 19+)",

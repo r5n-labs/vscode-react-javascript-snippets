@@ -59,10 +59,10 @@ const useActionState: ModernTypescriptSnippet = {
   prefix: 'tsuas',
   body: [
     'const [state, submitAction, isPending] = useActionState(',
-    `  async (previousState: ${Placeholders.SecondTab}, formData: FormData): Promise<${Placeholders.SecondTab}> => {`,
-    `    ${Placeholders.FirstTab}`,
+    `  async (previousState: ${Placeholders.FirstTab}, formData: FormData): Promise<${Placeholders.FirstTab}> => {`,
+    `    ${Placeholders.ThirdTab}`,
     '  },',
-    `  ${Placeholders.ThirdTab},`,
+    `  ${Placeholders.SecondTab},`,
     ');',
   ],
   description: 'useActionState for a form, with types (React 19+)',
