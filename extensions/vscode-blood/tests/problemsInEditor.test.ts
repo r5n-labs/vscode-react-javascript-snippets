@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { Diagnostic, Task, TextDocument, Uri } from 'vscode';
+import type {
+  Diagnostic,
+  Task,
+  TaskProcessEndEvent,
+  TextDocument,
+  Uri,
+} from 'vscode';
 
 import type { BloodSession } from '../src/session';
 
@@ -83,6 +89,7 @@ const openDocuments: TextDocument[] = [];
 /** The errors that the editor shows, by file. */
 const shown = new Map<string, readonly Diagnostic[]>();
 let onOpen: (document: TextDocument) => void = ignore;
+let onTaskEnd: (event: TaskProcessEndEvent) => void = ignore;
 const settings = new Map<string, unknown>();
 
 beforeAll(async () => {
@@ -116,7 +123,12 @@ beforeAll(async () => {
     ShellExecution: Object,
     Task: FakeTask,
     TaskGroup: {},
-    tasks: { onDidEndTaskProcess: ignore },
+    tasks: {
+      onDidEndTaskProcess: (listener: typeof onTaskEnd) => {
+        onTaskEnd = listener;
+        return disposable;
+      },
+    },
     TaskScope: {},
     Uri: { file: fileUri, from: ({ path }: { path: string }) => path },
     TabInputText: Boolean,
@@ -271,4 +283,57 @@ test('a task that repairs files does not report what it found before', async () 
     settings.clear();
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+test('a lint shows the errors of a task that VS Code can lose', async () => {
+  const { registerLint } = await import('../src/lint');
+  const folder = await createProjects(['good', 'near', 'far', 'last']);
+  const linted: string[] = [];
+  const session = {
+    output: { info: ignore, warn: ignore, error: ignore },
+    run: (root: string) => {
+      linted.push(root.slice(folder.length + 1));
+      const diagnostics = [
+        '[check] rejected type_mismatch: expected `str`, found `u64` (a.b) at main.blood:1:1 (expr 0)\n --> main.blood:1:1',
+      ];
+      return Promise.resolve({
+        _tag: 'Exited',
+        code: 1,
+        stdout: JSON.stringify({ ok: false, stage: 'check', diagnostics }),
+        stderr: '',
+      });
+    },
+  } as unknown as BloodSession;
+  openDocuments.length = 0;
+  const feature = registerLint(session, fileUri('/storage'), new Map());
+  const end = (name: string, exitCode: number, opened = folder): void => {
+    const process = new FakeProcess('blood', [], { cwd: join(folder, name) });
+    const definition = { type: 'blood', command: 'test' };
+    const scope = { uri: fileUri(opened) };
+    const task = new FakeTask(definition, scope, name, 'blood', process, []);
+    onTaskEnd({ execution: { task }, exitCode } as never);
+  };
+  const errorsIn = async (name: string): Promise<readonly Diagnostic[]> => {
+    const file = join(folder, name, 'main.blood');
+    while (!shown.get(file)?.length) {
+      // oxlint-disable-next-line no-await-in-loop
+      await Bun.sleep(20);
+    }
+    return shown.get(file) ?? [];
+  };
+
+  end('good', 0);
+  // VS Code does not search for files if the project is the opened folder.
+  end('near', 1, join(folder, 'near'));
+  end('far', 2);
+  expect(await errorsIn('far')).toHaveLength(1);
+  expect(linted).toEqual(['far']);
+
+  // From now on a lint follows each change of this project anyway.
+  end('far', 2);
+  end('last', 1);
+  await errorsIn('last');
+  expect(linted).toEqual(['far', 'last']);
+  feature.dispose();
+  await rm(folder, { recursive: true, force: true });
 });

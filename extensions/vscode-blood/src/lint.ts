@@ -374,7 +374,8 @@ const placeSpans = async (
 
 /**
  * Runs `blood lint` for a project and publishes its findings: when its first
- * file is opened, after a save, and after something else changed its files.
+ * file is opened, after a save, after something else changed its files, and
+ * after a failed task whose errors VS Code may not show.
  *
  * Findings stay while the user types. VS Code moves them along with the text,
  * and most edits do not touch the code they are about, so removing them would
@@ -873,13 +874,23 @@ export const registerLint = (
       if (isManifest(document.fileName)) await forgetMoved();
       if (root !== undefined) schedule(root);
     }),
-    // A lint task has no matcher for its findings while lint on save is on.
-    tasks.onDidEndTaskProcess(async ({ execution: { task } }) => {
-      const { type, command } = task.definition;
-      if (type !== TASK_TYPE || command !== 'lint') return;
+    tasks.onDidEndTaskProcess(async ({ execution: { task }, exitCode }) => {
+      const { definition, scope } = task;
       const directory = taskDirectory(task);
-      const root = directory && (await findProjectRoot(directory));
-      if (root) schedule(root);
+      if (definition['type'] !== TASK_TYPE || !directory) return;
+      const root = await findProjectRoot(directory);
+      if (root === undefined) return;
+      // A lint task has no matcher for its findings while lint on save is on.
+      const isLint = definition['command'] === 'lint';
+      // If the project is not the opened folder, VS Code searches that folder
+      // for each file with an error. It loses all that it has not found a third
+      // of a second after the task. Later errors come from the lint after each
+      // change, so one run is enough.
+      const isElsewhere =
+        typeof scope !== 'object' || scope.uri.fsPath !== root;
+      const mayMissErrors =
+        Boolean(exitCode) && isElsewhere && !planned.has(root);
+      if (isLint || mayMissErrors) schedule(root);
     }),
   );
 
