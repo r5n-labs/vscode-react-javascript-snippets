@@ -522,7 +522,7 @@ describe('snippet compiler', () => {
       'export const { use${4/(.*)/${1:/capitalize}/}Query } = ${2:first}Api',
     );
     expect(reduxSlice).toContain('  ${2:first},\n  status:');
-    expect(javascriptRoute.scope).toBe('javascriptreact');
+    expect(javascriptRoute.scope).toBe('javascript,javascriptreact');
     expect(typescriptRoute.scope).toBe('typescriptreact');
     expect(typescriptRoute.body.join('\n')).toContain(': LoaderFunctionArgs');
     expect(typescriptRoute.body.join('\n')).toContain(': ActionFunctionArgs');
@@ -553,6 +553,20 @@ describe('snippet compiler', () => {
       .map(({ prefix }) => prefix);
 
     expect(typed).toEqual([]);
+  });
+
+  test('offers the same snippets in .js files as in .jsx files', () => {
+    const snippets = Object.values(buildWith({ libraries: SNIPPET_LIBRARIES }));
+    const prefixesFor = (languageId: string): string[] =>
+      snippets
+        .filter((snippet) =>
+          isGeneratedSnippetAvailableForLanguage(snippet, languageId),
+        )
+        .map(({ prefix }) => prefix);
+
+    // VS Code gives `.js` files the language `javascript`, also with JSX.
+    expect(prefixesFor('javascript')).toEqual(prefixesFor('javascriptreact'));
+    expect(prefixesFor('typescript')).not.toContain('rsus');
   });
 
   test('says that React 19 ignores PropTypes wherever they appear', () => {

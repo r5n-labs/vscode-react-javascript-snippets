@@ -1,4 +1,9 @@
-import { Placeholders, SnippetMapping } from '../types';
+import {
+  JAVASCRIPT_SCOPE,
+  JSX_SCOPE,
+  Placeholders,
+  SnippetMapping,
+} from '../types';
 
 type OthersMapping = {
   commentBigBlock: 'cmmb';
@@ -447,7 +452,7 @@ const createBrowserRouterSetup: OthersSnippet = {
     'export default App;',
   ],
   description: 'React Router v6.4+ createBrowserRouter setup',
-  scope: 'javascriptreact,typescriptreact',
+  scope: JSX_SCOPE,
   isFileTemplate: true,
 };
 
@@ -478,7 +483,7 @@ const routeWithLoaderAction: OthersSnippet = {
     `export default ${Placeholders.ComponentName};`,
   ],
   description: 'React Router v6.4+ JavaScript route with loader and action',
-  scope: 'javascriptreact',
+  scope: JAVASCRIPT_SCOPE,
 };
 
 const useClient: OthersSnippet = {

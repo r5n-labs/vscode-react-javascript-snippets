@@ -33,7 +33,7 @@ const page: NextjsSnippet = {
     '}',
   ],
   description: 'Next.js 15+: page of a dynamic route',
-  scope: 'javascriptreact',
+  scope: JAVASCRIPT_SCOPE,
   isFileTemplate: true,
 };
 
@@ -65,7 +65,7 @@ const layout: NextjsSnippet = {
     '}',
   ],
   description: 'Next.js: layout',
-  scope: 'javascriptreact',
+  scope: JAVASCRIPT_SCOPE,
   isFileTemplate: true,
 };
 
@@ -203,7 +203,7 @@ const error: NextjsSnippet = {
     ...errorBody,
   ],
   description: 'Next.js 16.3+: error page of a route',
-  scope: 'javascriptreact',
+  scope: JAVASCRIPT_SCOPE,
   isFileTemplate: true,
 };
 

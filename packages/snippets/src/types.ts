@@ -25,6 +25,8 @@ export type LanguageScope = (typeof VALID_LANGUAGE_SCOPES)[number];
 
 export const JAVASCRIPT_SCOPE = 'javascript,javascriptreact';
 export const TYPESCRIPT_SCOPE = 'typescript,typescriptreact';
+/** `.js` files may contain JSX; in `.ts` files it is a syntax error. */
+export const JSX_SCOPE = 'javascript,javascriptreact,typescriptreact';
 
 export const SNIPPET_LIBRARIES = [
   'nextjs',

@@ -1,4 +1,9 @@
-import { JAVASCRIPT_SCOPE, Placeholders, SnippetMapping } from '../types';
+import {
+  JAVASCRIPT_SCOPE,
+  JSX_SCOPE,
+  Placeholders,
+  SnippetMapping,
+} from '../types';
 
 type ModernReactMapping = {
   importCreateRoot: 'imrdc';
@@ -12,8 +17,6 @@ type ModernReactMapping = {
 };
 
 export type ModernReactSnippet = SnippetMapping<ModernReactMapping>;
-
-const JSX_SCOPE = 'javascriptreact,typescriptreact';
 
 const importCreateRoot: ModernReactSnippet = {
   key: 'importCreateRoot',

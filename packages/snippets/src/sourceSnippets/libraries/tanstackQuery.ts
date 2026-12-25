@@ -1,4 +1,4 @@
-import { Placeholders, SnippetMapping } from '../../types';
+import { JSX_SCOPE, Placeholders, SnippetMapping } from '../../types';
 
 type TanstackQueryMapping = {
   tanstackQueryInfiniteQuery: 'tqinf';
@@ -80,7 +80,7 @@ const provider: TanstackQuerySnippet = {
     '}',
   ],
   description: 'TanStack Query: QueryClientProvider setup',
-  scope: 'javascriptreact,typescriptreact',
+  scope: JSX_SCOPE,
 };
 
 export default {
