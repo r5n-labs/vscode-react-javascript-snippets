@@ -43,9 +43,9 @@ Each extension has its own version, tag and GitHub Release. Tags look like `vsco
 3. The workflow checks the credentials of the selected registries, runs all checks, packages one VSIX with a SHA-256 checksum, pushes the release commit and tag, publishes that file to the selected registries and creates the GitHub Release. If one registry fails, the other still gets the file. The `dry-run` target stops before anything leaves the runner.
 4. Do not merge into `develop` until the run has finished. If a registry fails, start a **new** run instead of re-running jobs. Leave the version at `current`, not `patch`, and keep the other inputs the same; versions that already exist are skipped.
 
-Credentials:
+Both registries use trusted publishing, so there are no stored tokens. Each one has to know `r5n-labs/vscode-snippets` and `release.yml`; renaming the repository or the workflow file means updating both.
 
-- **VS Code Marketplace** uses [trusted publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension), so there is no stored token. The `r5n` publisher needs one policy for `r5n-labs/vscode-snippets` and `release.yml`; it covers every extension released from here. Renaming the repository or the workflow file means updating the policy.
-- **Open VSX** uses the `OVSX_PAT` secret. The first release creates the `r5n` namespace.
+- **VS Code Marketplace** needs one [policy](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) at the [`r5n` publisher](https://marketplace.visualstudio.com/manage/publishers/r5n). It covers every extension released from here.
+- **Open VSX** needs one [trusted publisher](https://open-vsx.org/user-settings/trusted-publishers) for each extension.
 
 The Marketplace refuses an upload if the icon is larger than 1024 × 1024 pixels or looks like the icon of another extension, or if another publisher already uses the repository address.

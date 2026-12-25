@@ -32,7 +32,7 @@ on:
           - dry-run
 permissions:
   contents: write
-  # Marketplace trusted publishing exchanges this token for a short-lived one.
+  # Trusted publishing exchanges this token for a short-lived one of each registry.
   id-token: write
 
 concurrency:
@@ -77,24 +77,19 @@ jobs:
 
       - name: Verify Open VSX credentials
         if: inputs.target == 'both' || inputs.target == 'ovsx'
-        env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
-          set -euo pipefail
-          if [ -z "$OVSX_PAT" ]; then
-            echo "::error::OVSX_PAT is required for Open VSX publishing"
-            exit 1
-          fi
-          NAMESPACE_STATUS=$(curl -sS -o /dev/null -w '%{http_code}' https://open-vsx.org/api/r5n)
-          case "$NAMESPACE_STATUS" in
-            200) ;;
-            404) bunx ovsx create-namespace r5n ;;
-            *)
-              echo "::error::Open VSX namespace lookup for r5n returned HTTP $NAMESPACE_STATUS"
-              exit 1
-              ;;
-          esac
-          bunx ovsx verify-pat r5n
+          # `ovsx verify-pat` needs a token, so this calls the login of `ovsx publish --trusted-publishing`.
+          node -e "
+            const { Registry, getTrustedPublishingToken } = require('./node_modules/ovsx');
+            const { publisher, name } = require('./' + process.env.EXTENSION_DIRECTORY + '/package.json');
+            getTrustedPublishingToken(new Registry(), publisher, name, {}).then(
+              () => console.log('Open VSX accepts this workflow.'),
+              ({ message }) => {
+                console.error('::error::' + publisher + '.' + name + ' needs a trusted publisher for release.yml on Open VSX. ' + message.replaceAll('\n', ' '));
+                process.exit(1);
+              },
+            );
+          "
 
       - name: Audit release dependencies
         run: bun run audit
@@ -237,14 +232,13 @@ jobs:
       - name: Publish to Open VSX
         if: ${{ !cancelled() && steps.push.outcome == 'success' && (inputs.target == 'both' || inputs.target == 'ovsx') }}
         env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
           PRERELEASE_FLAG: ${{ steps.prerelease.outputs.flag }}
           VSIX_PATH: ${{ steps.package.outputs.path }}
         run: |
           if [ -n "$PRERELEASE_FLAG" ]; then
-            bunx ovsx publish "$VSIX_PATH" --pre-release --skip-duplicate
+            bunx ovsx publish "$VSIX_PATH" --trusted-publishing --pre-release --skip-duplicate
           else
-            bunx ovsx publish "$VSIX_PATH" --skip-duplicate
+            bunx ovsx publish "$VSIX_PATH" --trusted-publishing --skip-duplicate
           fi
 
       - name: Create GitHub Release
