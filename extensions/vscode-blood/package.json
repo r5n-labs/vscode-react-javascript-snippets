@@ -20,14 +20,14 @@
     "syntax highlighting",
     "test explorer"
   ],
-  "homepage": "https://github.com/r5n-labs/vscode-snippets/tree/develop/extensions/vscode-blood#readme",
+  "homepage": "https://github.com/r5n-labs/vscode-extensions/tree/develop/extensions/vscode-blood#readme",
   "bugs": {
-    "url": "https://github.com/r5n-labs/vscode-snippets/issues"
+    "url": "https://github.com/r5n-labs/vscode-extensions/issues"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/r5n-labs/vscode-snippets",
+    "url": "https://github.com/r5n-labs/vscode-extensions",
     "directory": "extensions/vscode-blood"
   },
   "publisher": "r5n",

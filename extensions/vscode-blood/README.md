@@ -4,7 +4,7 @@ Editor support for the [Blood](https://blood-lang.org) programming language: err
 
 > This is an unofficial community extension by [r5n](https://github.com/r5n-labs). It is not affiliated with or endorsed by Anomaly, which develops Blood.
 
-![A Blood file in VS Code: completion after a dot, an error with a quick fix that passes the failure on, the type of a variable, and a test that passes](https://raw.githubusercontent.com/r5n-labs/vscode-snippets/develop/extensions/vscode-blood/images/demo.gif)
+![A Blood file in VS Code: completion after a dot, an error with a quick fix that passes the failure on, the type of a variable, and a test that passes](https://raw.githubusercontent.com/r5n-labs/vscode-extensions/develop/extensions/vscode-blood/images/demo.gif)
 
 ## Install
 
@@ -116,7 +116,7 @@ Breakpoints do not work on Windows. Blood 0.0.23 does not tell a debugger there 
 
 ## Debugging
 
-![A variable gets a new name in every place, and a breakpoint stops the program where the variable shows its value](https://raw.githubusercontent.com/r5n-labs/vscode-snippets/develop/extensions/vscode-blood/images/debug.gif)
+![A variable gets a new name in every place, and a breakpoint stops the program where the variable shows its value](https://raw.githubusercontent.com/r5n-labs/vscode-extensions/develop/extensions/vscode-blood/images/debug.gif)
 
 Set breakpoints and press F5. Without a `launch.json`, this starts the `main` function of the open file, then the `entry` of its package, or asks you. When the program traps, for example at an index out of range, the debugger stops at that line. On macOS, a trap in a process that the program has forked ends that process with a signal while you debug.
 
@@ -379,10 +379,10 @@ Until the version is right, tests, lint and other features stay off. With Blood 
 
 **The language server is slow or uses a lot of memory.** In large projects a check can take several seconds. The server always gets the newest text only, so errors do not fall further behind while you type. **Blood Lang Tools: Restart Language Servers** frees its memory. You can also turn off `bloodTools.server.enabled`; errors then appear after a save, except for syntax errors and unknown names.
 
-For anything else, run **Blood Lang Tools: Show Output** and open an [issue](https://github.com/r5n-labs/vscode-snippets/issues). Report compiler problems to the [Blood project](https://github.com/anomalyco/blood/issues).
+For anything else, run **Blood Lang Tools: Show Output** and open an [issue](https://github.com/r5n-labs/vscode-extensions/issues). Report compiler problems to the [Blood project](https://github.com/anomalyco/blood/issues).
 
 ## Licence and credits
 
-This extension is available under the [MIT licence](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-blood/LICENSE). Changes are listed in the [changelog](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-blood/CHANGELOG.md).
+This extension is available under the [MIT licence](https://github.com/r5n-labs/vscode-extensions/blob/develop/extensions/vscode-blood/LICENSE). Changes are listed in the [changelog](https://github.com/r5n-labs/vscode-extensions/blob/develop/extensions/vscode-blood/CHANGELOG.md).
 
-The highlighting grammar comes from the [Blood repository](https://github.com/anomalyco/blood/tree/dev/editors/textmate), copyright 2026 Anomaly, MIT licence. See the [third-party notices](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-blood/THIRD_PARTY_NOTICES.md).
+The highlighting grammar comes from the [Blood repository](https://github.com/anomalyco/blood/tree/dev/editors/textmate), copyright 2026 Anomaly, MIT licence. See the [third-party notices](https://github.com/r5n-labs/vscode-extensions/blob/develop/extensions/vscode-blood/THIRD_PARTY_NOTICES.md).

@@ -37,14 +37,14 @@
     "zod",
     "zustand"
   ],
-  "homepage": "https://github.com/r5n-labs/vscode-snippets/tree/develop/extensions/vscode-snippets#readme",
+  "homepage": "https://github.com/r5n-labs/vscode-extensions/tree/develop/extensions/vscode-snippets#readme",
   "bugs": {
-    "url": "https://github.com/r5n-labs/vscode-snippets/issues"
+    "url": "https://github.com/r5n-labs/vscode-extensions/issues"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/r5n-labs/vscode-snippets",
+    "url": "https://github.com/r5n-labs/vscode-extensions",
     "directory": "extensions/vscode-snippets"
   },
   "publisher": "r5n",

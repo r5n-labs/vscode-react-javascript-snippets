@@ -46,7 +46,7 @@ Do you still have `dsznajder.es7-react-js-snippets`? See [how to move](#moving-f
 | `desc`, `test`     | `describe` and `test` blocks, in test files                |
 | `stest`            | A test of a component with Testing Library, in test files  |
 
-There are more than 200 in total. See [the full list](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-snippets/docs/Snippets.md), or press `⇧⌘R` (macOS) or `Ctrl+Alt+R` (Linux and Windows) to search them by prefix or description.
+There are more than 200 in total. See [the full list](https://github.com/r5n-labs/vscode-extensions/blob/develop/extensions/vscode-snippets/docs/Snippets.md), or press `⇧⌘R` (macOS) or `Ctrl+Alt+R` (Linux and Windows) to search them by prefix or description.
 
 To start an empty file, run **Snippets: Fill File with Snippet** from the Command Palette and pick a component, a slice or a test.
 
@@ -98,7 +98,7 @@ The snippets also work with [coc.nvim](https://github.com/neoclide/coc.nvim). Th
 With vim-plug, add this to `init.vim` and run `:PlugInstall`:
 
 ```vim
-Plug 'r5n-labs/vscode-snippets', {
+Plug 'r5n-labs/vscode-extensions', {
   \ 'rtp': 'extensions/vscode-snippets',
   \ 'do': 'bun install --frozen-lockfile && bun run compile' }
 ```
@@ -107,7 +107,7 @@ With Packer:
 
 ```lua
 use {
-  'r5n-labs/vscode-snippets',
+  'r5n-labs/vscode-extensions',
   rtp = 'extensions/vscode-snippets',
   run = 'bun install --frozen-lockfile && bun run compile'
 }
@@ -115,8 +115,8 @@ use {
 
 ## Help and changes
 
-- [Questions and bug reports](https://github.com/r5n-labs/vscode-snippets/issues)
-- [Changelog](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-snippets/CHANGELOG.md)
-- [Contributing](https://github.com/r5n-labs/vscode-snippets/blob/develop/CONTRIBUTING.md)
+- [Questions and bug reports](https://github.com/r5n-labs/vscode-extensions/issues)
+- [Changelog](https://github.com/r5n-labs/vscode-extensions/blob/develop/extensions/vscode-snippets/CHANGELOG.md)
+- [Contributing](https://github.com/r5n-labs/vscode-extensions/blob/develop/CONTRIBUTING.md)
 
-[MIT licence](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-snippets/LICENSE), maintained by [r5n](https://github.com/r5n-labs).
+[MIT licence](https://github.com/r5n-labs/vscode-extensions/blob/develop/extensions/vscode-snippets/LICENSE), maintained by [r5n](https://github.com/r5n-labs).

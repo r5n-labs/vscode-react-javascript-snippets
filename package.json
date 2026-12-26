@@ -1,10 +1,10 @@
 {
-  "name": "vscode-snippets",
+  "name": "vscode-extensions",
   "private": true,
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/r5n-labs/vscode-snippets"
+    "url": "https://github.com/r5n-labs/vscode-extensions"
   },
   "workspaces": [
     "packages/*",

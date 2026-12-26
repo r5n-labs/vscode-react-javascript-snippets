@@ -29,7 +29,7 @@ This version is made for Blood 0.0.23 and still works with Blood 0.0.20 to 0.0.2
 - A debugged test runs with the generated input of its last failure, not only with its seed, and the output names that input.
 - **Stop**, **Restart** and **Cancel** end a debugged test without a wrong result, and **Cancel** also works while the test is waiting for a build.
 - Breakpoints, lines, columns and names in messages stay right for tests with a long head and for code in other test files.
-- A test that a debugger cannot run as it is, for example on fibers or with the real system, is refused with the reason. See [Debugging](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-blood/README.md#debugging).
+- A test that a debugger cannot run as it is, for example on fibers or with the real system, is refused with the reason. See [Debugging](https://github.com/r5n-labs/vscode-extensions/blob/develop/extensions/vscode-blood/README.md#debugging).
 - CodeLLDB reports the result of a debugged test too.
 - Go to definition works on variables and parameters in the files of the standard library.
 - Go to definition, references, highlights and rename keep the variables of closures, conditions, lists and match arms apart from others with their name.
@@ -39,7 +39,7 @@ This version is made for Blood 0.0.23 and still works with Blood 0.0.20 to 0.0.2
 
 ### Added
 
-- Tests can be debugged: right-click the icon beside a test and choose **Debug Test**. The debugger stops at breakpoints and where an `assert` fails. A test that failed for a seed runs with that seed. See [Debugging](https://github.com/r5n-labs/vscode-snippets/blob/develop/extensions/vscode-blood/README.md#debugging) for the limits.
+- Tests can be debugged: right-click the icon beside a test and choose **Debug Test**. The debugger stops at breakpoints and where an `assert` fails. A test that failed for a seed runs with that seed. See [Debugging](https://github.com/r5n-labs/vscode-extensions/blob/develop/extensions/vscode-blood/README.md#debugging) for the limits.
 - **Find All References** works for local variables and parameters, and the editor marks only the places of the variable at the cursor, not others with the same name.
 - Go to definition works for local variables and parameters with Blood 0.0.20 too. Newer versions of Blood know them already.
 - Tasks `bench`, which runs the benchmarks of a project, and `lint --fix`, which repairs what `blood lint` can repair.
