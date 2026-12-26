@@ -57,7 +57,7 @@ jobs:
       matrix:
         include:
           - extension: vscode-snippets
-            vscode: 1.118.0
+            vscode: 1.100.0
           - extension: vscode-snippets
             vscode: stable
           - extension: vscode-blood
