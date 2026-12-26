@@ -60,7 +60,7 @@
   },
   "devDependencies": {
     "@r5n/snippets": "workspace:*",
-    "@types/vscode": "^1.118.0"
+    "@types/vscode": "^1.100.0"
   },
   "contributes": {
     "commands": [
@@ -220,7 +220,7 @@
   ],
   "icon": "images/logo.png",
   "engines": {
-    "vscode": "^1.118.0"
+    "vscode": "^1.100.0"
   },
   "capabilities": {
     "virtualWorkspaces": true,
